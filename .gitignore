@@ -1,0 +1,36 @@
+# Gradle / Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+**/.cxx/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Native / Model weights (never commit large weights or prebuilt .so)
+third_party/
+server-app/src/main/jniLibs/**/*.so
+server-app/src/main/cpp/third_party/
+eval-tools/output/
+*.mnn
+*.gguf
+*.onnx
+*.safetensors
+*.bin
+*.wav
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db

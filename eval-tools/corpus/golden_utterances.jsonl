@@ -1,0 +1,20 @@
+{"id":"ja_01_ack","lang":"ja","category":"backchannel","style":"calm, warm, conversational","text":"あ、わかりました。確認しますね。"}
+{"id":"ja_02_poster","lang":"ja","category":"vision_assist","style":"friendly, clear, measured pace","text":"すぐ右手のポスターですね。Gemma 4 のオンデバイス推論パイプラインが図解されています。"}
+{"id":"ja_03_warning","lang":"ja","category":"alert","style":"calm, reassuring, slightly urgent","text":"ちょっと待ってください。足元に段差がありますから気をつけてくださいね。"}
+{"id":"ja_04_surprise","lang":"ja","category":"expressive","style":"mildly impressed, natural warmth","text":"おっ、これは面白いですね！思った以上にレスポンスが速いですよ。"}
+{"id":"ja_05_long","lang":"ja","category":"explanation","style":"calm, baritone, natural pauses","text":"今の構成だと、カメラとマイクの処理を端末エーに任せて、音声合成だけを端末ビーに逃がす形になります。なので、展示会みたいに電波が混んでいる場所でも途切れにくいんですよ。"}
+{"id":"ja_06_question","lang":"ja","category":"dialogue","style":"curious, friendly","text":"なるほど、そういうことでしたか。ちなみに、次はどのブースを回りますか？"}
+{"id":"ja_07_memory","lang":"ja","category":"recall","style":"warm, helpful","text":"さっきメモした件ですが、三時から会議室ビーで打ち合わせが入っていますよ。"}
+{"id":"ja_08_short_no","lang":"ja","category":"backchannel","style":"gentle, empathetic","text":"うーん、今はちょっと暗くて文字が読み取りにくいですね。もう少し近づけますか？"}
+{"id":"ja_09_numbers","lang":"ja","category":"numbers","style":"clear, natural","text":"バッテリー残量は端末エーが七十八パーセント、端末ビーが九十二パーセントです。"}
+{"id":"ja_10_farewell","lang":"ja","category":"closing","style":"warm, relaxed","text":"お疲れさまでした。また何かあればいつでも声をかけてくださいね。"}
+{"id":"en_01_ack","lang":"en","category":"backchannel","style":"calm, warm, conversational","text":"Got it, let me take a quick look for you."}
+{"id":"en_02_vision","lang":"en","category":"vision_assist","style":"friendly, clear, natural baritone","text":"Right in front of you, there is a demo booth showcasing local speech synthesis on two Galaxy phones."}
+{"id":"en_03_surprise","lang":"en","category":"expressive","style":"impressed, warm, conversational","text":"Oh, that is actually super smooth! The latency feels almost instantaneous."}
+{"id":"en_04_long","lang":"en","category":"explanation","style":"calm, articulate, natural pauses","text":"By offloading the neural speech engine to a second phone over USB-C, we keep the main device cool and responsive even during long exhibition sessions."}
+{"id":"en_05_question","lang":"en","category":"dialogue","style":"friendly, engaging","text":"Makes total sense. Would you like me to summarize the key takeaways before we head over?"}
+{"id":"mix_01_tech","lang":"ja","category":"code_switching","style":"calm, natural, bilingual","text":"今動いているのは Qwen3-TTS の INT8 モデルで、WebSocket 経由で Raw PCM をストリーミングしています。"}
+{"id":"mix_02_meeting","lang":"ja","category":"code_switching","style":"friendly, conversational","text":"次の sync meeting は四時からです。資料の Slide deck、さっきのリンクから開いておきましょうか？"}
+{"id":"mix_03_hardware","lang":"ja","category":"code_switching","style":"clear, informative","text":"Galaxy S26 Ultra の USB-C ポートを RNDIS で直結して、Bluetooth headset からそのまま再生します。"}
+{"id":"mix_04_casual","lang":"ja","category":"code_switching","style":"warm, relaxed","text":"Good catch です！それなら fallback 用の Wi-Fi ルートも念のためテストしておきましょう。"}
+{"id":"mix_05_bargein","lang":"en","category":"code_switching","style":"calm, responsive","text":"Sure thing — すぐ切り替えますね。Just tell me whenever you're ready."}

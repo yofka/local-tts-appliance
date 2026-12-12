@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.LocalTtsServer" parent="android:Theme.Material.NoActionBar" />
+</resources>

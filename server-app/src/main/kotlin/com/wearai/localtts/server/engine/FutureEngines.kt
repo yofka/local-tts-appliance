@@ -1,0 +1,95 @@
+package com.wearai.localtts.server.engine
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Unified on-disk model manifest placed inside each model directory on Terminal B
+ * (`model_manifest.json`) so EngineRegistry can auto-select the appropriate SPI implementation.
+ */
+@Serializable
+data class ModelManifest(
+    val engineId: String, // "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn", "mock-pcm"
+    val modelName: String,
+    val quantization: String, // e.g. "INT8", "INT4-b128", "Q8_0", "FP16"
+    val nativeSampleRate: Int = 24_000,
+    val defaultBackend: String = "opencl",
+)
+
+/**
+ * Extension point for Zyphra ZONOS3-Mini (~100M active MoE / 43 languages / 44.1 kHz ZAC-1 codec)
+ * running via ggml/GGUF native runtime.
+ */
+class Zonos3MiniGgmlEngine : TtsEngine {
+    override val id: String = "zonos3-mini-ggml"
+    override val capabilities: EngineCapabilities = EngineCapabilities(
+        supportedLanguages = setOf("auto", "ja", "en", "zh", "ko", "fr", "de", "es"),
+        nativeSampleRate = 44_100,
+        supportsStyleInstruct = false,
+        supportsStreaming = true,
+        requiresReferenceAudio = true,
+    )
+    override val isReady: Boolean = false
+
+    override suspend fun initialize(modelDir: File?, config: EngineRuntimeConfig) {
+        throw UnsupportedOperationException(
+            "Zonos3MiniGgmlEngine is a Phase 2+ pluggable slot. Link libzonos3_ggml_jni.so to enable.",
+        )
+    }
+
+    override suspend fun loadVoiceProfile(profile: VoiceProfile) = Unit
+
+    override fun synthesizeStream(request: EngineSynthesisRequest, cancelFlag: AtomicBoolean): Flow<PcmAudioChunk> =
+        emptyFlow()
+
+    override suspend fun release() = Unit
+}
+
+/**
+ * Extension point for Fun-CosyVoice 3.0 (0.5B LLM + Flow Matching + HiFT via MNN OpenCL/CPU)
+ * referencing SM8850 (Snapdragon 8 Elite Gen 5) Android deployment architecture.
+ */
+class CosyVoice3MnnEngine : TtsEngine {
+    override val id: String = "cosyvoice3-mnn"
+    override val capabilities: EngineCapabilities = EngineCapabilities(
+        supportedLanguages = setOf("auto", "ja", "en", "zh", "ko"),
+        nativeSampleRate = 24_000,
+        supportsStyleInstruct = true,
+        supportsStreaming = true,
+        requiresReferenceAudio = true,
+    )
+    override val isReady: Boolean = false
+
+    override suspend fun initialize(modelDir: File?, config: EngineRuntimeConfig) {
+        throw UnsupportedOperationException(
+            "CosyVoice3MnnEngine is a Phase 2+ pluggable slot. Link libcosyvoice3_mnn_jni.so to enable.",
+        )
+    }
+
+    override suspend fun loadVoiceProfile(profile: VoiceProfile) = Unit
+
+    override fun synthesizeStream(request: EngineSynthesisRequest, cancelFlag: AtomicBoolean): Flow<PcmAudioChunk> =
+        emptyFlow()
+
+    override suspend fun release() = Unit
+}
+
+class EngineRegistry(
+    private val factories: Map<String, () -> TtsEngine> = mapOf(
+        "mock-pcm" to { MockPcmTtsEngine() },
+        "qwen3-tts-mnn" to { Qwen3TtsMnnEngine() },
+        "zonos3-mini-ggml" to { Zonos3MiniGgmlEngine() },
+        "cosyvoice3-mnn" to { CosyVoice3MnnEngine() },
+    ),
+) {
+    fun availableEngineIds(): List<String> = factories.keys.toList()
+
+    fun create(engineId: String): TtsEngine {
+        val factory = factories[engineId]
+            ?: throw IllegalArgumentException("Unknown TTS engine '$engineId'. Available: ${factories.keys}")
+        return factory()
+    }
+}
