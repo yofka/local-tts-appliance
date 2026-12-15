@@ -10,6 +10,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import benchmark_models as bm  # noqa: E402
 import generate_reference_voice as grv  # noqa: E402
+import jp_text_normalizer as jtn  # noqa: E402
 
 
 class EvalHarnessTests(unittest.TestCase):
@@ -65,6 +66,81 @@ class EvalHarnessTests(unittest.TestCase):
             metrics = bm.analyze_wav(wav_path)
             self.assertFalse(metrics.is_digital_silence)
             self.assertAlmostEqual(metrics.duration_ms, 1500.0, places=1)
+
+    def test_jp_normalizer_handles_units_symbols_and_english_glossary(self) -> None:
+        raw = "Galaxy S26 Ultra の USB-C で 48kHz、遅延は 120ms、バッテリーは 78%、15:30 に ¥1,500 です。"
+        out = jtn.normalize_for_irodori(raw)
+        self.assertIn("ギャラクシー エス26 ウルトラ", out)
+        self.assertIn("ユーエスビー シー", out)
+        self.assertIn("48キロヘルツ", out)
+        self.assertIn("120ミリ秒", out)
+        self.assertIn("78パーセント", out)
+        self.assertIn("15時30分", out)
+        self.assertIn("1500円", out)
+
+    def test_jp_normalizer_preserves_irodori_v5_inline_tags(self) -> None:
+        raw = "[cheerful, animated]Wi-Fi と WebSocket の接続が 100% 完了しました！"
+        out = jtn.normalize_for_irodori(raw)
+        self.assertTrue(out.startswith("[cheerful, animated]"))
+        self.assertIn("ワイファイ", out)
+        self.assertIn("ウェブソケット", out)
+        self.assertIn("100パーセント", out)
+
+    def test_irodori_adapter_prepare_text_and_end_to_end_benchmark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = Path(tmp) / "fake_irodori"
+            repo_dir.mkdir()
+            # Minimal fake infer.py writing a valid 48 kHz mono 16-bit WAV
+            (repo_dir / "infer.py").write_text(
+                "\n".join(
+                    [
+                        "import argparse, math, struct, wave",
+                        "p = argparse.ArgumentParser()",
+                        "p.add_argument('--hf-checkpoint')",
+                        "p.add_argument('--text')",
+                        "p.add_argument('--num-steps', type=int)",
+                        "p.add_argument('--output-wav')",
+                        "p.add_argument('--ref-wav', default=None)",
+                        "a = p.parse_args()",
+                        "sr = 48000",
+                        "n = sr // 2",
+                        "pcm = b''.join(struct.pack('<h', int(0.25 * 32767 * math.sin(2*math.pi*200*i/sr))) for i in range(n))",
+                        "with wave.open(a.output_wav, 'wb') as wf:",
+                        "    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(pcm)",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            adapter = bm.build_adapters(
+                ["irodori_v5_mf"],
+                irodori_repo=repo_dir,
+                normalize_ja=True,
+            )[0]
+            self.assertIsInstance(adapter, bm.IrodoriTtsPythonAdapter)
+
+            utt = bm.Utterance(
+                id="mix_test",
+                lang="ja",
+                category="code_switching",
+                style="calm, natural",
+                text="WebSocket で Raw PCM を 48kHz 出力します。",
+            )
+            prepared = adapter.prepare_text(utt)
+            self.assertTrue(prepared.startswith("[calm, natural]"))
+            self.assertIn("ウェブソケット", prepared)
+            self.assertIn("48キロヘルツ", prepared)
+
+            out_dir = Path(tmp) / "bench_out"
+            records = bm.run_benchmark([adapter], [utt], out_dir)
+            self.assertEqual(len(records), 1)
+            rec = records[0]
+            self.assertIsNone(rec.error)
+            self.assertFalse(rec.is_digital_silence)
+            self.assertAlmostEqual(rec.audio_duration_ms, 500.0, places=1)
+            self.assertEqual(rec.normalized_text, prepared)
+            html_content = (out_dir / "report.html").read_text(encoding="utf-8")
+            self.assertIn("irodori_v5_mf", html_content)
+            self.assertIn("Normalized:", html_content)
 
 
 if __name__ == "__main__":

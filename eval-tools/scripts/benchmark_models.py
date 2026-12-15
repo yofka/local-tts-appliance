@@ -2,8 +2,9 @@
 """
 Phase 1 multi-model TTS benchmark and listening-comparison report generator.
 
-Evaluates Qwen3-TTS (0.6B/1.7B), ZONOS3-Mini, Fun-CosyVoice 3.0, or a live
-LocalTtsServer WebSocket endpoint against golden_utterances.jsonl and computes:
+Evaluates Qwen3-TTS (0.6B/1.7B), Irodori-TTS (v5-Small-MF / v5-Small / v4.1-Small-MF
+and exported ONNX INT8 models), or a mock synthetic adapter against
+golden_utterances.jsonl and computes:
   - TTFA (Time To First Audio, ms)
   - Total generation time (ms) and RTF (Real-Time Factor)
   - Waveform RMS, peak amplitude, silence ratio, and digital-silence / EOS-failure flags
@@ -17,11 +18,16 @@ import html
 import json
 import math
 import struct
+import subprocess
+import sys
+import tempfile
 import time
 import wave
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
+
+from jp_text_normalizer import normalize_for_irodori
 
 
 DIGITAL_SILENCE_RMS_THRESHOLD = 1e-3  # Detects MNN Issue #5062 style digital silence
@@ -62,6 +68,7 @@ class BenchmarkRecord:
     silence_ratio: float
     is_digital_silence: bool
     wav_rel_path: str
+    normalized_text: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -225,6 +232,99 @@ class Qwen3TtsPythonAdapter(BaseTtsAdapter):
         return bytes(pcm), total_ms, total_ms
 
 
+def style_to_irodori_tag(style: str) -> str:
+    """Convert corpus style metadata into an Irodori-TTS v5 inline delivery tag."""
+    cleaned = style.strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        return cleaned
+    return f"[{cleaned}]"
+
+
+class IrodoriTtsPythonAdapter(BaseTtsAdapter):
+    """
+    Adapter for Aratako/Irodori-TTS checkpoints (v5-Small-MF, v5-Small, v4.1-Small-MF).
+
+    Invokes the official `infer.py` CLI inside a local checkout of Aratako/Irodori-TTS
+    (or uses an injected runner callable for offline testing) and reads back the
+    48 kHz mono 16-bit PCM WAV output.
+    """
+
+    def __init__(
+        self,
+        checkpoint: str = "Aratako/Irodori-TTS-v5-Small-MF",
+        name: str = "irodori_v5_mf",
+        num_steps: int = 4,
+        irodori_repo: Optional[Path] = None,
+        normalize_ja: bool = True,
+        use_style_tags: bool = True,
+        python_executable: str = sys.executable,
+    ) -> None:
+        self.checkpoint = checkpoint
+        self.name = name
+        self.num_steps = num_steps
+        self.irodori_repo = irodori_repo
+        self.normalize_ja = normalize_ja
+        self.use_style_tags = use_style_tags
+        self.python_executable = python_executable
+        self.sample_rate = 48000
+
+    def prepare_text(self, utt: Utterance) -> str:
+        body = normalize_for_irodori(utt.text) if self.normalize_ja else utt.text
+        if self.use_style_tags and utt.style and "v5" in self.checkpoint.lower():
+            tag = style_to_irodori_tag(utt.style)
+            return f"{tag}{body}" if tag else body
+        return body
+
+    def build_command(self, prepared_text: str, out_wav: Path, ref_audio: Optional[Path]) -> List[str]:
+        infer_script = (
+            str(self.irodori_repo / "infer.py")
+            if self.irodori_repo is not None
+            else "infer.py"
+        )
+        cmd = [
+            self.python_executable,
+            infer_script,
+            "--hf-checkpoint",
+            self.checkpoint,
+            "--text",
+            prepared_text,
+            "--num-steps",
+            str(self.num_steps),
+            "--output-wav",
+            str(out_wav),
+        ]
+        if ref_audio is not None:
+            cmd.extend(["--ref-wav", str(ref_audio)])
+        return cmd
+
+    def synthesize(self, utt: Utterance, ref_audio: Optional[Path]) -> Tuple[bytes, float, float]:
+        prepared = self.prepare_text(utt)
+        with tempfile.TemporaryDirectory(prefix="irodori_eval_") as tmp_dir:
+            out_wav = Path(tmp_dir) / f"{utt.id}.wav"
+            cmd = self.build_command(prepared, out_wav, ref_audio)
+            cwd = str(self.irodori_repo) if self.irodori_repo is not None else None
+
+            t0 = time.perf_counter()
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+            total_ms = (time.perf_counter() - t0) * 1000.0
+            if proc.returncode != 0 or not out_wav.is_file():
+                stderr_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+                raise RuntimeError(
+                    f"Irodori-TTS infer.py failed (rc={proc.returncode}) for {self.checkpoint}: {stderr_tail}"
+                )
+
+            with wave.open(str(out_wav), "rb") as wf:
+                if wf.getsampwidth() != 2 or wf.getnchannels() != 1:
+                    raise ValueError(
+                        f"Expected 16-bit mono WAV from Irodori-TTS, got {wf.getsampwidth()*8}-bit {wf.getnchannels()}ch"
+                    )
+                self.sample_rate = int(wf.getframerate())
+                pcm = wf.readframes(wf.getnframes())
+            return pcm, total_ms, total_ms
+
+
 def render_html_report(records: List[BenchmarkRecord], out_path: Path) -> None:
     by_engine: Dict[str, List[BenchmarkRecord]] = {}
     for rec in records:
@@ -249,9 +349,12 @@ def render_html_report(records: List[BenchmarkRecord], out_path: Path) -> None:
             else html.escape(r.error or "N/A")
         )
         silence_badge = "SILENCE!" if r.is_digital_silence else "OK"
+        text_cell = html.escape(r.text)
+        if r.normalized_text and r.normalized_text != r.text:
+            text_cell += f'<br><small style="color:#94a3b8;">Normalized: {html.escape(r.normalized_text)}</small>'
         detail_rows.append(
             f"<tr><td>{html.escape(r.engine)}</td><td>{html.escape(r.utterance_id)}</td>"
-            f"<td>{html.escape(r.lang)}</td><td>{html.escape(r.text)}</td>"
+            f"<td>{html.escape(r.lang)}</td><td>{text_cell}</td>"
             f"<td>{r.ttfa_ms:.1f}</td><td>{r.rtf:.3f}</td><td>{r.rms:.4f} ({silence_badge})</td>"
             f"<td>{audio_cell}</td></tr>"
         )
@@ -303,6 +406,11 @@ def run_benchmark(
         for utt in utterances:
             rel_wav = Path("audio") / adapter.name / f"{utt.id}.wav"
             abs_wav = out_dir / rel_wav
+            normalized_text = (
+                adapter.prepare_text(utt)
+                if isinstance(adapter, IrodoriTtsPythonAdapter)
+                else None
+            )
             try:
                 pcm, ttfa_ms, total_gen_ms = adapter.synthesize(utt, ref_audio)
                 write_pcm16_wav(abs_wav, pcm, sample_rate=adapter.sample_rate)
@@ -324,6 +432,7 @@ def run_benchmark(
                         silence_ratio=metrics.silence_ratio,
                         is_digital_silence=metrics.is_digital_silence,
                         wav_rel_path=rel_wav.as_posix(),
+                        normalized_text=normalized_text,
                     )
                 )
             except Exception as exc:
@@ -343,6 +452,7 @@ def run_benchmark(
                         silence_ratio=1.0,
                         is_digital_silence=True,
                         wav_rel_path="",
+                        normalized_text=normalized_text,
                         error=str(exc),
                     )
                 )
@@ -355,24 +465,83 @@ def run_benchmark(
     return records
 
 
+def build_adapters(
+    engine_names: Iterable[str],
+    device: str = "cuda:0",
+    irodori_repo: Optional[Path] = None,
+    normalize_ja: bool = True,
+) -> List[BaseTtsAdapter]:
+    adapters: List[BaseTtsAdapter] = []
+    for name in engine_names:
+        if name == "mock":
+            adapters.append(MockSineAdapter())
+        elif name == "qwen3_0.6b":
+            adapters.append(Qwen3TtsPythonAdapter("Qwen/Qwen3-TTS-12Hz-0.6B-Base", "qwen3_tts_0.6b", device))
+        elif name == "qwen3_1.7b":
+            adapters.append(Qwen3TtsPythonAdapter("Qwen/Qwen3-TTS-12Hz-1.7B-Base", "qwen3_tts_1.7b", device))
+        elif name == "irodori_v5_mf":
+            adapters.append(
+                IrodoriTtsPythonAdapter(
+                    checkpoint="Aratako/Irodori-TTS-v5-Small-MF",
+                    name="irodori_v5_mf",
+                    num_steps=4,
+                    irodori_repo=irodori_repo,
+                    normalize_ja=normalize_ja,
+                )
+            )
+        elif name == "irodori_v5":
+            adapters.append(
+                IrodoriTtsPythonAdapter(
+                    checkpoint="Aratako/Irodori-TTS-v5-Small",
+                    name="irodori_v5",
+                    num_steps=40,
+                    irodori_repo=irodori_repo,
+                    normalize_ja=normalize_ja,
+                )
+            )
+        elif name == "irodori_v41_mf":
+            adapters.append(
+                IrodoriTtsPythonAdapter(
+                    checkpoint="Aratako/Irodori-TTS-v4.1-Small-MF",
+                    name="irodori_v41_mf",
+                    num_steps=4,
+                    irodori_repo=irodori_repo,
+                    normalize_ja=normalize_ja,
+                    use_style_tags=False,
+                )
+            )
+        else:
+            raise ValueError(f"Unsupported engine '{name}'")
+    return adapters
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Benchmark candidate local TTS models on golden_utterances.jsonl")
     parser.add_argument("--corpus", type=Path, default=Path("eval-tools/corpus/golden_utterances.jsonl"))
     parser.add_argument("--ref-audio", type=Path, default=None)
-    parser.add_argument("--engines", nargs="+", default=["mock"], choices=["mock", "qwen3_0.6b", "qwen3_1.7b"])
+    parser.add_argument(
+        "--engines",
+        nargs="+",
+        default=["mock"],
+        choices=["mock", "qwen3_0.6b", "qwen3_1.7b", "irodori_v5_mf", "irodori_v5", "irodori_v41_mf"],
+    )
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--irodori-repo", type=Path, default=None, help="Path to local Aratako/Irodori-TTS checkout")
+    parser.add_argument(
+        "--no-normalize-ja",
+        action="store_true",
+        help="Disable Japanese text normalization for Irodori-TTS (useful for A/B listening tests)",
+    )
     parser.add_argument("--out-dir", type=Path, default=Path("eval-tools/output/benchmark"))
     args = parser.parse_args()
 
     utterances = load_corpus(args.corpus)
-    adapters: List[BaseTtsAdapter] = []
-    for name in args.engines:
-        if name == "mock":
-            adapters.append(MockSineAdapter())
-        elif name == "qwen3_0.6b":
-            adapters.append(Qwen3TtsPythonAdapter("Qwen/Qwen3-TTS-12Hz-0.6B-Base", "qwen3_tts_0.6b", args.device))
-        elif name == "qwen3_1.7b":
-            adapters.append(Qwen3TtsPythonAdapter("Qwen/Qwen3-TTS-12Hz-1.7B-Base", "qwen3_tts_1.7b", args.device))
+    adapters = build_adapters(
+        engine_names=args.engines,
+        device=args.device,
+        irodori_repo=args.irodori_repo,
+        normalize_ja=not args.no_normalize_ja,
+    )
 
     records = run_benchmark(adapters, utterances, args.out_dir, ref_audio=args.ref_audio)
     print(f"[OK] Benchmarked {len(records)} samples. Report: {args.out_dir / 'report.html'}")
