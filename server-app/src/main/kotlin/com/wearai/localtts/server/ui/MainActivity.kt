@@ -39,11 +39,13 @@ class MainActivity : ComponentActivity() {
                 ServerDashboardScreen(
                     state = state,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
-                    onStartServer = { engineId, backend ->
+                    onStartServer = { engineId, backend, vcEnabled, vcPreserveF0 ->
                         val intent = Intent(this, TtsForegroundService::class.java).apply {
                             action = TtsForegroundService.ACTION_START
                             putExtra(TtsForegroundService.EXTRA_ENGINE_ID, engineId)
                             putExtra(TtsForegroundService.EXTRA_BACKEND, backend.name)
+                            putExtra(TtsForegroundService.EXTRA_VC_ENABLED, vcEnabled)
+                            putExtra(TtsForegroundService.EXTRA_VC_PRESERVE_F0, vcPreserveF0)
                         }
                         startForegroundService(intent)
                     },
@@ -69,50 +71,74 @@ class MainActivity : ComponentActivity() {
 
     private fun runLocalPlaybackSelfTest() {
         lifecycleScope.launch(Dispatchers.IO) {
-            selfTestLog = "Synthesizing local test tone..."
-            val engine = MockPcmTtsEngine()
-            engine.initialize(null, EngineRuntimeConfig())
-            val sr = engine.capabilities.nativeSampleRate
-            val minBuf = AudioTrack.getMinBufferSize(
-                sr,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(sr / 5)
+            val liveEngine = TtsForegroundService.currentLiveEngine()?.takeIf { it.isReady }
+            val ownsEngine = liveEngine == null
+            val engine = liveEngine ?: MockPcmTtsEngine().also {
+                it.initialize(null, EngineRuntimeConfig())
+            }
+            selfTestLog = "Synthesizing local self-test via ${engine.id}..."
 
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(sr)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .build(),
-                )
-                .setBufferSizeInBytes(minBuf * 2)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            track.play()
+            var track: AudioTrack? = null
+            var activeSr = -1
             var chunks = 0
+            var totalBytes = 0
             val t0 = System.nanoTime()
             var ttfa = -1L
-            engine.synthesizeStream(
-                EngineSynthesisRequest(uttId = "self-test", segIndex = 0, text = "テスト音声です。"),
-                AtomicBoolean(false),
-            ).collect { chunk ->
-                if (ttfa < 0L) ttfa = (System.nanoTime() - t0) / 1_000_000L
-                track.write(chunk.pcmBytes, 0, chunk.pcmBytes.size)
-                chunks++
+
+            try {
+                engine.synthesizeStream(
+                    EngineSynthesisRequest(
+                        uttId = "self-test-${System.currentTimeMillis()}",
+                        segIndex = 0,
+                        text = "今日は一月一日です。Galaxy S26 Ultra のローカル音声合成をテストしています。",
+                        language = "ja",
+                    ),
+                    AtomicBoolean(false),
+                ).collect { chunk ->
+                    if (chunk.pcmBytes.isEmpty()) return@collect
+                    if (ttfa < 0L) ttfa = (System.nanoTime() - t0) / 1_000_000L
+                    if (track == null || activeSr != chunk.sampleRate) {
+                        runCatching { track?.stop(); track?.release() }
+                        activeSr = chunk.sampleRate
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            activeSr,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                        ).coerceAtLeast(activeSr / 5)
+                        track = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build(),
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setSampleRate(activeSr)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .build(),
+                            )
+                            .setBufferSizeInBytes(minBuf * 2)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                            .also { it.play() }
+                    }
+                    track?.write(chunk.pcmBytes, 0, chunk.pcmBytes.size)
+                    totalBytes += chunk.pcmBytes.size
+                    chunks++
+                }
+                val totalMs = (System.nanoTime() - t0) / 1_000_000L
+                selfTestLog = "Self-test OK [${engine.id}]: TTFA=${ttfa}ms, total=${totalMs}ms, chunks=$chunks (${activeSr}Hz, ${totalBytes}B)"
+            } catch (t: Throwable) {
+                selfTestLog = "Self-test error [${engine.id}]: ${t.message}"
+            } finally {
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
+                if (ownsEngine) {
+                    runCatching { engine.release() }
+                }
             }
-            track.stop()
-            track.release()
-            engine.release()
-            selfTestLog = "Self-test OK: TTFA=${ttfa}ms, chunks=$chunks (${sr}Hz)"
         }
     }
 }

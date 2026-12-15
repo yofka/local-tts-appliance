@@ -13,9 +13,11 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
@@ -39,9 +41,12 @@ data class ServerUiState(
     val port: Int = TtsProtocolConstants.DEFAULT_PORT,
     val activeEngineId: String = "mock-pcm",
     val activeBackend: EngineBackend = EngineBackend.QNN_HTP,
+    val vcFilterEnabled: Boolean = true,
+    val vcPreserveF0: Boolean = false,
     val activeVoiceId: String = VoiceProfileStore.DEFAULT_MOCK_VOICE_ID,
     val availableEngines: List<String> = listOf(
         "mock-pcm",
+        GoogleTtsSeedVcEngine.ENGINE_ID,
         IrodoriTtsOnnxEngine.ENGINE_ID,
         "qwen3-tts-mnn",
         "zonos3-mini-ggml",
@@ -63,7 +68,7 @@ class TtsForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var watchdog: ThermalMemoryWatchdog
     private lateinit var voiceStore: VoiceProfileStore
-    private val engineRegistry = EngineRegistry()
+    private lateinit var engineRegistry: EngineRegistry
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var activeEngine: TtsEngine? = null
@@ -74,6 +79,9 @@ class TtsForegroundService : Service() {
         super.onCreate()
         watchdog = ThermalMemoryWatchdog(this)
         voiceStore = VoiceProfileStore(File(filesDir, "voices").apply { mkdirs() })
+        engineRegistry = EngineRegistry(
+            guideTtsFactory = { AndroidSystemTtsSource(applicationContext) },
+        )
         createNotificationChannel()
     }
 
@@ -88,10 +96,12 @@ class TtsForegroundService : Service() {
                 val engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "mock-pcm"
                 val backendName = intent?.getStringExtra(EXTRA_BACKEND) ?: EngineBackend.QNN_HTP.name
                 val backend = runCatching { EngineBackend.valueOf(backendName) }.getOrDefault(EngineBackend.QNN_HTP)
+                val vcEnabled = intent?.getBooleanExtra(EXTRA_VC_ENABLED, true) ?: true
+                val vcPreserveF0 = intent?.getBooleanExtra(EXTRA_VC_PRESERVE_F0, false) ?: false
                 val port = intent?.getIntExtra(EXTRA_PORT, TtsProtocolConstants.DEFAULT_PORT)
                     ?: TtsProtocolConstants.DEFAULT_PORT
                 startForegroundWithNotification("Starting Local TTS ($engineId / ${backend.name})...")
-                startAppliance(engineId, backend, port)
+                startAppliance(engineId, backend, vcEnabled, vcPreserveF0, port)
                 return START_STICKY
             }
         }
@@ -105,7 +115,13 @@ class TtsForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startAppliance(engineId: String, backend: EngineBackend, port: Int) {
+    private fun startAppliance(
+        engineId: String,
+        backend: EngineBackend,
+        vcEnabled: Boolean,
+        vcPreserveF0: Boolean,
+        port: Int,
+    ) {
         serviceScope.launch {
             stopApplianceInternal()
             acquireWakeLock()
@@ -114,6 +130,8 @@ class TtsForegroundService : Service() {
                 isRunning = false,
                 activeEngineId = engineId,
                 activeBackend = backend,
+                vcFilterEnabled = vcEnabled,
+                vcPreserveF0 = vcPreserveF0,
                 port = port,
                 runtimeDiagnostics = "",
                 statusMessage = "Initializing $engineId (${backend.name})...",
@@ -129,6 +147,8 @@ class TtsForegroundService : Service() {
                     config = EngineRuntimeConfig(
                         preferredBackend = backend,
                         gpuCacheDir = cacheDir,
+                        enableVcFilter = vcEnabled,
+                        vcPreserveF0 = vcPreserveF0,
                     ),
                 )
                 voiceStore.scanDirectory()
@@ -146,14 +166,21 @@ class TtsForegroundService : Service() {
                 server.start(wait = false)
 
                 activeEngine = engine
+                liveEngineRef = engine
                 webSocketServer = server
 
-                val diagnostics = (engine as? IrodoriTtsOnnxEngine)?.runtimeDiagnostics.orEmpty()
+                val diagnostics = when (engine) {
+                    is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                    is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+                    else -> ""
+                }
                 val snap = watchdog.snapshot()
                 _state.value = _state.value.copy(
                     isRunning = true,
                     activeEngineId = engine.id,
                     activeBackend = backend,
+                    vcFilterEnabled = vcEnabled,
+                    vcPreserveF0 = vcPreserveF0,
                     activeVoiceId = voiceStore.activeVoiceId,
                     telemetry = snap,
                     runtimeDiagnostics = diagnostics,
@@ -198,6 +225,7 @@ class TtsForegroundService : Service() {
         telemetryJob = null
         webSocketServer?.stop()
         webSocketServer = null
+        liveEngineRef = null
         activeEngine?.release()
         activeEngine = null
         releaseWakeLock()
@@ -261,7 +289,14 @@ class TtsForegroundService : Service() {
         const val ACTION_STOP = "com.wearai.localtts.server.STOP"
         const val EXTRA_ENGINE_ID = "engine_id"
         const val EXTRA_BACKEND = "backend"
+        const val EXTRA_VC_ENABLED = "vc_enabled"
+        const val EXTRA_VC_PRESERVE_F0 = "vc_preserve_f0"
         const val EXTRA_PORT = "port"
+
+        @Volatile
+        private var liveEngineRef: TtsEngine? = null
+
+        fun currentLiveEngine(): TtsEngine? = liveEngineRef
 
         private val _state = MutableStateFlow(ServerUiState())
         val state: StateFlow<ServerUiState> = _state.asStateFlow()

@@ -43,7 +43,15 @@ adb push server-app/output/irodori-tts-onnx/. /sdcard/Android/data/com.wearai.lo
 ```
 アプリ UI 上でエンジンに `irodori-tts-onnx` を選び、**`NPU Max (QNN HTP)`**（Hexagon NPU フル活用）と **`CPU Only (INT8)`** をいつでも切り替えて起動できます。
 
-#### B. MNN (Qwen3-TTS) ネイティブビルド
+#### B. Google TTS + Seed-VC フィルタ（読み間違い最小・モデル未配置でも即試聴可）
+- 端末の Android 設定（テキスト読み上げの出力）を Google 音声合成にしておけば、**モデル未配置のままでも `google-tts-vc`（Passthrough）で即座に動作**します。
+- Seed-VC ONNX モデルパックを配置すると、UI 上で `Seed-VC ON / Passthrough`・`Prosody Regen (F0 OFF) / Keep F0`・`NPU Max (QNN HTP) / CPU Only` を切り替えて聴き比べできます。
+```bash
+python3 server-app/scripts/export_seedvc_onnx.py --src-dir /path/to/seedvc_onnx --out-dir server-app/output/google-tts-vc
+adb push server-app/output/google-tts-vc/. /sdcard/Android/data/com.wearai.localtts.server/files/models/google-tts-vc/
+```
+
+#### C. MNN (Qwen3-TTS) ネイティブビルド
 ```bash
 # PR #5064 含む MNN 3.6.2+ を Android arm64-v8a 向けにビルドして jniLibs へ配置
 ./server-app/scripts/build_mnn_android.sh

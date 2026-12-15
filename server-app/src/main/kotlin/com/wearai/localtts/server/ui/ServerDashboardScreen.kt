@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.server.engine.EngineBackend
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.service.ServerUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -36,7 +37,7 @@ import com.wearai.localtts.server.service.ServerUiState
 fun ServerDashboardScreen(
     state: ServerUiState,
     batteryOptIgnored: Boolean,
-    onStartServer: (engineId: String, backend: EngineBackend) -> Unit,
+    onStartServer: (engineId: String, backend: EngineBackend, vcEnabled: Boolean, vcPreserveF0: Boolean) -> Unit,
     onStopServer: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
@@ -44,6 +45,8 @@ fun ServerDashboardScreen(
 ) {
     var selectedEngine by remember(state.activeEngineId) { mutableStateOf(state.activeEngineId) }
     var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
+    var vcEnabled by remember(state.vcFilterEnabled) { mutableStateOf(state.vcFilterEnabled) }
+    var vcPreserveF0 by remember(state.vcPreserveF0) { mutableStateOf(state.vcPreserveF0) }
 
     Scaffold { padding ->
         Column(
@@ -70,7 +73,7 @@ fun ServerDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        state.availableEngines.take(3).forEach { id ->
+                        state.availableEngines.take(4).forEach { id ->
                             FilterChip(
                                 selected = selectedEngine == id,
                                 onClick = { selectedEngine = id },
@@ -93,6 +96,42 @@ fun ServerDashboardScreen(
                         )
                     }
 
+                    if (selectedEngine == GoogleTtsSeedVcEngine.ENGINE_ID) {
+                        Text("Google TTS + Seed-VC Filter", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FilterChip(
+                                selected = vcEnabled,
+                                onClick = { vcEnabled = true },
+                                label = { Text("Seed-VC ON") },
+                            )
+                            FilterChip(
+                                selected = !vcEnabled,
+                                onClick = { vcEnabled = false },
+                                label = { Text("Passthrough (Raw TTS)") },
+                            )
+                        }
+                        if (vcEnabled) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FilterChip(
+                                    selected = !vcPreserveF0,
+                                    onClick = { vcPreserveF0 = false },
+                                    label = { Text("Prosody Regen (F0 OFF)") },
+                                )
+                                FilterChip(
+                                    selected = vcPreserveF0,
+                                    onClick = { vcPreserveF0 = true },
+                                    label = { Text("Keep F0 (F0 ON)") },
+                                )
+                            }
+                        }
+                    }
+
                     if (state.runtimeDiagnostics.isNotEmpty()) {
                         Text(
                             text = state.runtimeDiagnostics,
@@ -103,7 +142,7 @@ fun ServerDashboardScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onStartServer(selectedEngine, selectedBackend) },
+                            onClick = { onStartServer(selectedEngine, selectedBackend, vcEnabled, vcPreserveF0) },
                             enabled = !state.isRunning,
                         ) { Text("Start Server") }
                         OutlinedButton(

@@ -78,14 +78,21 @@ class CosyVoice3MnnEngine : TtsEngine {
 }
 
 class EngineRegistry(
-    private val factories: Map<String, () -> TtsEngine> = mapOf(
-        "mock-pcm" to { MockPcmTtsEngine() },
-        IrodoriTtsOnnxEngine.ENGINE_ID to { IrodoriTtsOnnxEngine() },
-        "qwen3-tts-mnn" to { Qwen3TtsMnnEngine() },
-        "zonos3-mini-ggml" to { Zonos3MiniGgmlEngine() },
-        "cosyvoice3-mnn" to { CosyVoice3MnnEngine() },
-    ),
+    private val factories: Map<String, () -> TtsEngine>,
 ) {
+    constructor(guideTtsFactory: (() -> GuideTtsSource)? = null) : this(
+        buildMap {
+            put("mock-pcm") { MockPcmTtsEngine() }
+            if (guideTtsFactory != null) {
+                put(GoogleTtsSeedVcEngine.ENGINE_ID) { GoogleTtsSeedVcEngine(guideTts = guideTtsFactory()) }
+            }
+            put(IrodoriTtsOnnxEngine.ENGINE_ID) { IrodoriTtsOnnxEngine() }
+            put("qwen3-tts-mnn") { Qwen3TtsMnnEngine() }
+            put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
+            put("cosyvoice3-mnn") { CosyVoice3MnnEngine() }
+        },
+    )
+
     fun availableEngineIds(): List<String> = factories.keys.toList()
 
     fun create(engineId: String): TtsEngine {

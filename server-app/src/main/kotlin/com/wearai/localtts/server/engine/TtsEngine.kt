@@ -27,6 +27,9 @@ data class EngineRuntimeConfig(
     val sampling: SamplingConfig = SamplingConfig(),
     val enableJapaneseNormalization: Boolean = true,
     val irodoriSteps: Int = 4,
+    val enableVcFilter: Boolean = true,
+    val vcPreserveF0: Boolean = false,
+    val vcSteps: Int = 10,
 )
 
 data class EngineCapabilities(
