@@ -85,6 +85,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.onnxruntime.android.qnn)
 
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)

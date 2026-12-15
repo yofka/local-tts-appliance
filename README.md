@@ -27,11 +27,23 @@ python3 -m unittest discover -s eval-tools/tests -p "test_*.py"
 # オリジナル Fenrir 風リファレンス音声生成 (要 Qwen3-TTS VoiceDesign 環境)
 python3 eval-tools/scripts/generate_reference_voice.py --out-dir eval-tools/output/ref_voices
 
-# 候補モデル比較ベンチマーク (Golden 20 発話)
-python3 eval-tools/scripts/benchmark_models.py --corpus eval-tools/corpus/golden_utterances.jsonl --ref-audio eval-tools/output/ref_voices/fenrir_like_v1.wav
+# 候補モデル比較ベンチマーク (Golden 20 発話: Qwen3-TTS / Irodori-TTS-v5-Small-MF)
+python3 eval-tools/scripts/benchmark_models.py --corpus eval-tools/corpus/golden_utterances.jsonl --ref-audio eval-tools/output/ref_voices/fenrir_like_v1.wav --engines irodori_v5_mf --irodori-repo /path/to/Irodori-TTS
 ```
 
-### 3. Phase 2: 端末 B 向け MNN (Qwen3-TTS) ネイティブビルド
+### 3. Phase 2: 端末 B 向けエンジン構築
+
+#### A. Irodori-TTS ONNX + QNN HTP NPU / CPU 切替モード（日本語最優先・推奨）
+```bash
+# ONNX モデルパック生成（text_encoder / dit_step を INT8 量子化、dacvae_decode は FP32 維持）
+python3 server-app/scripts/export_irodori_onnx.py --src-dir /path/to/irodori_onnx --out-dir server-app/output/irodori-tts-onnx --model-version v5-small-mf
+
+# 端末 B (Galaxy S26 Ultra) へモデル配置
+adb push server-app/output/irodori-tts-onnx/. /sdcard/Android/data/com.wearai.localtts.server/files/models/irodori-tts-onnx/
+```
+アプリ UI 上でエンジンに `irodori-tts-onnx` を選び、**`NPU Max (QNN HTP)`**（Hexagon NPU フル活用）と **`CPU Only (INT8)`** をいつでも切り替えて起動できます。
+
+#### B. MNN (Qwen3-TTS) ネイティブビルド
 ```bash
 # PR #5064 含む MNN 3.6.2+ を Android arm64-v8a 向けにビルドして jniLibs へ配置
 ./server-app/scripts/build_mnn_android.sh

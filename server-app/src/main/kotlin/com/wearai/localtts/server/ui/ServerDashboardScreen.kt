@@ -2,6 +2,8 @@ package com.wearai.localtts.server.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,19 +28,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.service.ServerUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ServerDashboardScreen(
     state: ServerUiState,
     batteryOptIgnored: Boolean,
-    onStartServer: (engineId: String) -> Unit,
+    onStartServer: (engineId: String, backend: EngineBackend) -> Unit,
     onStopServer: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
     selfTestLog: String,
 ) {
     var selectedEngine by remember(state.activeEngineId) { mutableStateOf(state.activeEngineId) }
+    var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
 
     Scaffold { padding ->
         Column(
@@ -61,8 +66,11 @@ fun ServerDashboardScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("TTS Engine", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.availableEngines.take(2).forEach { id ->
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        state.availableEngines.take(3).forEach { id ->
                             FilterChip(
                                 selected = selectedEngine == id,
                                 onClick = { selectedEngine = id },
@@ -70,9 +78,32 @@ fun ServerDashboardScreen(
                             )
                         }
                     }
+
+                    Text("Compute Mode (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = selectedBackend == EngineBackend.QNN_HTP,
+                            onClick = { selectedBackend = EngineBackend.QNN_HTP },
+                            label = { Text("NPU Max (QNN HTP)") },
+                        )
+                        FilterChip(
+                            selected = selectedBackend == EngineBackend.CPU,
+                            onClick = { selectedBackend = EngineBackend.CPU },
+                            label = { Text("CPU Only (INT8)") },
+                        )
+                    }
+
+                    if (state.runtimeDiagnostics.isNotEmpty()) {
+                        Text(
+                            text = state.runtimeDiagnostics,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onStartServer(selectedEngine) },
+                            onClick = { onStartServer(selectedEngine, selectedBackend) },
                             enabled = !state.isRunning,
                         ) { Text("Start Server") }
                         OutlinedButton(

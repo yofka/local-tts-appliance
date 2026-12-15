@@ -20,11 +20,13 @@ data class SamplingConfig(
 )
 
 data class EngineRuntimeConfig(
-    val preferredBackend: EngineBackend = EngineBackend.OPENCL,
+    val preferredBackend: EngineBackend = EngineBackend.QNN_HTP,
     val cpuThreads: Int = 4,
     val gpuCacheDir: File? = null,
     val useMmap: Boolean = true,
     val sampling: SamplingConfig = SamplingConfig(),
+    val enableJapaneseNormalization: Boolean = true,
+    val irodoriSteps: Int = 4,
 )
 
 data class EngineCapabilities(

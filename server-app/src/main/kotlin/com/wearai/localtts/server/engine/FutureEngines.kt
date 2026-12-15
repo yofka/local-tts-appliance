@@ -80,6 +80,7 @@ class CosyVoice3MnnEngine : TtsEngine {
 class EngineRegistry(
     private val factories: Map<String, () -> TtsEngine> = mapOf(
         "mock-pcm" to { MockPcmTtsEngine() },
+        IrodoriTtsOnnxEngine.ENGINE_ID to { IrodoriTtsOnnxEngine() },
         "qwen3-tts-mnn" to { Qwen3TtsMnnEngine() },
         "zonos3-mini-ggml" to { Zonos3MiniGgmlEngine() },
         "cosyvoice3-mnn" to { CosyVoice3MnnEngine() },

@@ -1,0 +1,244 @@
+package com.wearai.localtts.server
+
+import com.wearai.localtts.server.engine.EngineBackend
+import com.wearai.localtts.server.engine.EngineRegistry
+import com.wearai.localtts.server.engine.EngineRuntimeConfig
+import com.wearai.localtts.server.engine.EngineSynthesisRequest
+import com.wearai.localtts.server.engine.IrodoriExecutionMode
+import com.wearai.localtts.server.engine.IrodoriInferenceBackend
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.JapaneseTextNormalizer
+import com.wearai.localtts.server.engine.ResolvedIrodoriModelFiles
+import com.wearai.localtts.server.engine.VoiceProfile
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.PI
+import kotlin.math.sin
+
+class IrodoriTtsOnnxEngineTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeIrodoriBackend(
+        private val silentOutput: Boolean = false,
+    ) : IrodoriInferenceBackend {
+        override var activeMode: IrodoriExecutionMode = IrodoriExecutionMode.CPU_INT8
+        override var diagnostics: String = ""
+
+        var lastRequestedBackend: EngineBackend? = null
+        var lastResolvedFiles: ResolvedIrodoriModelFiles? = null
+        var speakerEncodeCalls: Int = 0
+        var ditStepCalls: Int = 0
+        var lastSpeakerLatentPassed: FloatArray? = null
+
+        override fun load(
+            files: ResolvedIrodoriModelFiles,
+            requestedBackend: EngineBackend,
+            cpuThreads: Int,
+            qnnCacheDir: File?,
+        ) {
+            lastRequestedBackend = requestedBackend
+            lastResolvedFiles = files
+            activeMode = if (requestedBackend == EngineBackend.QNN_HTP) {
+                IrodoriExecutionMode.NPU_QNN_HTP
+            } else {
+                IrodoriExecutionMode.CPU_INT8
+            }
+            diagnostics = "Fake(${activeMode.label})"
+        }
+
+        override fun encodeSpeakerReference(pcmFloat48k: FloatArray): FloatArray {
+            speakerEncodeCalls++
+            return floatArrayOf(0.25f, 0.5f, 0.75f, 1.0f)
+        }
+
+        override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray {
+            return FloatArray(tokenIds.size * 4) { 0.1f }
+        }
+
+        override fun predictLatentFrames(textHidden: FloatArray, tokenCount: Int, maxFrames: Int): Int {
+            return 25 // ~1.0 second at 25 Hz latent rate
+        }
+
+        override fun buildContextKv(textHidden: FloatArray, speakerLatent: FloatArray?): FloatArray {
+            lastSpeakerLatentPassed = speakerLatent
+            return floatArrayOf(1.0f, 2.0f)
+        }
+
+        override fun runDitStep(
+            latents: FloatArray,
+            frames: Int,
+            latentDim: Int,
+            tStart: Float,
+            tEnd: Float,
+            contextKv: FloatArray,
+        ): FloatArray {
+            ditStepCalls++
+            return FloatArray(frames * latentDim) { 0.05f }
+        }
+
+        override fun decodeWaveform(latents: FloatArray, frames: Int, latentDim: Int): FloatArray {
+            val n = 48_000 / 2 // 0.5 s at 48 kHz
+            if (silentOutput) return FloatArray(n)
+            return FloatArray(n) { i -> (0.25 * sin(2.0 * PI * 220.0 * i / 48_000.0)).toFloat() }
+        }
+
+        override fun close() = Unit
+    }
+
+    private fun createDummyModelDir(includeQdq: Boolean = true, includeVocos: Boolean = false): File {
+        val dir = tempFolder.newFolder("irodori_model_${System.nanoTime()}")
+        listOf(
+            "text_encoder_int8.onnx",
+            "duration.onnx",
+            "context_kv.onnx",
+            "dit_step_int8.onnx",
+            "speaker_encoder.onnx",
+            "dacvae_decode.onnx",
+        ).forEach { File(dir, it).writeText("dummy") }
+        if (includeQdq) File(dir, "dit_step_qdq.onnx").writeText("dummy-qdq")
+        if (includeVocos) File(dir, "vocos_decode.onnx").writeText("dummy-vocos")
+        return dir
+    }
+
+    private fun createDummyWav(sampleRate: Int = 24_000, durationMs: Int = 200): File {
+        val n = (sampleRate * durationMs) / 1000
+        val dataSize = n * 2
+        val buf = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+        buf.putInt(36 + dataSize)
+        buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buf.putInt(16)
+        buf.putShort(1) // PCM
+        buf.putShort(1) // mono
+        buf.putInt(sampleRate)
+        buf.putInt(sampleRate * 2)
+        buf.putShort(2)
+        buf.putShort(16)
+        buf.put("data".toByteArray(Charsets.US_ASCII))
+        buf.putInt(dataSize)
+        for (i in 0 until n) {
+            buf.putShort((0.2 * 32767 * sin(2.0 * PI * 180.0 * i / sampleRate)).toInt().toShort())
+        }
+        return tempFolder.newFile("ref_${System.nanoTime()}.wav").apply { writeBytes(buf.array()) }
+    }
+
+    @Test
+    fun japaneseNormalizerHandlesUnitsGlossaryAndV5Tags() {
+        val raw = "[calm, natural]Galaxy S26 Ultra の USB-C で 48kHz、遅延 120ms、残量 78%、15:30 に ¥1,500 です。"
+        val normalized = JapaneseTextNormalizer.normalize(raw)
+        assertTrue(normalized.startsWith("[calm, natural]"))
+        assertTrue(normalized.contains("ギャラクシー エス26 ウルトラ"))
+        assertTrue(normalized.contains("ユーエスビー シー"))
+        assertTrue(normalized.contains("48キロヘルツ"))
+        assertTrue(normalized.contains("120ミリ秒"))
+        assertTrue(normalized.contains("78パーセント"))
+        assertTrue(normalized.contains("15時30分"))
+        assertTrue(normalized.contains("1500円"))
+    }
+
+    @Test
+    fun switchesBetweenNpuMaxQnnHtpAndCpuOnlyModes() = runTest {
+        val modelDir = createDummyModelDir(includeQdq = true, includeVocos = true)
+        val backend = FakeIrodoriBackend()
+        val engine = IrodoriTtsOnnxEngine(backend = backend)
+
+        // 1. NPU Max mode selects QNN_HTP + static QDQ DiT + optional Vocos light decoder
+        engine.initialize(
+            modelDir = modelDir,
+            config = EngineRuntimeConfig(preferredBackend = EngineBackend.QNN_HTP, irodoriSteps = 4),
+        )
+        assertTrue(engine.isReady)
+        assertEquals(IrodoriExecutionMode.NPU_QNN_HTP, engine.activeExecutionMode)
+        assertEquals("dit_step_qdq.onnx", backend.lastResolvedFiles?.ditStep?.name)
+        assertTrue(backend.lastResolvedFiles?.usingLightDecoder == true)
+
+        // 2. Switching to CPU-only mode uses dit_step_int8.onnx strictly on CPU
+        engine.initialize(
+            modelDir = modelDir,
+            config = EngineRuntimeConfig(preferredBackend = EngineBackend.CPU, cpuThreads = 4, irodoriSteps = 4),
+        )
+        assertEquals(IrodoriExecutionMode.CPU_INT8, engine.activeExecutionMode)
+        assertEquals("dit_step_int8.onnx", backend.lastResolvedFiles?.ditStep?.name)
+        engine.release()
+    }
+
+    @Test
+    fun cachesSpeakerLatentAndStreams48kPcmInFourMeanFlowSteps() = runTest {
+        val modelDir = createDummyModelDir(includeQdq = false)
+        val refWav = createDummyWav(sampleRate = 24_000, durationMs = 200)
+        val backend = FakeIrodoriBackend()
+        val engine = IrodoriTtsOnnxEngine(backend = backend)
+
+        engine.initialize(modelDir, EngineRuntimeConfig(preferredBackend = EngineBackend.QNN_HTP, irodoriSteps = 4))
+        engine.loadVoiceProfile(
+            VoiceProfile(
+                id = "fenrir_like",
+                displayName = "Fenrir-like",
+                language = "ja",
+                referenceWavPath = refWav,
+            ),
+        )
+        assertEquals(1, backend.speakerEncodeCalls)
+
+        val chunks = engine.synthesizeStream(
+            EngineSynthesisRequest(
+                uttId = "utt-1",
+                segIndex = 0,
+                text = "WebSocket で 48kHz 出力します。",
+                language = "ja",
+                styleInstruct = "calm, warm",
+            ),
+            cancelFlag = AtomicBoolean(false),
+        ).toList()
+
+        assertEquals(4, backend.ditStepCalls)
+        assertNotNull(backend.lastSpeakerLatentPassed)
+        assertTrue(chunks.isNotEmpty())
+        assertTrue(chunks.last().isLast)
+        assertEquals(48_000, chunks.first().sampleRate)
+        val totalBytes = chunks.sumOf { it.pcmBytes.size }
+        assertEquals(48_000, totalBytes) // 0.5s * 48000 samples/s * 2 bytes/sample
+        engine.release()
+    }
+
+    @Test
+    fun honorsBargeInCancellationFlag() = runTest {
+        val modelDir = createDummyModelDir(includeQdq = false)
+        val backend = FakeIrodoriBackend()
+        val engine = IrodoriTtsOnnxEngine(backend = backend)
+
+        engine.initialize(modelDir, EngineRuntimeConfig(preferredBackend = EngineBackend.CPU))
+        val cancelled = AtomicBoolean(true)
+        val chunks = engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "utt-cancel", segIndex = 0, text = "キャンセル確認"),
+            cancelFlag = cancelled,
+        ).toList()
+
+        assertTrue(chunks.isEmpty())
+        assertEquals(0, backend.ditStepCalls)
+        engine.release()
+    }
+
+    @Test
+    fun registryProvidesIrodoriTtsOnnxEngine() {
+        val registry = EngineRegistry()
+        assertTrue(registry.availableEngineIds().contains(IrodoriTtsOnnxEngine.ENGINE_ID))
+        val created = registry.create(IrodoriTtsOnnxEngine.ENGINE_ID)
+        assertEquals(IrodoriTtsOnnxEngine.ENGINE_ID, created.id)
+        assertFalse(created.isReady)
+    }
+}

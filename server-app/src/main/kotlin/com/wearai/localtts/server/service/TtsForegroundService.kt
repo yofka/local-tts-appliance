@@ -13,8 +13,10 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
 import com.wearai.localtts.server.net.TtsWebSocketServer
@@ -36,11 +38,19 @@ data class ServerUiState(
     val isRunning: Boolean = false,
     val port: Int = TtsProtocolConstants.DEFAULT_PORT,
     val activeEngineId: String = "mock-pcm",
+    val activeBackend: EngineBackend = EngineBackend.QNN_HTP,
     val activeVoiceId: String = VoiceProfileStore.DEFAULT_MOCK_VOICE_ID,
-    val availableEngines: List<String> = listOf("mock-pcm", "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn"),
+    val availableEngines: List<String> = listOf(
+        "mock-pcm",
+        IrodoriTtsOnnxEngine.ENGINE_ID,
+        "qwen3-tts-mnn",
+        "zonos3-mini-ggml",
+        "cosyvoice3-mnn",
+    ),
     val connectionCount: Int = 0,
     val telemetry: DeviceTelemetrySnapshot = DeviceTelemetrySnapshot(),
     val lastMetrics: SynthesisMetrics? = null,
+    val runtimeDiagnostics: String = "",
     val statusMessage: String = "Stopped",
 )
 
@@ -76,10 +86,12 @@ class TtsForegroundService : Service() {
             }
             else -> {
                 val engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "mock-pcm"
+                val backendName = intent?.getStringExtra(EXTRA_BACKEND) ?: EngineBackend.QNN_HTP.name
+                val backend = runCatching { EngineBackend.valueOf(backendName) }.getOrDefault(EngineBackend.QNN_HTP)
                 val port = intent?.getIntExtra(EXTRA_PORT, TtsProtocolConstants.DEFAULT_PORT)
                     ?: TtsProtocolConstants.DEFAULT_PORT
-                startForegroundWithNotification("Starting Local TTS ($engineId)...")
-                startAppliance(engineId, port)
+                startForegroundWithNotification("Starting Local TTS ($engineId / ${backend.name})...")
+                startAppliance(engineId, backend, port)
                 return START_STICKY
             }
         }
@@ -93,7 +105,7 @@ class TtsForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startAppliance(engineId: String, port: Int) {
+    private fun startAppliance(engineId: String, backend: EngineBackend, port: Int) {
         serviceScope.launch {
             stopApplianceInternal()
             acquireWakeLock()
@@ -101,18 +113,23 @@ class TtsForegroundService : Service() {
             _state.value = _state.value.copy(
                 isRunning = false,
                 activeEngineId = engineId,
+                activeBackend = backend,
                 port = port,
-                statusMessage = "Initializing $engineId...",
+                runtimeDiagnostics = "",
+                statusMessage = "Initializing $engineId (${backend.name})...",
             )
 
             try {
                 val engine = engineRegistry.create(engineId)
                 val modelDir = File(filesDir, "models/$engineId")
-                val gpuCacheDir = File(filesDir, "mnn_gpu_cache").apply { mkdirs() }
+                val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
 
                 engine.initialize(
                     modelDir = if (modelDir.isDirectory) modelDir else null,
-                    config = EngineRuntimeConfig(gpuCacheDir = gpuCacheDir),
+                    config = EngineRuntimeConfig(
+                        preferredBackend = backend,
+                        gpuCacheDir = cacheDir,
+                    ),
                 )
                 voiceStore.scanDirectory()
                 val voiceProfile = voiceStore.get("default")
@@ -131,13 +148,16 @@ class TtsForegroundService : Service() {
                 activeEngine = engine
                 webSocketServer = server
 
+                val diagnostics = (engine as? IrodoriTtsOnnxEngine)?.runtimeDiagnostics.orEmpty()
                 val snap = watchdog.snapshot()
                 _state.value = _state.value.copy(
                     isRunning = true,
                     activeEngineId = engine.id,
+                    activeBackend = backend,
                     activeVoiceId = voiceStore.activeVoiceId,
                     telemetry = snap,
-                    statusMessage = "Listening on :$port",
+                    runtimeDiagnostics = diagnostics,
+                    statusMessage = "Listening on :$port (${backend.name})",
                 )
                 updateNotification(buildEndpointSummary(snap.localAddresses, port))
 
@@ -240,6 +260,7 @@ class TtsForegroundService : Service() {
         const val ACTION_START = "com.wearai.localtts.server.START"
         const val ACTION_STOP = "com.wearai.localtts.server.STOP"
         const val EXTRA_ENGINE_ID = "engine_id"
+        const val EXTRA_BACKEND = "backend"
         const val EXTRA_PORT = "port"
 
         private val _state = MutableStateFlow(ServerUiState())

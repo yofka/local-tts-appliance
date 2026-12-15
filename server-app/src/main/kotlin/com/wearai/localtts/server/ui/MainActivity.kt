@@ -39,10 +39,11 @@ class MainActivity : ComponentActivity() {
                 ServerDashboardScreen(
                     state = state,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
-                    onStartServer = { engineId ->
+                    onStartServer = { engineId, backend ->
                         val intent = Intent(this, TtsForegroundService::class.java).apply {
                             action = TtsForegroundService.ACTION_START
                             putExtra(TtsForegroundService.EXTRA_ENGINE_ID, engineId)
+                            putExtra(TtsForegroundService.EXTRA_BACKEND, backend.name)
                         }
                         startForegroundService(intent)
                     },
