@@ -325,6 +325,165 @@ class IrodoriTtsPythonAdapter(BaseTtsAdapter):
             return pcm, total_ms, total_ms
 
 
+def read_wav_pcm16_mono(wav_path: Path) -> Tuple[bytes, int]:
+    """Read a 16-bit WAV file and downmix to mono PCM16LE if multi-channel."""
+    with wave.open(str(wav_path), "rb") as wf:
+        if wf.getsampwidth() != 2:
+            raise ValueError(f"Expected 16-bit WAV, got {wf.getsampwidth() * 8}-bit: {wav_path}")
+        sr = int(wf.getframerate())
+        channels = wf.getnchannels()
+        raw = wf.readframes(wf.getnframes())
+    if channels == 1:
+        return raw, sr
+    total_samples = len(raw) // 2
+    samples = struct.unpack(f"<{total_samples}h", raw)
+    frames = total_samples // channels
+    mono = bytearray(frames * 2)
+    for f in range(frames):
+        avg = sum(samples[f * channels : (f + 1) * channels]) // channels
+        struct.pack_into("<h", mono, f * 2, max(-32768, min(32767, avg)))
+    return bytes(mono), sr
+
+
+class GoogleTtsGuideAdapter(BaseTtsAdapter):
+    """
+    Baseline Google TTS guide audio adapter.
+
+    Resolves guide audio from `--guide-audio-dir/<utt.id>.wav` (e.g. captured directly
+    from Android Google TTS via `TextToSpeech.synthesizeToFile()`), or falls back to
+    Python `gTTS` + `ffmpeg` when `--guide-audio-dir` is omitted.
+    """
+
+    def __init__(
+        self,
+        name: str = "google_tts_raw",
+        guide_audio_dir: Optional[Path] = None,
+        sample_rate: int = 24000,
+    ) -> None:
+        self.name = name
+        self.guide_audio_dir = guide_audio_dir
+        self.sample_rate = sample_rate
+
+    def generate_guide_wav(self, utt: Utterance, work_dir: Path) -> Tuple[Path, float]:
+        t0 = time.perf_counter()
+        if self.guide_audio_dir is not None:
+            candidate = self.guide_audio_dir / f"{utt.id}.wav"
+            if not candidate.is_file():
+                raise FileNotFoundError(f"Missing guide WAV for '{utt.id}': {candidate}")
+            return candidate, (time.perf_counter() - t0) * 1000.0
+
+        # Fallback: gTTS (Google Translate TTS) + ffmpeg -> 24 kHz mono PCM16 WAV
+        from gtts import gTTS  # type: ignore[import-not-found]
+
+        mp3_path = work_dir / f"{utt.id}_guide.mp3"
+        wav_path = work_dir / f"{utt.id}_guide.wav"
+        tts_lang = "ja" if utt.lang == "ja" else "en"
+        gTTS(text=utt.text, lang=tts_lang).save(str(mp3_path))
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(mp3_path),
+                "-ac",
+                "1",
+                "-ar",
+                str(self.sample_rate),
+                "-sample_fmt",
+                "s16",
+                str(wav_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not wav_path.is_file():
+            raise RuntimeError(f"ffmpeg failed converting gTTS output: {proc.stderr.strip()}")
+        return wav_path, (time.perf_counter() - t0) * 1000.0
+
+    def synthesize(self, utt: Utterance, ref_audio: Optional[Path]) -> Tuple[bytes, float, float]:
+        with tempfile.TemporaryDirectory(prefix="gtts_guide_") as tmp_dir:
+            guide_wav, elapsed_ms = self.generate_guide_wav(utt, Path(tmp_dir))
+            pcm, sr = read_wav_pcm16_mono(guide_wav)
+            self.sample_rate = sr
+            return pcm, elapsed_ms, elapsed_ms
+
+
+class GoogleTtsSeedVcAdapter(GoogleTtsGuideAdapter):
+    """
+    Cascaded 'Google TTS -> Seed-VC' speech-to-speech filter adapter.
+
+    Stage 1 produces an accurate reading guide WAV via Google TTS.
+    Stage 2 converts the guide WAV into the target reference voice using Plachtaa/seed-vc
+    (`inference.py`). By default `f0_condition=False` so Seed-VC keeps Google TTS's exact
+    Japanese reading while re-synthesizing natural human prosody and timbre.
+    """
+
+    def __init__(
+        self,
+        name: str = "google_tts_seedvc",
+        guide_audio_dir: Optional[Path] = None,
+        seed_vc_repo: Optional[Path] = None,
+        diffusion_steps: int = 10,
+        f0_condition: bool = False,
+        python_executable: str = sys.executable,
+    ) -> None:
+        super().__init__(name=name, guide_audio_dir=guide_audio_dir)
+        self.seed_vc_repo = seed_vc_repo
+        self.diffusion_steps = diffusion_steps
+        self.f0_condition = f0_condition
+        self.python_executable = python_executable
+
+    def build_vc_command(self, source_wav: Path, target_wav: Path, out_dir: Path) -> List[str]:
+        infer_script = (
+            str(self.seed_vc_repo / "inference.py")
+            if self.seed_vc_repo is not None
+            else "inference.py"
+        )
+        return [
+            self.python_executable,
+            infer_script,
+            "--source",
+            str(source_wav),
+            "--target",
+            str(target_wav),
+            "--output",
+            str(out_dir),
+            "--diffusion-steps",
+            str(self.diffusion_steps),
+            "--f0-condition",
+            "True" if self.f0_condition else "False",
+        ]
+
+    def synthesize(self, utt: Utterance, ref_audio: Optional[Path]) -> Tuple[bytes, float, float]:
+        if ref_audio is None:
+            raise ValueError(f"{self.name} requires --ref-audio as the target voice for Seed-VC")
+        with tempfile.TemporaryDirectory(prefix="gtts_seedvc_") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            guide_wav, guide_ms = self.generate_guide_wav(utt, tmp_path)
+            vc_out_dir = tmp_path / "vc_out"
+            vc_out_dir.mkdir(parents=True, exist_ok=True)
+            cmd = self.build_vc_command(guide_wav, ref_audio, vc_out_dir)
+            cwd = str(self.seed_vc_repo) if self.seed_vc_repo is not None else None
+
+            t0 = time.perf_counter()
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+            vc_ms = (time.perf_counter() - t0) * 1000.0
+            wav_outputs = sorted(vc_out_dir.glob("*.wav"))
+            if proc.returncode != 0 or not wav_outputs:
+                stderr_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+                raise RuntimeError(
+                    f"Seed-VC inference.py failed (rc={proc.returncode}): {stderr_tail}"
+                )
+
+            pcm, sr = read_wav_pcm16_mono(wav_outputs[0])
+            self.sample_rate = sr
+            total_ms = guide_ms + vc_ms
+            return pcm, total_ms, total_ms
+
+
 def render_html_report(records: List[BenchmarkRecord], out_path: Path) -> None:
     by_engine: Dict[str, List[BenchmarkRecord]] = {}
     for rec in records:
@@ -470,6 +629,9 @@ def build_adapters(
     device: str = "cuda:0",
     irodori_repo: Optional[Path] = None,
     normalize_ja: bool = True,
+    guide_audio_dir: Optional[Path] = None,
+    seed_vc_repo: Optional[Path] = None,
+    vc_steps: int = 10,
 ) -> List[BaseTtsAdapter]:
     adapters: List[BaseTtsAdapter] = []
     for name in engine_names:
@@ -510,6 +672,28 @@ def build_adapters(
                     use_style_tags=False,
                 )
             )
+        elif name == "google_tts_raw":
+            adapters.append(GoogleTtsGuideAdapter(name="google_tts_raw", guide_audio_dir=guide_audio_dir))
+        elif name == "google_tts_seedvc":
+            adapters.append(
+                GoogleTtsSeedVcAdapter(
+                    name="google_tts_seedvc",
+                    guide_audio_dir=guide_audio_dir,
+                    seed_vc_repo=seed_vc_repo,
+                    diffusion_steps=vc_steps,
+                    f0_condition=False,
+                )
+            )
+        elif name == "google_tts_seedvc_f0":
+            adapters.append(
+                GoogleTtsSeedVcAdapter(
+                    name="google_tts_seedvc_f0",
+                    guide_audio_dir=guide_audio_dir,
+                    seed_vc_repo=seed_vc_repo,
+                    diffusion_steps=vc_steps,
+                    f0_condition=True,
+                )
+            )
         else:
             raise ValueError(f"Unsupported engine '{name}'")
     return adapters
@@ -523,10 +707,28 @@ def main() -> int:
         "--engines",
         nargs="+",
         default=["mock"],
-        choices=["mock", "qwen3_0.6b", "qwen3_1.7b", "irodori_v5_mf", "irodori_v5", "irodori_v41_mf"],
+        choices=[
+            "mock",
+            "qwen3_0.6b",
+            "qwen3_1.7b",
+            "irodori_v5_mf",
+            "irodori_v5",
+            "irodori_v41_mf",
+            "google_tts_raw",
+            "google_tts_seedvc",
+            "google_tts_seedvc_f0",
+        ],
     )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--irodori-repo", type=Path, default=None, help="Path to local Aratako/Irodori-TTS checkout")
+    parser.add_argument(
+        "--guide-audio-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of pre-rendered Google TTS guide WAVs (<utt_id>.wav); uses gTTS if omitted",
+    )
+    parser.add_argument("--seed-vc-repo", type=Path, default=None, help="Path to local Plachtaa/seed-vc checkout")
+    parser.add_argument("--vc-steps", type=int, default=10, help="Diffusion steps for Seed-VC (default: 10)")
     parser.add_argument(
         "--no-normalize-ja",
         action="store_true",
@@ -541,6 +743,9 @@ def main() -> int:
         device=args.device,
         irodori_repo=args.irodori_repo,
         normalize_ja=not args.no_normalize_ja,
+        guide_audio_dir=args.guide_audio_dir,
+        seed_vc_repo=args.seed_vc_repo,
+        vc_steps=args.vc_steps,
     )
 
     records = run_benchmark(adapters, utterances, args.out_dir, ref_audio=args.ref_audio)

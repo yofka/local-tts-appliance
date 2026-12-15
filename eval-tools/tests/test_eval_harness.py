@@ -142,6 +142,70 @@ class EvalHarnessTests(unittest.TestCase):
             self.assertIn("irodori_v5_mf", html_content)
             self.assertIn("Normalized:", html_content)
 
+    def test_google_tts_raw_and_seedvc_cascaded_benchmark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            guide_dir = tmp_path / "guide_wavs"
+            guide_dir.mkdir()
+            ref_wav = tmp_path / "ref.wav"
+            grv.generate_dry_run_wav(ref_wav, sample_rate=24000, duration_sec=0.5)
+            grv.generate_dry_run_wav(guide_dir / "ja_vc_01.wav", sample_rate=24000, duration_sec=0.4)
+
+            seed_vc_repo = tmp_path / "fake_seed_vc"
+            seed_vc_repo.mkdir()
+            (seed_vc_repo / "inference.py").write_text(
+                "\n".join(
+                    [
+                        "import argparse, math, struct, wave",
+                        "from pathlib import Path",
+                        "p = argparse.ArgumentParser()",
+                        "p.add_argument('--source', required=True)",
+                        "p.add_argument('--target', required=True)",
+                        "p.add_argument('--output', required=True)",
+                        "p.add_argument('--diffusion-steps', type=int, default=10)",
+                        "p.add_argument('--f0-condition', default='False')",
+                        "a = p.parse_args()",
+                        "sr = 22050",
+                        "n = int(sr * 0.4)",
+                        "freq = 260.0 if a.f0_condition == 'False' else 310.0",
+                        "pcm = b''.join(struct.pack('<h', int(0.3 * 32767 * math.sin(2*math.pi*freq*i/sr))) for i in range(n))",
+                        "out = Path(a.output) / f'vc_{a.f0_condition}.wav'",
+                        "with wave.open(str(out), 'wb') as wf:",
+                        "    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes(pcm)",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            adapters = bm.build_adapters(
+                ["google_tts_raw", "google_tts_seedvc", "google_tts_seedvc_f0"],
+                guide_audio_dir=guide_dir,
+                seed_vc_repo=seed_vc_repo,
+                vc_steps=8,
+            )
+            self.assertEqual(len(adapters), 3)
+            self.assertFalse(adapters[1].f0_condition)  # type: ignore[attr-defined]
+            self.assertTrue(adapters[2].f0_condition)  # type: ignore[attr-defined]
+
+            utt = bm.Utterance(
+                id="ja_vc_01",
+                lang="ja",
+                category="dialogue",
+                style="calm",
+                text="今日は一月一日です。辛い料理を食べに行きます。",
+            )
+            out_dir = tmp_path / "vc_bench"
+            records = bm.run_benchmark(adapters, [utt], out_dir, ref_audio=ref_wav)
+            self.assertEqual(len(records), 3)
+            for rec in records:
+                self.assertIsNone(rec.error)
+                self.assertFalse(rec.is_digital_silence)
+                self.assertAlmostEqual(rec.audio_duration_ms, 400.0, delta=5.0)
+            html_content = (out_dir / "report.html").read_text(encoding="utf-8")
+            self.assertIn("google_tts_raw", html_content)
+            self.assertIn("google_tts_seedvc", html_content)
+            self.assertIn("google_tts_seedvc_f0", html_content)
+
 
 if __name__ == "__main__":
     unittest.main()

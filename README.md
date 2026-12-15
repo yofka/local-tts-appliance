@@ -27,8 +27,8 @@ python3 -m unittest discover -s eval-tools/tests -p "test_*.py"
 # オリジナル Fenrir 風リファレンス音声生成 (要 Qwen3-TTS VoiceDesign 環境)
 python3 eval-tools/scripts/generate_reference_voice.py --out-dir eval-tools/output/ref_voices
 
-# 候補モデル比較ベンチマーク (Golden 20 発話: Qwen3-TTS / Irodori-TTS-v5-Small-MF)
-python3 eval-tools/scripts/benchmark_models.py --corpus eval-tools/corpus/golden_utterances.jsonl --ref-audio eval-tools/output/ref_voices/fenrir_like_v1.wav --engines irodori_v5_mf --irodori-repo /path/to/Irodori-TTS
+# 候補モデル比較ベンチマーク (Golden 20 発話: Irodori-TTS-v5-Small-MF / Google TTS -> Seed-VC)
+python3 eval-tools/scripts/benchmark_models.py --corpus eval-tools/corpus/golden_utterances.jsonl --ref-audio eval-tools/output/ref_voices/fenrir_like_v1.wav --engines irodori_v5_mf google_tts_raw google_tts_seedvc --irodori-repo /path/to/Irodori-TTS --seed-vc-repo /path/to/seed-vc
 ```
 
 ### 3. Phase 2: 端末 B 向けエンジン構築
