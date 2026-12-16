@@ -15,10 +15,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,8 +29,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.server.client.LoopbackTesterUiState
+import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.service.ServerUiState
@@ -36,9 +42,13 @@ import com.wearai.localtts.server.service.ServerUiState
 @Composable
 fun ServerDashboardScreen(
     state: ServerUiState,
+    testerState: LoopbackTesterUiState,
     batteryOptIgnored: Boolean,
     onStartServer: (engineId: String, backend: EngineBackend, vcEnabled: Boolean, vcPreserveF0: Boolean) -> Unit,
     onStopServer: () -> Unit,
+    onRunLoopbackTest: (wsUrl: String, text: String) -> Unit,
+    onCancelLoopbackTest: () -> Unit,
+    onClearLoopbackHistory: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
     selfTestLog: String,
@@ -47,6 +57,8 @@ fun ServerDashboardScreen(
     var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
     var vcEnabled by remember(state.vcFilterEnabled) { mutableStateOf(state.vcFilterEnabled) }
     var vcPreserveF0 by remember(state.vcPreserveF0) { mutableStateOf(state.vcPreserveF0) }
+    var wsUrlInput by remember(state.port) { mutableStateOf(LoopbackTtsTester.defaultLoopbackUrl(state.port)) }
+    var testTextInput by remember { mutableStateOf(LoopbackTtsTester.PRESET_UTTERANCES[1].text) }
 
     Scaffold { padding ->
         Column(
@@ -149,6 +161,119 @@ fun ServerDashboardScreen(
                             onClick = onStopServer,
                             enabled = state.isRunning,
                         ) { Text("Stop") }
+                    }
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("In-App TTS Client & Latency Test", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Status: ${testerState.statusMessage}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+
+                    OutlinedTextField(
+                        value = wsUrlInput,
+                        onValueChange = { wsUrlInput = it },
+                        label = { Text("Server WebSocket URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        LoopbackTtsTester.PRESET_UTTERANCES.forEach { preset ->
+                            FilterChip(
+                                selected = testTextInput == preset.text,
+                                onClick = { testTextInput = preset.text },
+                                label = { Text(preset.label) },
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = testTextInput,
+                        onValueChange = { testTextInput = it },
+                        label = { Text("Test Utterance") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onRunLoopbackTest(wsUrlInput, testTextInput) },
+                            enabled = !testerState.isBusy && wsUrlInput.isNotBlank() && testTextInput.isNotBlank(),
+                        ) { Text(if (testerState.isBusy) "Running..." else "Generate & Play") }
+                        OutlinedButton(
+                            onClick = onCancelLoopbackTest,
+                            enabled = testerState.isBusy,
+                        ) { Text("Stop / Cancel") }
+                    }
+
+                    val latest = testerState.latestRun
+                    if (latest != null) {
+                        HorizontalDivider()
+                        Text(
+                            text = "Latest [${latest.engineLabel}]",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (latest.error != null) {
+                            Text(
+                                text = "Error: ${latest.error}",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            val playStartLabel = latest.playbackStartMs?.let { "$it ms" } ?: "-"
+                            val firstRxLabel = latest.firstAudioRxMs?.let { "$it ms" } ?: "-"
+                            Text(
+                                text = "再生開始まで: $playStartLabel  |  生成完了まで: ${latest.generationCompleteMs} ms",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = "初回PCM受信 (TTFA): $firstRxLabel | 音声長: ${latest.totalAudioMs} ms | RTF: ${"%.3f".format(latest.rtf)}",
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+
+                    if (testerState.history.isNotEmpty()) {
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Recent History (${testerState.history.size}/${LoopbackTtsTester.MAX_HISTORY_SIZE})",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            TextButton(onClick = onClearLoopbackHistory) {
+                                Text("Clear")
+                            }
+                        }
+                        testerState.history.forEach { rec ->
+                            val preview = if (rec.text.length > 18) rec.text.take(18) + "…" else rec.text
+                            val summary = if (rec.error != null) {
+                                "#${rec.runId} [${rec.engineLabel}] ERR: ${rec.error}"
+                            } else if (rec.cancelled) {
+                                "#${rec.runId} [${rec.engineLabel}] CANCELLED (${rec.generationCompleteMs}ms) — $preview"
+                            } else {
+                                "#${rec.runId} [${rec.engineLabel}] 再生 ${rec.playbackStartMs ?: "-"}ms / 完了 ${rec.generationCompleteMs}ms (RTF ${"%.2f".format(rec.rtf)}) — $preview"
+                            }
+                            Text(
+                                text = summary,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                 }
             }

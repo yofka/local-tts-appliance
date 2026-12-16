@@ -1,0 +1,116 @@
+package com.wearai.localtts.server
+
+import com.wearai.localtts.client.audio.PcmAudioSink
+import com.wearai.localtts.server.client.LoopbackTtsTester
+import com.wearai.localtts.server.engine.EngineRuntimeConfig
+import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.net.TtsWebSocketServer
+import com.wearai.localtts.server.voice.VoiceProfileStore
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.net.ServerSocket
+
+class LoopbackTtsTesterTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakePlaybackSink(
+        private val onPlaybackStarted: () -> Unit,
+    ) : PcmAudioSink {
+        private var started = false
+        var totalBytes = 0
+            private set
+
+        override fun onStreamStart(sampleRate: Int) = Unit
+
+        override fun writePcm(pcmBytes: ByteArray) {
+            totalBytes += pcmBytes.size
+            if (!started && totalBytes >= 2400) {
+                started = true
+                onPlaybackStarted()
+            }
+        }
+
+        override fun onStreamComplete() {
+            if (!started && totalBytes > 0) {
+                started = true
+                onPlaybackStarted()
+            }
+        }
+
+        override fun interrupt() {
+            started = false
+            totalBytes = 0
+        }
+
+        override fun release() {
+            interrupt()
+        }
+    }
+
+    private fun findFreePort(): Int = ServerSocket(0).use { it.localPort }
+
+    @Test
+    fun measuresPlaybackStartAndGenerationCompleteOverRealLoopbackWebSocket() = runBlocking {
+        val port = findFreePort()
+        val engine = MockPcmTtsEngine().apply { initialize(null, EngineRuntimeConfig()) }
+        val voiceStore = VoiceProfileStore(tempFolder.newFolder("voices"))
+        val server = TtsWebSocketServer(
+            host = "127.0.0.1",
+            port = port,
+            engineProvider = { engine },
+            voiceStore = voiceStore,
+        )
+        server.start(wait = false)
+
+        val tester = LoopbackTtsTester(
+            audioSinkFactory = { onStart -> FakePlaybackSink(onStart) },
+            maxHistory = 3,
+        )
+        try {
+            val wsUrl = LoopbackTtsTester.defaultLoopbackUrl(port)
+            val rec1 = tester.generateAndPlay(
+                wsUrl = wsUrl,
+                text = "あ、わかりました。確認しますね。",
+                language = "ja",
+                modeHint = "QNN_HTP",
+            )
+
+            assertNull(rec1.error)
+            assertFalse(rec1.cancelled)
+            assertTrue(rec1.engineLabel.contains("mock-pcm"))
+            assertNotNull(rec1.firstAudioRxMs)
+            assertNotNull(rec1.playbackStartMs)
+            assertTrue("generationCompleteMs should be >= playbackStartMs", rec1.generationCompleteMs >= rec1.playbackStartMs!!)
+            assertTrue("playbackStartMs should be >= firstAudioRxMs", rec1.playbackStartMs!! >= rec1.firstAudioRxMs!!)
+            assertTrue("totalAudioMs should be positive", rec1.totalAudioMs > 0L)
+
+            // Run 3 more times to verify history cap (maxHistory = 3) and newest-first order
+            repeat(3) { idx ->
+                val r = tester.generateAndPlay(wsUrl = wsUrl, text = "テスト発話 $idx", language = "ja")
+                assertNull(r.error)
+            }
+            val history = tester.state.value.history
+            assertEquals(3, history.size)
+            assertEquals(4L, history[0].runId)
+            assertEquals(3L, history[1].runId)
+            assertEquals(2L, history[2].runId)
+
+            tester.clearHistory()
+            assertTrue(tester.state.value.history.isEmpty())
+            assertNull(tester.state.value.latestRun)
+        } finally {
+            tester.release()
+            server.stop()
+            engine.release()
+        }
+    }
+}

@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
@@ -27,17 +28,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : ComponentActivity() {
 
     private lateinit var watchdog: ThermalMemoryWatchdog
+    private lateinit var loopbackTester: LoopbackTtsTester
     private var selfTestLog by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         watchdog = ThermalMemoryWatchdog(this)
+        loopbackTester = LoopbackTtsTester()
 
         setContent {
             MaterialTheme {
                 val state by TtsForegroundService.state.collectAsState()
+                val testerState by loopbackTester.state.collectAsState()
                 ServerDashboardScreen(
                     state = state,
+                    testerState = testerState,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
                     onStartServer = { engineId, backend, vcEnabled, vcPreserveF0 ->
                         val intent = Intent(this, TtsForegroundService::class.java).apply {
@@ -55,6 +60,22 @@ class MainActivity : ComponentActivity() {
                         }
                         startService(intent)
                     },
+                    onRunLoopbackTest = { wsUrl, text ->
+                        val modeHint = buildString {
+                            append(state.activeBackend.name)
+                            if (state.activeEngineId == "google-tts-vc") {
+                                append(if (state.vcFilterEnabled) "/VC" else "/RAW")
+                            }
+                        }
+                        loopbackTester.generateAndPlayAsync(
+                            wsUrl = wsUrl,
+                            text = text,
+                            language = "ja",
+                            modeHint = modeHint,
+                        )
+                    },
+                    onCancelLoopbackTest = { loopbackTester.cancelPlaybackAsync() },
+                    onClearLoopbackHistory = { loopbackTester.clearHistory() },
                     onRequestBatteryExemption = {
                         val intent = Intent(
                             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -67,6 +88,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (::loopbackTester.isInitialized) {
+            loopbackTester.release()
+        }
+        super.onDestroy()
     }
 
     private fun runLocalPlaybackSelfTest() {

@@ -81,10 +81,12 @@ android {
 
 dependencies {
     implementation(project(":protocol"))
+    implementation(project(":client-sdk"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
     implementation(libs.onnxruntime.android.qnn)
 
     implementation(libs.ktor.server.core)
