@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.wearai.localtts.server.client.LoopbackTtsTester
+import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
@@ -44,11 +45,14 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     testerState = testerState,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
-                    onStartServer = { engineId, backend, vcEnabled, vcPreserveF0 ->
+                    onStartServer = { engineId, backend, irodoriVariant, preferDistilled, streamingDecode, vcEnabled, vcPreserveF0 ->
                         val intent = Intent(this, TtsForegroundService::class.java).apply {
                             action = TtsForegroundService.ACTION_START
                             putExtra(TtsForegroundService.EXTRA_ENGINE_ID, engineId)
                             putExtra(TtsForegroundService.EXTRA_BACKEND, backend.name)
+                            putExtra(TtsForegroundService.EXTRA_IRODORI_VARIANT, irodoriVariant)
+                            putExtra(TtsForegroundService.EXTRA_PREFER_DISTILLED_DECODER, preferDistilled)
+                            putExtra(TtsForegroundService.EXTRA_STREAMING_DECODE, streamingDecode)
                             putExtra(TtsForegroundService.EXTRA_VC_ENABLED, vcEnabled)
                             putExtra(TtsForegroundService.EXTRA_VC_PRESERVE_F0, vcPreserveF0)
                         }
@@ -60,10 +64,14 @@ class MainActivity : ComponentActivity() {
                         }
                         startService(intent)
                     },
-                    onRunLoopbackTest = { wsUrl, text ->
+                    onRunLoopbackTest = { wsUrl, text, deliveryMode ->
                         val modeHint = buildString {
                             append(state.activeBackend.name)
-                            if (state.activeEngineId == "google-tts-vc") {
+                            if (state.activeEngineId == "irodori-tts-onnx") {
+                                append("/")
+                                append(state.irodoriVariantId)
+                                if (state.preferDistilledDecoder) append("/24k")
+                            } else if (state.activeEngineId == "google-tts-vc") {
                                 append(if (state.vcFilterEnabled) "/VC" else "/RAW")
                             }
                         }
@@ -72,6 +80,7 @@ class MainActivity : ComponentActivity() {
                             text = text,
                             language = "ja",
                             modeHint = modeHint,
+                            deliveryMode = deliveryMode,
                         )
                     },
                     onCancelLoopbackTest = { loopbackTester.cancelPlaybackAsync() },

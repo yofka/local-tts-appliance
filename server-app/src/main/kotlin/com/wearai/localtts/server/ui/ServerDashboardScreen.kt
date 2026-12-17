@@ -34,8 +34,11 @@ import androidx.compose.ui.unit.dp
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.server.client.LoopbackTesterUiState
 import com.wearai.localtts.server.client.LoopbackTtsTester
+import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriModelVariant
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.service.ServerUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -44,9 +47,17 @@ fun ServerDashboardScreen(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
     batteryOptIgnored: Boolean,
-    onStartServer: (engineId: String, backend: EngineBackend, vcEnabled: Boolean, vcPreserveF0: Boolean) -> Unit,
+    onStartServer: (
+        engineId: String,
+        backend: EngineBackend,
+        irodoriVariant: String,
+        preferDistilledDecoder: Boolean,
+        streamingDecode: Boolean,
+        vcEnabled: Boolean,
+        vcPreserveF0: Boolean,
+    ) -> Unit,
     onStopServer: () -> Unit,
-    onRunLoopbackTest: (wsUrl: String, text: String) -> Unit,
+    onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
     onCancelLoopbackTest: () -> Unit,
     onClearLoopbackHistory: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
@@ -55,10 +66,24 @@ fun ServerDashboardScreen(
 ) {
     var selectedEngine by remember(state.activeEngineId) { mutableStateOf(state.activeEngineId) }
     var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
+    var selectedIrodoriVariant by remember(state.irodoriVariantId) { mutableStateOf(state.irodoriVariantId) }
+    var preferDistilledDecoder by remember(state.preferDistilledDecoder) { mutableStateOf(state.preferDistilledDecoder) }
+    var streamingDecode by remember(state.streamingDecodeEnabled) { mutableStateOf(state.streamingDecodeEnabled) }
     var vcEnabled by remember(state.vcFilterEnabled) { mutableStateOf(state.vcFilterEnabled) }
     var vcPreserveF0 by remember(state.vcPreserveF0) { mutableStateOf(state.vcPreserveF0) }
     var wsUrlInput by remember(state.port) { mutableStateOf(LoopbackTtsTester.defaultLoopbackUrl(state.port)) }
     var testTextInput by remember { mutableStateOf(LoopbackTtsTester.PRESET_UTTERANCES[1].text) }
+    var deliveryMode by remember(testerState.deliveryMode) { mutableStateOf(testerState.deliveryMode) }
+
+    val configChanged = state.isRunning && (
+        selectedEngine != state.activeEngineId ||
+            selectedBackend != state.activeBackend ||
+            selectedIrodoriVariant != state.irodoriVariantId ||
+            preferDistilledDecoder != state.preferDistilledDecoder ||
+            streamingDecode != state.streamingDecodeEnabled ||
+            vcEnabled != state.vcFilterEnabled ||
+            vcPreserveF0 != state.vcPreserveF0
+        )
 
     Scaffold { padding ->
         Column(
@@ -80,7 +105,7 @@ fun ServerDashboardScreen(
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TTS Engine", style = MaterialTheme.typography.titleMedium)
+                    Text("TTS Engine & Model Switcher", style = MaterialTheme.typography.titleMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -106,6 +131,43 @@ fun ServerDashboardScreen(
                             onClick = { selectedBackend = EngineBackend.CPU },
                             label = { Text("CPU Only (INT8)") },
                         )
+                    }
+
+                    if (selectedEngine == IrodoriTtsOnnxEngine.ENGINE_ID) {
+                        Text("Irodori Model Variant", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IrodoriModelVariant.entries.forEach { variant ->
+                                FilterChip(
+                                    selected = selectedIrodoriVariant == variant.id,
+                                    onClick = { selectedIrodoriVariant = variant.id },
+                                    label = { Text(variant.displayName) },
+                                )
+                            }
+                        }
+                        Text("Irodori Decoder & Server Output", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FilterChip(
+                                selected = preferDistilledDecoder,
+                                onClick = { preferDistilledDecoder = true },
+                                label = { Text("Distilled 24k (DeNA)") },
+                            )
+                            FilterChip(
+                                selected = !preferDistilledDecoder,
+                                onClick = { preferDistilledDecoder = false },
+                                label = { Text("Original 48k") },
+                            )
+                            FilterChip(
+                                selected = streamingDecode,
+                                onClick = { streamingDecode = !streamingDecode },
+                                label = { Text(if (streamingDecode) "Stream Decode: ON" else "Stream Decode: OFF") },
+                            )
+                        }
                     }
 
                     if (selectedEngine == GoogleTtsSeedVcEngine.ENGINE_ID) {
@@ -154,9 +216,19 @@ fun ServerDashboardScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onStartServer(selectedEngine, selectedBackend, vcEnabled, vcPreserveF0) },
-                            enabled = !state.isRunning,
-                        ) { Text("Start Server") }
+                            onClick = {
+                                onStartServer(
+                                    selectedEngine,
+                                    selectedBackend,
+                                    selectedIrodoriVariant,
+                                    preferDistilledDecoder,
+                                    streamingDecode,
+                                    vcEnabled,
+                                    vcPreserveF0,
+                                )
+                            },
+                            enabled = !state.isRunning || configChanged,
+                        ) { Text(if (configChanged) "Switch & Restart" else "Start Server") }
                         OutlinedButton(
                             onClick = onStopServer,
                             enabled = state.isRunning,
@@ -180,6 +252,20 @@ fun ServerDashboardScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    Text("Playback Mode", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        PlaybackDeliveryMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = deliveryMode == mode,
+                                onClick = { deliveryMode = mode },
+                                label = { Text(mode.label) },
+                            )
+                        }
+                    }
 
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -205,7 +291,7 @@ fun ServerDashboardScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onRunLoopbackTest(wsUrlInput, testTextInput) },
+                            onClick = { onRunLoopbackTest(wsUrlInput, testTextInput, deliveryMode) },
                             enabled = !testerState.isBusy && wsUrlInput.isNotBlank() && testTextInput.isNotBlank(),
                         ) { Text(if (testerState.isBusy) "Running..." else "Generate & Play") }
                         OutlinedButton(
@@ -218,7 +304,7 @@ fun ServerDashboardScreen(
                     if (latest != null) {
                         HorizontalDivider()
                         Text(
-                            text = "Latest [${latest.engineLabel}]",
+                            text = "Latest [${latest.engineLabel} / ${latest.deliveryMode.shortLabel}]",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                         )
@@ -261,12 +347,13 @@ fun ServerDashboardScreen(
                         }
                         testerState.history.forEach { rec ->
                             val preview = if (rec.text.length > 18) rec.text.take(18) + "…" else rec.text
+                            val tag = "${rec.engineLabel}/${rec.deliveryMode.shortLabel}"
                             val summary = if (rec.error != null) {
-                                "#${rec.runId} [${rec.engineLabel}] ERR: ${rec.error}"
+                                "#${rec.runId} [$tag] ERR: ${rec.error}"
                             } else if (rec.cancelled) {
-                                "#${rec.runId} [${rec.engineLabel}] CANCELLED (${rec.generationCompleteMs}ms) — $preview"
+                                "#${rec.runId} [$tag] CANCELLED (${rec.generationCompleteMs}ms) — $preview"
                             } else {
-                                "#${rec.runId} [${rec.engineLabel}] 再生 ${rec.playbackStartMs ?: "-"}ms / 完了 ${rec.generationCompleteMs}ms (RTF ${"%.2f".format(rec.rtf)}) — $preview"
+                                "#${rec.runId} [$tag] 再生 ${rec.playbackStartMs ?: "-"}ms / 完了 ${rec.generationCompleteMs}ms (RTF ${"%.2f".format(rec.rtf)}) — $preview"
                             }
                             Text(
                                 text = summary,

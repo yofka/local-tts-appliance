@@ -2,6 +2,7 @@ package com.wearai.localtts.server
 
 import com.wearai.localtts.client.audio.PcmAudioSink
 import com.wearai.localtts.server.client.LoopbackTtsTester
+import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
 import com.wearai.localtts.server.net.TtsWebSocketServer
@@ -93,8 +94,20 @@ class LoopbackTtsTesterTest {
             assertTrue("playbackStartMs should be >= firstAudioRxMs", rec1.playbackStartMs!! >= rec1.firstAudioRxMs!!)
             assertTrue("totalAudioMs should be positive", rec1.totalAudioMs > 0L)
 
-            // Run 3 more times to verify history cap (maxHistory = 3) and newest-first order
-            repeat(3) { idx ->
+            // Also verify BATCH mode buffers until generation completes before starting playback
+            val recBatch = tester.generateAndPlay(
+                wsUrl = wsUrl,
+                text = "バッチ再生モードのテストです。",
+                language = "ja",
+                deliveryMode = PlaybackDeliveryMode.BATCH,
+            )
+            assertNull(recBatch.error)
+            assertEquals(PlaybackDeliveryMode.BATCH, recBatch.deliveryMode)
+            assertNotNull(recBatch.playbackStartMs)
+            assertTrue(recBatch.totalAudioMs > 0L)
+
+            // Run 2 more times to verify history cap (maxHistory = 3) and newest-first order
+            repeat(2) { idx ->
                 val r = tester.generateAndPlay(wsUrl = wsUrl, text = "テスト発話 $idx", language = "ja")
                 assertNull(r.error)
             }

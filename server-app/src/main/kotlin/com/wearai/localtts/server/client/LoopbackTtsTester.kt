@@ -20,6 +20,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+enum class PlaybackDeliveryMode(val shortLabel: String, val label: String) {
+    STREAMING("Streaming", "Streaming (逐次生成＆再生)"),
+    BATCH("Batch", "Batch (一括生成→再生)"),
+}
+
 data class TtsPresetUtterance(
     val label: String,
     val text: String,
@@ -30,6 +35,7 @@ data class TtsTestRunRecord(
     val runId: Long,
     val wsUrl: String,
     val engineLabel: String,
+    val deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     val text: String,
     val playbackStartMs: Long?,
     val generationCompleteMs: Long,
@@ -42,6 +48,7 @@ data class TtsTestRunRecord(
 
 data class LoopbackTesterUiState(
     val wsUrl: String = LoopbackTtsTester.defaultLoopbackUrl(TtsProtocolConstants.DEFAULT_PORT),
+    val deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     val isBusy: Boolean = false,
     val connectedEngine: String? = null,
     val statusMessage: String = "Idle",
@@ -50,8 +57,9 @@ data class LoopbackTesterUiState(
 )
 
 /**
- * Wraps a [PcmAudioSink] to timestamp the first received PCM frame (`firstAudioRxNs`)
- * and total received PCM duration while delegating actual playback.
+ * Wraps a [PcmAudioSink] to timestamp the first received PCM frame (`firstAudioRxNs`),
+ * support [PlaybackDeliveryMode.STREAMING] vs [PlaybackDeliveryMode.BATCH] (buffer until
+ * generation completes, then play), and measure total received PCM duration.
  */
 class TimingPcmAudioSink(
     private val delegate: PcmAudioSink,
@@ -59,12 +67,18 @@ class TimingPcmAudioSink(
     @Volatile
     private var sampleRate: Int = TtsProtocolConstants.DEFAULT_SAMPLE_RATE
 
+    @Volatile
+    var deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING
+
     private val firstAudioRxNs = AtomicLong(-1L)
     private val totalPcmBytes = AtomicLong(0L)
+    private val batchBuffer = java.io.ByteArrayOutputStream()
 
-    fun resetTiming() {
+    fun resetTiming(mode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING) {
+        deliveryMode = mode
         firstAudioRxNs.set(-1L)
         totalPcmBytes.set(0L)
+        synchronized(batchBuffer) { batchBuffer.reset() }
     }
 
     fun firstAudioRxTimeNs(): Long = firstAudioRxNs.get()
@@ -85,18 +99,32 @@ class TimingPcmAudioSink(
             firstAudioRxNs.compareAndSet(-1L, System.nanoTime())
             totalPcmBytes.addAndGet(pcmBytes.size.toLong())
         }
-        delegate.writePcm(pcmBytes)
+        if (deliveryMode == PlaybackDeliveryMode.BATCH) {
+            synchronized(batchBuffer) { batchBuffer.write(pcmBytes) }
+        } else {
+            delegate.writePcm(pcmBytes)
+        }
     }
 
     override fun onStreamComplete() {
+        if (deliveryMode == PlaybackDeliveryMode.BATCH) {
+            val allBytes = synchronized(batchBuffer) {
+                batchBuffer.toByteArray().also { batchBuffer.reset() }
+            }
+            if (allBytes.isNotEmpty()) {
+                delegate.writePcm(allBytes)
+            }
+        }
         delegate.onStreamComplete()
     }
 
     override fun interrupt() {
+        synchronized(batchBuffer) { batchBuffer.reset() }
         delegate.interrupt()
     }
 
     override fun release() {
+        synchronized(batchBuffer) { batchBuffer.reset() }
         delegate.release()
     }
 }
@@ -151,10 +179,17 @@ class LoopbackTtsTester(
         text: String,
         language: String = "ja",
         modeHint: String = "",
+        deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     ): Job {
         activeJob?.cancel()
         val job = scope.launch {
-            generateAndPlay(wsUrl = wsUrl, text = text, language = language, modeHint = modeHint)
+            generateAndPlay(
+                wsUrl = wsUrl,
+                text = text,
+                language = language,
+                modeHint = modeHint,
+                deliveryMode = deliveryMode,
+            )
         }
         activeJob = job
         return job
@@ -165,6 +200,7 @@ class LoopbackTtsTester(
         text: String,
         language: String = "ja",
         modeHint: String = "",
+        deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     ): TtsTestRunRecord {
         val trimmedUrl = wsUrl.trim()
         val trimmedText = text.trim()
@@ -173,13 +209,14 @@ class LoopbackTtsTester(
 
         cancelledFlag.set(false)
         timingSink.interrupt()
-        timingSink.resetTiming()
+        timingSink.resetTiming(deliveryMode)
         playbackStartNs.set(-1L)
 
         _state.value = _state.value.copy(
             wsUrl = trimmedUrl,
+            deliveryMode = deliveryMode,
             isBusy = true,
-            statusMessage = "Connecting to $trimmedUrl...",
+            statusMessage = "Connecting to $trimmedUrl (${deliveryMode.shortLabel})...",
         )
 
         var engineLabel = "unknown"
@@ -206,7 +243,7 @@ class LoopbackTtsTester(
 
             _state.value = _state.value.copy(
                 connectedEngine = hello.activeEngine,
-                statusMessage = "Synthesizing via $engineLabel...",
+                statusMessage = "Synthesizing [${deliveryMode.shortLabel}] via $engineLabel...",
             )
 
             val uttId = "loopback-${UUID.randomUUID()}"
@@ -239,6 +276,7 @@ class LoopbackTtsTester(
                 runId = runCounter.incrementAndGet(),
                 wsUrl = trimmedUrl,
                 engineLabel = engineLabel,
+                deliveryMode = deliveryMode,
                 text = trimmedText,
                 playbackStartMs = playStart,
                 generationCompleteMs = genCompleteMs,
@@ -249,7 +287,7 @@ class LoopbackTtsTester(
             )
             recordResult(
                 record = record,
-                status = if (wasCancelled) "Cancelled" else "Done (再生開始 ${playStart ?: "-"}ms / 生成完了 ${genCompleteMs}ms)",
+                status = if (wasCancelled) "Cancelled" else "Done [${deliveryMode.shortLabel}] (再生開始 ${playStart ?: "-"}ms / 生成完了 ${genCompleteMs}ms)",
             )
             record
         } catch (t: Throwable) {
@@ -259,6 +297,7 @@ class LoopbackTtsTester(
                 runId = runCounter.incrementAndGet(),
                 wsUrl = trimmedUrl,
                 engineLabel = engineLabel,
+                deliveryMode = deliveryMode,
                 text = trimmedText,
                 playbackStartMs = playbackStartNs.get().takeIf { it >= 0L }?.let { ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L) },
                 generationCompleteMs = elapsedMs,

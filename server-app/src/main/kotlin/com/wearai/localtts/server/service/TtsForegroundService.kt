@@ -18,6 +18,7 @@ import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
@@ -41,6 +42,9 @@ data class ServerUiState(
     val port: Int = TtsProtocolConstants.DEFAULT_PORT,
     val activeEngineId: String = "mock-pcm",
     val activeBackend: EngineBackend = EngineBackend.QNN_HTP,
+    val irodoriVariantId: String = IrodoriModelVariant.V5_PDD_2STEP.id,
+    val preferDistilledDecoder: Boolean = true,
+    val streamingDecodeEnabled: Boolean = true,
     val vcFilterEnabled: Boolean = true,
     val vcPreserveF0: Boolean = false,
     val activeVoiceId: String = VoiceProfileStore.DEFAULT_MOCK_VOICE_ID,
@@ -96,12 +100,25 @@ class TtsForegroundService : Service() {
                 val engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "mock-pcm"
                 val backendName = intent?.getStringExtra(EXTRA_BACKEND) ?: EngineBackend.QNN_HTP.name
                 val backend = runCatching { EngineBackend.valueOf(backendName) }.getOrDefault(EngineBackend.QNN_HTP)
+                val irodoriVariant = intent?.getStringExtra(EXTRA_IRODORI_VARIANT)
+                    ?: IrodoriModelVariant.V5_PDD_2STEP.id
+                val preferDistilled = intent?.getBooleanExtra(EXTRA_PREFER_DISTILLED_DECODER, true) ?: true
+                val streamingDecode = intent?.getBooleanExtra(EXTRA_STREAMING_DECODE, true) ?: true
                 val vcEnabled = intent?.getBooleanExtra(EXTRA_VC_ENABLED, true) ?: true
                 val vcPreserveF0 = intent?.getBooleanExtra(EXTRA_VC_PRESERVE_F0, false) ?: false
                 val port = intent?.getIntExtra(EXTRA_PORT, TtsProtocolConstants.DEFAULT_PORT)
                     ?: TtsProtocolConstants.DEFAULT_PORT
                 startForegroundWithNotification("Starting Local TTS ($engineId / ${backend.name})...")
-                startAppliance(engineId, backend, vcEnabled, vcPreserveF0, port)
+                startAppliance(
+                    engineId = engineId,
+                    backend = backend,
+                    irodoriVariant = irodoriVariant,
+                    preferDistilledDecoder = preferDistilled,
+                    streamingDecode = streamingDecode,
+                    vcEnabled = vcEnabled,
+                    vcPreserveF0 = vcPreserveF0,
+                    port = port,
+                )
                 return START_STICKY
             }
         }
@@ -118,6 +135,9 @@ class TtsForegroundService : Service() {
     private fun startAppliance(
         engineId: String,
         backend: EngineBackend,
+        irodoriVariant: String,
+        preferDistilledDecoder: Boolean,
+        streamingDecode: Boolean,
         vcEnabled: Boolean,
         vcPreserveF0: Boolean,
         port: Int,
@@ -126,10 +146,14 @@ class TtsForegroundService : Service() {
             stopApplianceInternal()
             acquireWakeLock()
 
+            val variantEnum = IrodoriModelVariant.fromId(irodoriVariant)
             _state.value = _state.value.copy(
                 isRunning = false,
                 activeEngineId = engineId,
                 activeBackend = backend,
+                irodoriVariantId = variantEnum.id,
+                preferDistilledDecoder = preferDistilledDecoder,
+                streamingDecodeEnabled = streamingDecode,
                 vcFilterEnabled = vcEnabled,
                 vcPreserveF0 = vcPreserveF0,
                 port = port,
@@ -147,6 +171,10 @@ class TtsForegroundService : Service() {
                     config = EngineRuntimeConfig(
                         preferredBackend = backend,
                         gpuCacheDir = cacheDir,
+                        irodoriSteps = variantEnum.defaultSteps,
+                        irodoriVariantId = variantEnum.id,
+                        preferDistilledDecoder = preferDistilledDecoder,
+                        enableStreamingDecode = streamingDecode,
                         enableVcFilter = vcEnabled,
                         vcPreserveF0 = vcPreserveF0,
                     ),
@@ -179,6 +207,9 @@ class TtsForegroundService : Service() {
                     isRunning = true,
                     activeEngineId = engine.id,
                     activeBackend = backend,
+                    irodoriVariantId = variantEnum.id,
+                    preferDistilledDecoder = preferDistilledDecoder,
+                    streamingDecodeEnabled = streamingDecode,
                     vcFilterEnabled = vcEnabled,
                     vcPreserveF0 = vcPreserveF0,
                     activeVoiceId = voiceStore.activeVoiceId,
@@ -289,6 +320,9 @@ class TtsForegroundService : Service() {
         const val ACTION_STOP = "com.wearai.localtts.server.STOP"
         const val EXTRA_ENGINE_ID = "engine_id"
         const val EXTRA_BACKEND = "backend"
+        const val EXTRA_IRODORI_VARIANT = "irodori_variant"
+        const val EXTRA_PREFER_DISTILLED_DECODER = "prefer_distilled_decoder"
+        const val EXTRA_STREAMING_DECODE = "streaming_decode"
         const val EXTRA_VC_ENABLED = "vc_enabled"
         const val EXTRA_VC_PRESERVE_F0 = "vc_preserve_f0"
         const val EXTRA_PORT = "port"

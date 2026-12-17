@@ -641,6 +641,26 @@ def build_adapters(
             adapters.append(Qwen3TtsPythonAdapter("Qwen/Qwen3-TTS-12Hz-0.6B-Base", "qwen3_tts_0.6b", device))
         elif name == "qwen3_1.7b":
             adapters.append(Qwen3TtsPythonAdapter("Qwen/Qwen3-TTS-12Hz-1.7B-Base", "qwen3_tts_1.7b", device))
+        elif name == "irodori_v5_pdd2":
+            adapters.append(
+                IrodoriTtsPythonAdapter(
+                    checkpoint="dena-ai/Irodori-TTS-v5-Small-PDD-2step",
+                    name="irodori_v5_pdd2",
+                    num_steps=2,
+                    irodori_repo=irodori_repo,
+                    normalize_ja=normalize_ja,
+                )
+            )
+        elif name == "irodori_v5_pdd4":
+            adapters.append(
+                IrodoriTtsPythonAdapter(
+                    checkpoint="dena-ai/Irodori-TTS-v5-Small-PDD-4step",
+                    name="irodori_v5_pdd4",
+                    num_steps=4,
+                    irodori_repo=irodori_repo,
+                    normalize_ja=normalize_ja,
+                )
+            )
         elif name == "irodori_v5_mf":
             adapters.append(
                 IrodoriTtsPythonAdapter(
@@ -711,6 +731,8 @@ def main() -> int:
             "mock",
             "qwen3_0.6b",
             "qwen3_1.7b",
+            "irodori_v5_pdd2",
+            "irodori_v5_pdd4",
             "irodori_v5_mf",
             "irodori_v5",
             "irodori_v41_mf",

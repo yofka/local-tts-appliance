@@ -183,7 +183,14 @@ class IrodoriTtsOnnxEngineTest {
         val backend = FakeIrodoriBackend()
         val engine = IrodoriTtsOnnxEngine(backend = backend)
 
-        engine.initialize(modelDir, EngineRuntimeConfig(preferredBackend = EngineBackend.QNN_HTP, irodoriSteps = 4))
+        engine.initialize(
+            modelDir,
+            EngineRuntimeConfig(
+                preferredBackend = EngineBackend.QNN_HTP,
+                irodoriVariantId = "v5-mf",
+                irodoriSteps = 4,
+            ),
+        )
         engine.loadVoiceProfile(
             VoiceProfile(
                 id = "fenrir_like",
@@ -212,6 +219,70 @@ class IrodoriTtsOnnxEngineTest {
         assertEquals(48_000, chunks.first().sampleRate)
         val totalBytes = chunks.sumOf { it.pcmBytes.size }
         assertEquals(48_000, totalBytes) // 0.5s * 48000 samples/s * 2 bytes/sample
+        engine.release()
+    }
+
+    @Test
+    fun runsDenaPddTwoStepWithDistilled24kDecoderAndStreamingChunks() = runTest {
+        val modelDir = createDummyModelDir(includeQdq = true)
+        File(modelDir, "distilled_decoder.onnx").writeText("dummy-dena-6.15m")
+
+        var decodeCalls = 0
+        val pddBackend = object : IrodoriInferenceBackend {
+            override var activeMode = com.wearai.localtts.server.engine.IrodoriExecutionMode.NPU_QNN_HTP
+            override var diagnostics = "FakePDD"
+            var ditCalls = 0
+            var resolved: ResolvedIrodoriModelFiles? = null
+
+            override fun load(files: ResolvedIrodoriModelFiles, requestedBackend: EngineBackend, cpuThreads: Int, qnnCacheDir: File?) {
+                resolved = files
+            }
+            override fun encodeSpeakerReference(pcmFloat48k: FloatArray) = floatArrayOf(1f)
+            override fun encodeText(tokenIds: LongArray, attentionMask: LongArray) = FloatArray(tokenIds.size * 4) { 0.1f }
+            override fun predictLatentFrames(textHidden: FloatArray, tokenCount: Int, maxFrames: Int) = 60 // > 25 triggers streaming decode
+            override fun buildContextKv(textHidden: FloatArray, speakerLatent: FloatArray?) = floatArrayOf(1f)
+            override fun runDitStep(latents: FloatArray, frames: Int, latentDim: Int, tStart: Float, tEnd: Float, contextKv: FloatArray): FloatArray {
+                ditCalls++
+                // Return 2-head concatenated PDD output (frames * 2 * latentDim)
+                return FloatArray(frames * 2 * latentDim) { 0.05f }
+            }
+            override fun decodeWaveform(latents: FloatArray, frames: Int, latentDim: Int): FloatArray {
+                decodeCalls++
+                val samplesPerFrame = 960 // 24000 / 25
+                return FloatArray(frames * samplesPerFrame) { i -> (0.2 * sin(2.0 * PI * 220.0 * i / 24_000.0)).toFloat() }
+            }
+            override fun close() = Unit
+        }
+
+        val schedule = IrodoriTtsOnnxEngine.pddTimeSchedule(2)
+        assertEquals(3, schedule.size)
+        assertEquals(1.0f, schedule[0], 1e-5f)
+        assertEquals(0.0f, schedule[2], 1e-5f)
+        assertTrue(schedule[1] in 0.65f..0.75f) // cos(pi/4) ~= 0.7071
+
+        val engine = IrodoriTtsOnnxEngine(backend = pddBackend)
+        engine.initialize(
+            modelDir = modelDir,
+            config = EngineRuntimeConfig(
+                preferredBackend = EngineBackend.QNN_HTP,
+                irodoriVariantId = "v5-pdd-2step",
+                preferDistilledDecoder = true,
+                enableStreamingDecode = true,
+            ),
+        )
+        assertEquals(24_000, engine.capabilities.nativeSampleRate)
+        assertEquals("dena-distilled", pddBackend.resolved?.decoderLabel)
+
+        val chunks = engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "pdd2-stream", segIndex = 0, text = "DeNA の 2 ステップ蒸留モデルをストリーミング再生します。"),
+            cancelFlag = AtomicBoolean(false),
+        ).toList()
+
+        assertEquals(2, pddBackend.ditCalls)
+        assertEquals(3, decodeCalls) // 60 frames / 25 frames per streaming window = 3 decode windows
+        assertTrue(chunks.isNotEmpty())
+        assertTrue(chunks.last().isLast)
+        assertEquals(24_000, chunks.first().sampleRate)
         engine.release()
     }
 
