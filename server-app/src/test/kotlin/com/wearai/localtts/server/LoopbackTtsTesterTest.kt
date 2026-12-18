@@ -94,6 +94,24 @@ class LoopbackTtsTesterTest {
             assertTrue("playbackStartMs should be >= firstAudioRxMs", rec1.playbackStartMs!! >= rec1.firstAudioRxMs!!)
             assertTrue("totalAudioMs should be positive", rec1.totalAudioMs > 0L)
 
+            val trace = rec1.timeline
+            assertNotNull("timeline trace should be recorded for completed run", trace)
+            val stagesPresent = trace!!.spans.map { it.stage }.toSet()
+            assertEquals(
+                "all 5 pipeline stages should be recorded",
+                com.wearai.localtts.server.client.TimelineStage.entries.toSet(),
+                stagesPresent,
+            )
+            assertTrue("rows should include Prefill + at least 1 chunk", trace.rows.size >= 2)
+            val reqPt = trace.findPoint(com.wearai.localtts.server.client.TimelineTraceBuilder.POINT_REQ_SENT)
+            val playPt = trace.findPoint(com.wearai.localtts.server.client.TimelineTraceBuilder.POINT_PLAYBACK_START)
+            val genEndPt = trace.findPoint(com.wearai.localtts.server.client.TimelineTraceBuilder.POINT_GEN_COMPLETE)
+            assertNotNull(reqPt)
+            assertNotNull(playPt)
+            assertNotNull(genEndPt)
+            assertEquals(rec1.generationCompleteMs, trace.deltaMs(reqPt!!, genEndPt!!))
+            assertTrue(trace.deltaMs(reqPt, playPt!!) >= 0L)
+
             // Also verify BATCH mode buffers until generation completes before starting playback
             val recBatch = tester.generateAndPlay(
                 wsUrl = wsUrl,
@@ -104,6 +122,7 @@ class LoopbackTtsTesterTest {
             assertNull(recBatch.error)
             assertEquals(PlaybackDeliveryMode.BATCH, recBatch.deliveryMode)
             assertNotNull(recBatch.playbackStartMs)
+            assertNotNull(recBatch.timeline)
             assertTrue(recBatch.totalAudioMs > 0L)
 
             // Run 2 more times to verify history cap (maxHistory = 3) and newest-first order

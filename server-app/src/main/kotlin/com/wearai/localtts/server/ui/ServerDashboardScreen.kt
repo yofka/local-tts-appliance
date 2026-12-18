@@ -20,6 +20,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +42,8 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.service.ServerUiState
+
+private enum class DashboardTab { DASHBOARD, TIMELINE }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,6 +68,7 @@ fun ServerDashboardScreen(
     onRunLocalSelfTest: () -> Unit,
     selfTestLog: String,
 ) {
+    var activeTab by remember { mutableStateOf(DashboardTab.DASHBOARD) }
     var selectedEngine by remember(state.activeEngineId) { mutableStateOf(state.activeEngineId) }
     var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
     var selectedIrodoriVariant by remember(state.irodoriVariantId) { mutableStateOf(state.irodoriVariantId) }
@@ -84,8 +89,37 @@ fun ServerDashboardScreen(
             vcEnabled != state.vcFilterEnabled ||
             vcPreserveF0 != state.vcPreserveF0
         )
+    val timelineCount = testerState.history.count { it.timeline != null }
 
-    Scaffold { padding ->
+    Scaffold(
+        topBar = {
+            TabRow(selectedTabIndex = activeTab.ordinal) {
+                Tab(
+                    selected = activeTab == DashboardTab.DASHBOARD,
+                    onClick = { activeTab = DashboardTab.DASHBOARD },
+                    text = { Text("Dashboard") },
+                )
+                Tab(
+                    selected = activeTab == DashboardTab.TIMELINE,
+                    onClick = { activeTab = DashboardTab.TIMELINE },
+                    text = {
+                        Text(
+                            if (timelineCount > 0) "Timeline 検証 ($timelineCount)" else "Timeline 検証",
+                        )
+                    },
+                )
+            }
+        },
+    ) { padding ->
+        if (activeTab == DashboardTab.TIMELINE) {
+            TimelineProfilerScreen(
+                testerState = testerState,
+                onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
+                modifier = Modifier.padding(padding),
+            )
+            return@Scaffold
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -328,6 +362,13 @@ fun ServerDashboardScreen(
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            if (latest.timeline != null) {
+                                OutlinedButton(
+                                    onClick = { activeTab = DashboardTab.TIMELINE },
+                                ) {
+                                    Text("Timeline 検証を開く (${latest.timeline.rows.size} rows)")
+                                }
+                            }
                         }
                     }
 

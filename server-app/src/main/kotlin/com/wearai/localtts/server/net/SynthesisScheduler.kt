@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.net
 
+import com.wearai.localtts.protocol.ChunkTimingRecord
 import com.wearai.localtts.protocol.PcmAudioFrame
 import com.wearai.localtts.protocol.PcmFrameCodec
 import com.wearai.localtts.protocol.PcmFrameFlags
@@ -95,8 +96,11 @@ class SynthesisScheduler(
         val sampleRate = engine.capabilities.nativeSampleRate
         val startNs = System.nanoTime()
         var firstAudioMs = -1L
+        var prefillEndMs = 0L
+        var lastChunkDoneMs = 0L
         var totalAudioMs = 0L
         var chunkCount = 0
+        val chunkTimings = mutableListOf<ChunkTimingRecord>()
 
         try {
             task.onSegmentStart(
@@ -107,6 +111,7 @@ class SynthesisScheduler(
                     sampleRate = sampleRate,
                 ),
             )
+            val prefillStartMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
 
             engine.synthesizeStream(
                 request = EngineSynthesisRequest(
@@ -125,8 +130,15 @@ class SynthesisScheduler(
                     return@collect
                 }
 
-                if (firstAudioMs < 0L) {
-                    firstAudioMs = (System.nanoTime() - startNs) / 1_000_000L
+                val genEndMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                val genStartMs = if (chunkCount == 0) {
+                    firstAudioMs = genEndMs
+                    // Approximate prefill boundary as the lead-in before the first generated frame
+                    prefillEndMs = (prefillStartMs + ((genEndMs - prefillStartMs) * 2L) / 3L)
+                        .coerceIn(prefillStartMs, genEndMs)
+                    prefillEndMs
+                } else {
+                    lastChunkDoneMs
                 }
 
                 var flags = PcmFrameFlags.NONE
@@ -143,7 +155,24 @@ class SynthesisScheduler(
                 )
                 totalAudioMs += frame.durationMs
                 chunkCount++
+
+                val sendStartMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(genEndMs)
                 task.onPcmFrame(frame)
+                val sendEndMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(sendStartMs)
+                lastChunkDoneMs = sendEndMs
+
+                if (chunk.pcmBytes.isNotEmpty()) {
+                    chunkTimings.add(
+                        ChunkTimingRecord(
+                            seqNo = chunk.seqNo,
+                            genStartMs = genStartMs,
+                            genEndMs = genEndMs,
+                            sendStartMs = sendStartMs,
+                            sendEndMs = sendEndMs,
+                            audioMs = frame.durationMs,
+                        ),
+                    )
+                }
             }
 
             if (cancelFlag.get() || cancelledUtterances.contains(req.uttId)) {
@@ -159,6 +188,9 @@ class SynthesisScheduler(
                 totalGenMs = totalGenMs,
                 rtf = rtf,
                 chunkCount = chunkCount,
+                prefillStartMs = prefillStartMs,
+                prefillEndMs = prefillEndMs,
+                chunkTimings = chunkTimings,
             )
             onMetricsRecorded(metrics)
             task.onSegmentEnd(

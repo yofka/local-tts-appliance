@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.client
 
+import com.wearai.localtts.client.ClientSegmentMetrics
 import com.wearai.localtts.client.ConnectionState
 import com.wearai.localtts.client.LocalTtsClient
 import com.wearai.localtts.client.audio.PcmAudioSink
@@ -44,6 +45,7 @@ data class TtsTestRunRecord(
     val rtf: Double,
     val cancelled: Boolean = false,
     val error: String? = null,
+    val timeline: TtsTimelineTrace? = null,
 )
 
 data class LoopbackTesterUiState(
@@ -58,12 +60,15 @@ data class LoopbackTesterUiState(
 
 /**
  * Wraps a [PcmAudioSink] to timestamp the first received PCM frame (`firstAudioRxNs`),
- * support [PlaybackDeliveryMode.STREAMING] vs [PlaybackDeliveryMode.BATCH] (buffer until
+ * record per-chunk receive timestamps for timeline profiling, support
+ * [PlaybackDeliveryMode.STREAMING] vs [PlaybackDeliveryMode.BATCH] (buffer until
  * generation completes, then play), and measure total received PCM duration.
  */
 class TimingPcmAudioSink(
     private val delegate: PcmAudioSink,
 ) : PcmAudioSink {
+    private data class RawRxChunk(val rxNs: Long, val audioMs: Long)
+
     @Volatile
     private var sampleRate: Int = TtsProtocolConstants.DEFAULT_SAMPLE_RATE
 
@@ -73,15 +78,27 @@ class TimingPcmAudioSink(
     private val firstAudioRxNs = AtomicLong(-1L)
     private val totalPcmBytes = AtomicLong(0L)
     private val batchBuffer = java.io.ByteArrayOutputStream()
+    private val rxChunks = mutableListOf<RawRxChunk>()
 
     fun resetTiming(mode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING) {
         deliveryMode = mode
         firstAudioRxNs.set(-1L)
         totalPcmBytes.set(0L)
         synchronized(batchBuffer) { batchBuffer.reset() }
+        synchronized(rxChunks) { rxChunks.clear() }
     }
 
     fun firstAudioRxTimeNs(): Long = firstAudioRxNs.get()
+
+    fun snapshotRxChunks(t0Ns: Long): List<ClientRxChunk> = synchronized(rxChunks) {
+        rxChunks.mapIndexed { idx, raw ->
+            ClientRxChunk(
+                index = idx,
+                rxMs = ((raw.rxNs - t0Ns) / 1_000_000L).coerceAtLeast(0L),
+                audioMs = raw.audioMs,
+            )
+        }
+    }
 
     fun receivedAudioMs(): Long {
         val sr = sampleRate.coerceAtLeast(1)
@@ -96,8 +113,14 @@ class TimingPcmAudioSink(
 
     override fun writePcm(pcmBytes: ByteArray) {
         if (pcmBytes.isNotEmpty()) {
-            firstAudioRxNs.compareAndSet(-1L, System.nanoTime())
+            val nowNs = System.nanoTime()
+            firstAudioRxNs.compareAndSet(-1L, nowNs)
             totalPcmBytes.addAndGet(pcmBytes.size.toLong())
+            val sr = sampleRate.coerceAtLeast(1)
+            val chunkAudioMs = ((pcmBytes.size / 2L) * 1_000L) / sr
+            synchronized(rxChunks) {
+                rxChunks.add(RawRxChunk(rxNs = nowNs, audioMs = chunkAudioMs))
+            }
         }
         if (deliveryMode == PlaybackDeliveryMode.BATCH) {
             synchronized(batchBuffer) { batchBuffer.write(pcmBytes) }
@@ -223,6 +246,7 @@ class LoopbackTtsTester(
         var t0Ns = System.nanoTime()
         var metricsCollector: Job? = null
         var serverTotalAudioMs = 0L
+        val collectedSegments = mutableListOf<ClientSegmentMetrics>()
 
         return try {
             val needConnect = connectedUrl != trimmedUrl || client.connectionState.value != ConnectionState.CONNECTED
@@ -247,10 +271,13 @@ class LoopbackTtsTester(
             )
 
             val uttId = "loopback-${UUID.randomUUID()}"
-            metricsCollector = scope.launch {
+            metricsCollector = scope.launch(Dispatchers.Unconfined) {
                 client.segmentMetrics.collect { seg ->
                     if (seg.uttId == uttId) {
-                        serverTotalAudioMs += seg.serverMetrics.totalAudioMs
+                        synchronized(collectedSegments) {
+                            collectedSegments.add(seg)
+                            serverTotalAudioMs += seg.serverMetrics.totalAudioMs
+                        }
                     }
                 }
             }
@@ -268,6 +295,14 @@ class LoopbackTtsTester(
             val playStart = playbackStartNs.get().takeIf { it >= 0L }?.let {
                 ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L)
             }
+            val segmentSnapshot = synchronized(collectedSegments) { collectedSegments.toList() }
+            val rxSnapshot = timingSink.snapshotRxChunks(t0Ns)
+            val timeline = TimelineTraceBuilder.build(
+                segments = segmentSnapshot,
+                rxChunks = rxSnapshot,
+                playbackStartMs = playStart,
+                generationCompleteMs = genCompleteMs,
+            )
             val audioMs = maxOf(serverTotalAudioMs, timingSink.receivedAudioMs())
             val rtf = if (audioMs > 0L) genCompleteMs.toDouble() / audioMs.toDouble() else 0.0
             val wasCancelled = cancelledFlag.get()
@@ -284,6 +319,7 @@ class LoopbackTtsTester(
                 totalAudioMs = audioMs,
                 rtf = rtf,
                 cancelled = wasCancelled,
+                timeline = timeline,
             )
             recordResult(
                 record = record,
@@ -293,19 +329,33 @@ class LoopbackTtsTester(
         } catch (t: Throwable) {
             val elapsedMs = ((System.nanoTime() - t0Ns) / 1_000_000L).coerceAtLeast(0L)
             val wasCancelled = cancelledFlag.get()
+            val playStart = playbackStartNs.get().takeIf { it >= 0L }?.let { ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L) }
+            val segmentSnapshot = synchronized(collectedSegments) { collectedSegments.toList() }
+            val rxSnapshot = timingSink.snapshotRxChunks(t0Ns)
+            val timeline = if (segmentSnapshot.isNotEmpty() || rxSnapshot.isNotEmpty()) {
+                TimelineTraceBuilder.build(
+                    segments = segmentSnapshot,
+                    rxChunks = rxSnapshot,
+                    playbackStartMs = playStart,
+                    generationCompleteMs = elapsedMs,
+                )
+            } else {
+                null
+            }
             val record = TtsTestRunRecord(
                 runId = runCounter.incrementAndGet(),
                 wsUrl = trimmedUrl,
                 engineLabel = engineLabel,
                 deliveryMode = deliveryMode,
                 text = trimmedText,
-                playbackStartMs = playbackStartNs.get().takeIf { it >= 0L }?.let { ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L) },
+                playbackStartMs = playStart,
                 generationCompleteMs = elapsedMs,
                 firstAudioRxMs = timingSink.firstAudioRxTimeNs().takeIf { it >= 0L }?.let { ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L) },
                 totalAudioMs = timingSink.receivedAudioMs(),
                 rtf = 0.0,
                 cancelled = wasCancelled,
                 error = if (wasCancelled) null else (t.message ?: t::class.simpleName),
+                timeline = timeline,
             )
             recordResult(
                 record = record,
