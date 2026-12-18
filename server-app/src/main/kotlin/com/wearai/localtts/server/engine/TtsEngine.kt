@@ -3,15 +3,18 @@ package com.wearai.localtts.server.engine
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.protocol.VoiceInfo
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
+@Serializable
 enum class EngineBackend {
     OPENCL,
     CPU,
     QNN_HTP,
 }
 
+@Serializable
 data class SamplingConfig(
     val temperature: Float = 0.9f,
     val topK: Int = 50,
@@ -26,14 +29,119 @@ data class EngineRuntimeConfig(
     val useMmap: Boolean = true,
     val sampling: SamplingConfig = SamplingConfig(),
     val enableJapaneseNormalization: Boolean = true,
-    val irodoriSteps: Int = 4,
+    // Irodori-TTS specific
+    val irodoriSteps: Int = 2,
     val irodoriVariantId: String = "v5-pdd-2step",
     val preferDistilledDecoder: Boolean = true,
     val enableStreamingDecode: Boolean = true,
+    val irodoriStreamChunkFrames: Int = 25,
+    val irodoriCfgScale: Float = 2.0f,
+    // Google TTS + Seed-VC specific
     val enableVcFilter: Boolean = true,
     val vcPreserveF0: Boolean = false,
     val vcSteps: Int = 10,
+    val vcSpeechRate: Float = 1.0f,
+    val vcPitch: Float = 1.0f,
+    // Gradium Phonon specific
+    val phononLanguage: String = "ja",
+    val phononTemperature: Float = 0.7f,
+    val phononSpeed: Float = 1.0f,
 )
+
+/**
+ * Serializable snapshot of all user-configurable engine & model-specific parameters
+ * passed between UI, [com.wearai.localtts.server.service.TtsForegroundService], and engines.
+ */
+@Serializable
+data class EngineLaunchParams(
+    val engineId: String = "mock-pcm",
+    val backend: EngineBackend = EngineBackend.QNN_HTP,
+    val cpuThreads: Int = 4,
+    val useMmap: Boolean = true,
+    val enableJapaneseNormalization: Boolean = true,
+    // Irodori-TTS
+    val irodoriVariantId: String = "v5-pdd-2step",
+    val irodoriSteps: Int = 2,
+    val preferDistilledDecoder: Boolean = true,
+    val streamingDecodeEnabled: Boolean = true,
+    val irodoriStreamChunkFrames: Int = 25,
+    val irodoriCfgScale: Float = 2.0f,
+    // Google TTS + Seed-VC
+    val vcFilterEnabled: Boolean = true,
+    val vcPreserveF0: Boolean = false,
+    val vcSteps: Int = 10,
+    val vcSpeechRate: Float = 1.0f,
+    val vcPitch: Float = 1.0f,
+    // Phonon TTS
+    val phononLanguage: String = "ja",
+    val phononTemperature: Float = 0.7f,
+    val phononSpeed: Float = 1.0f,
+    // Qwen3 / Autoregressive LLM-TTS sampling
+    val sampling: SamplingConfig = SamplingConfig(),
+) {
+    fun toRuntimeConfig(gpuCacheDir: File? = null): EngineRuntimeConfig = EngineRuntimeConfig(
+        preferredBackend = backend,
+        cpuThreads = cpuThreads.coerceIn(1, 12),
+        gpuCacheDir = gpuCacheDir,
+        useMmap = useMmap,
+        sampling = sampling,
+        enableJapaneseNormalization = enableJapaneseNormalization,
+        irodoriSteps = irodoriSteps.coerceIn(1, 40),
+        irodoriVariantId = irodoriVariantId,
+        preferDistilledDecoder = preferDistilledDecoder,
+        enableStreamingDecode = streamingDecodeEnabled,
+        irodoriStreamChunkFrames = irodoriStreamChunkFrames.coerceIn(10, 80),
+        irodoriCfgScale = irodoriCfgScale.coerceIn(1.0f, 5.0f),
+        enableVcFilter = vcFilterEnabled,
+        vcPreserveF0 = vcPreserveF0,
+        vcSteps = vcSteps.coerceIn(2, 30),
+        vcSpeechRate = vcSpeechRate.coerceIn(0.5f, 1.8f),
+        vcPitch = vcPitch.coerceIn(0.6f, 1.5f),
+        phononLanguage = phononLanguage,
+        phononTemperature = phononTemperature.coerceIn(0.1f, 1.5f),
+        phononSpeed = phononSpeed.coerceIn(0.5f, 1.8f),
+    )
+
+    /**
+     * Concise parameter tag attached to history & timeline runs so different parameter
+     * presets of the same engine can be compared side-by-side.
+     */
+    fun compactTag(): String = buildString {
+        append(backend.name)
+        when (engineId) {
+            IrodoriTtsOnnxEngine.ENGINE_ID -> {
+                append("/").append(irodoriVariantId)
+                append("/s").append(irodoriSteps)
+                append("/cfg").append("%.1f".format(irodoriCfgScale))
+                if (preferDistilledDecoder) append("/24k") else append("/48k")
+                if (streamingDecodeEnabled) append("/win").append(irodoriStreamChunkFrames)
+            }
+            GoogleTtsSeedVcEngine.ENGINE_ID -> {
+                if (vcFilterEnabled) {
+                    append("/VC/s").append(vcSteps)
+                    append(if (vcPreserveF0) "/F0on" else "/F0off")
+                } else {
+                    append("/RAW")
+                }
+                if (kotlin.math.abs(vcSpeechRate - 1.0f) >= 0.05f) {
+                    append("/r").append("%.1fx".format(vcSpeechRate))
+                }
+            }
+            PhononTtsEngine.ENGINE_ID -> {
+                append("/").append(phononLanguage)
+                append("/T").append("%.1f".format(phononTemperature))
+                if (kotlin.math.abs(phononSpeed - 1.0f) >= 0.05f) {
+                    append("/").append("%.1fx".format(phononSpeed))
+                }
+            }
+            "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> {
+                append("/T").append("%.2f".format(sampling.temperature))
+                append("/K").append(sampling.topK)
+                append("/P").append("%.2f".format(sampling.topP))
+            }
+        }
+    }
+}
 
 data class EngineCapabilities(
     val supportedLanguages: Set<String>,

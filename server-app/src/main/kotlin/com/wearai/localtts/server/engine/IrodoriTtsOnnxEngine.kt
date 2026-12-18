@@ -589,12 +589,13 @@ class IrodoriTtsOnnxEngine(
         val chunkSamples = max(1, (sampleRate * CHUNK_DURATION_MS) / 1000)
         var seqNo = 0
 
-        if (runtimeConfig.enableStreamingDecode && frames > STREAM_DECODE_CHUNK_FRAMES) {
-            // Stream-decode latent windows (~1.0s per window) with overlap context so playback begins early
+        val streamChunkFrames = runtimeConfig.irodoriStreamChunkFrames.coerceIn(10, 80)
+        if (runtimeConfig.enableStreamingDecode && frames > streamChunkFrames) {
+            // Stream-decode latent windows with overlap context so playback begins early
             val samplesPerFrame = (sampleRate / manifest.latentFrameRateHz).roundToInt().coerceAtLeast(1)
             var frameStart = 0
             while (frameStart < frames && !cancelFlag.get()) {
-                val frameEnd = min(frames, frameStart + STREAM_DECODE_CHUNK_FRAMES)
+                val frameEnd = min(frames, frameStart + streamChunkFrames)
                 val ctxStart = max(0, frameStart - STREAM_DECODE_OVERLAP_FRAMES)
                 val ctxEnd = min(frames, frameEnd + STREAM_DECODE_OVERLAP_FRAMES)
                 val ctxFrames = ctxEnd - ctxStart

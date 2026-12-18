@@ -49,16 +49,13 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     testerState = testerState,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
-                    onStartServer = { engineId, backend, irodoriVariant, preferDistilled, streamingDecode, vcEnabled, vcPreserveF0 ->
+                    onStartServer = { launchParams ->
                         val intent = Intent(this, TtsForegroundService::class.java).apply {
                             action = TtsForegroundService.ACTION_START
-                            putExtra(TtsForegroundService.EXTRA_ENGINE_ID, engineId)
-                            putExtra(TtsForegroundService.EXTRA_BACKEND, backend.name)
-                            putExtra(TtsForegroundService.EXTRA_IRODORI_VARIANT, irodoriVariant)
-                            putExtra(TtsForegroundService.EXTRA_PREFER_DISTILLED_DECODER, preferDistilled)
-                            putExtra(TtsForegroundService.EXTRA_STREAMING_DECODE, streamingDecode)
-                            putExtra(TtsForegroundService.EXTRA_VC_ENABLED, vcEnabled)
-                            putExtra(TtsForegroundService.EXTRA_VC_PRESERVE_F0, vcPreserveF0)
+                            putExtra(
+                                TtsForegroundService.EXTRA_LAUNCH_PARAMS_JSON,
+                                TtsForegroundService.encodeLaunchParams(launchParams),
+                            )
                         }
                         startForegroundService(intent)
                     },
@@ -69,21 +66,11 @@ class MainActivity : ComponentActivity() {
                         startService(intent)
                     },
                     onRunLoopbackTest = { wsUrl, text, deliveryMode ->
-                        val modeHint = buildString {
-                            append(state.activeBackend.name)
-                            if (state.activeEngineId == "irodori-tts-onnx") {
-                                append("/")
-                                append(state.irodoriVariantId)
-                                if (state.preferDistilledDecoder) append("/24k")
-                            } else if (state.activeEngineId == "google-tts-vc") {
-                                append(if (state.vcFilterEnabled) "/VC" else "/RAW")
-                            }
-                        }
                         loopbackTester.generateAndPlayAsync(
                             wsUrl = wsUrl,
                             text = text,
                             language = "ja",
-                            modeHint = modeHint,
+                            modeHint = state.launchParams.compactTag(),
                             deliveryMode = deliveryMode,
                         )
                     },

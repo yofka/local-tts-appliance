@@ -1,0 +1,93 @@
+package com.wearai.localtts.server
+
+import com.wearai.localtts.server.engine.EngineBackend
+import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.SamplingConfig
+import com.wearai.localtts.server.service.TtsForegroundService
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EngineLaunchParamsTest {
+
+    @Test
+    fun roundTripsJsonAndClampsRuntimeConfig() {
+        val original = EngineLaunchParams(
+            engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
+            backend = EngineBackend.QNN_HTP,
+            cpuThreads = 6,
+            irodoriVariantId = "v5-pdd-4step",
+            irodoriSteps = 8,
+            preferDistilledDecoder = true,
+            streamingDecodeEnabled = true,
+            irodoriStreamChunkFrames = 35,
+            irodoriCfgScale = 2.5f,
+            vcSteps = 16,
+            vcSpeechRate = 1.15f,
+            vcPitch = 0.95f,
+            phononLanguage = "en",
+            phononTemperature = 0.85f,
+            phononSpeed = 1.1f,
+            sampling = SamplingConfig(temperature = 0.75f, topK = 40, topP = 0.9f, repetitionPenalty = 1.15f),
+        )
+        val encoded = TtsForegroundService.encodeLaunchParams(original)
+        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<EngineLaunchParams>(encoded)
+        assertEquals(original, decoded)
+
+        val cfg = decoded.toRuntimeConfig()
+        assertEquals(6, cfg.cpuThreads)
+        assertEquals(8, cfg.irodoriSteps)
+        assertEquals(35, cfg.irodoriStreamChunkFrames)
+        assertEquals(2.5f, cfg.irodoriCfgScale, 0.001f)
+        assertEquals(16, cfg.vcSteps)
+        assertEquals("en", cfg.phononLanguage)
+        assertEquals(0.75f, cfg.sampling.temperature, 0.001f)
+    }
+
+    @Test
+    fun compactTagReflectsEachModelFamilySpecificParameters() {
+        val irodoriTag = EngineLaunchParams(
+            engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
+            irodoriVariantId = "v5-pdd-2step",
+            irodoriSteps = 2,
+            irodoriCfgScale = 2.0f,
+            irodoriStreamChunkFrames = 20,
+        ).compactTag()
+        assertTrue(irodoriTag.contains("v5-pdd-2step"))
+        assertTrue(irodoriTag.contains("s2"))
+        assertTrue(irodoriTag.contains("win20"))
+
+        val vcTag = EngineLaunchParams(
+            engineId = GoogleTtsSeedVcEngine.ENGINE_ID,
+            vcFilterEnabled = true,
+            vcPreserveF0 = true,
+            vcSteps = 14,
+            vcSpeechRate = 1.2f,
+        ).compactTag()
+        assertTrue(vcTag.contains("VC/s14"))
+        assertTrue(vcTag.contains("F0on"))
+        assertTrue(vcTag.contains("r1.2x"))
+
+        val phononTag = EngineLaunchParams(
+            engineId = PhononTtsEngine.ENGINE_ID,
+            phononLanguage = "ja",
+            phononTemperature = 0.6f,
+            phononSpeed = 1.1f,
+        ).compactTag()
+        assertTrue(phononTag.contains("ja"))
+        assertTrue(phononTag.contains("T0.6"))
+        assertTrue(phononTag.contains("1.1x"))
+
+        val qwenTag = EngineLaunchParams(
+            engineId = "qwen3-tts-mnn",
+            sampling = SamplingConfig(temperature = 0.8f, topK = 30, topP = 0.95f),
+        ).compactTag()
+        assertTrue(qwenTag.contains("T0.80"))
+        assertTrue(qwenTag.contains("K30"))
+        assertTrue(qwenTag.contains("P0.95"))
+    }
+}

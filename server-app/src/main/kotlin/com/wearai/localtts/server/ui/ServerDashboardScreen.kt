@@ -39,9 +39,7 @@ import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.client.QualityRating
 import com.wearai.localtts.server.engine.EngineBackend
-import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
-import com.wearai.localtts.server.engine.IrodoriModelVariant
-import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.service.ServerUiState
 
 private enum class DashboardTab { DASHBOARD, AUDIO_LIST, TIMELINE }
@@ -52,15 +50,7 @@ fun ServerDashboardScreen(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
     batteryOptIgnored: Boolean,
-    onStartServer: (
-        engineId: String,
-        backend: EngineBackend,
-        irodoriVariant: String,
-        preferDistilledDecoder: Boolean,
-        streamingDecode: Boolean,
-        vcEnabled: Boolean,
-        vcPreserveF0: Boolean,
-    ) -> Unit,
+    onStartServer: (EngineLaunchParams) -> Unit,
     onStopServer: () -> Unit,
     onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
     onCancelLoopbackTest: () -> Unit,
@@ -87,26 +77,12 @@ fun ServerDashboardScreen(
 ) {
     var activeTab by remember { mutableStateOf(DashboardTab.DASHBOARD) }
     var timelineTargetRunId by remember { mutableStateOf<Long?>(null) }
-    var selectedEngine by remember(state.activeEngineId) { mutableStateOf(state.activeEngineId) }
-    var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
-    var selectedIrodoriVariant by remember(state.irodoriVariantId) { mutableStateOf(state.irodoriVariantId) }
-    var preferDistilledDecoder by remember(state.preferDistilledDecoder) { mutableStateOf(state.preferDistilledDecoder) }
-    var streamingDecode by remember(state.streamingDecodeEnabled) { mutableStateOf(state.streamingDecodeEnabled) }
-    var vcEnabled by remember(state.vcFilterEnabled) { mutableStateOf(state.vcFilterEnabled) }
-    var vcPreserveF0 by remember(state.vcPreserveF0) { mutableStateOf(state.vcPreserveF0) }
+    var draftParams by remember(state.launchParams) { mutableStateOf(state.launchParams) }
     var wsUrlInput by remember(state.port) { mutableStateOf(LoopbackTtsTester.defaultLoopbackUrl(state.port)) }
     var testTextInput by remember { mutableStateOf(LoopbackTtsTester.PRESET_UTTERANCES[1].text) }
     var deliveryMode by remember(testerState.deliveryMode) { mutableStateOf(testerState.deliveryMode) }
 
-    val configChanged = state.isRunning && (
-        selectedEngine != state.activeEngineId ||
-            selectedBackend != state.activeBackend ||
-            selectedIrodoriVariant != state.irodoriVariantId ||
-            preferDistilledDecoder != state.preferDistilledDecoder ||
-            streamingDecode != state.streamingDecodeEnabled ||
-            vcEnabled != state.vcFilterEnabled ||
-            vcPreserveF0 != state.vcPreserveF0
-        )
+    val configChanged = state.isRunning && draftParams != state.launchParams
     val audioCount = testerState.history.size
     val timelineCount = testerState.history.count { it.timeline != null }
 
@@ -211,8 +187,8 @@ fun ServerDashboardScreen(
                     ) {
                         state.availableEngines.take(5).forEach { id ->
                             FilterChip(
-                                selected = selectedEngine == id,
-                                onClick = { selectedEngine = id },
+                                selected = draftParams.engineId == id,
+                                onClick = { draftParams = draftParams.copy(engineId = id) },
                                 label = { Text(id) },
                             )
                         }
@@ -221,89 +197,21 @@ fun ServerDashboardScreen(
                     Text("Compute Mode (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = selectedBackend == EngineBackend.QNN_HTP,
-                            onClick = { selectedBackend = EngineBackend.QNN_HTP },
+                            selected = draftParams.backend == EngineBackend.QNN_HTP,
+                            onClick = { draftParams = draftParams.copy(backend = EngineBackend.QNN_HTP) },
                             label = { Text("NPU Max (QNN HTP)") },
                         )
                         FilterChip(
-                            selected = selectedBackend == EngineBackend.CPU,
-                            onClick = { selectedBackend = EngineBackend.CPU },
+                            selected = draftParams.backend == EngineBackend.CPU,
+                            onClick = { draftParams = draftParams.copy(backend = EngineBackend.CPU) },
                             label = { Text("CPU Only (INT8)") },
                         )
                     }
 
-                    if (selectedEngine == IrodoriTtsOnnxEngine.ENGINE_ID) {
-                        Text("Irodori Model Variant", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            IrodoriModelVariant.entries.forEach { variant ->
-                                FilterChip(
-                                    selected = selectedIrodoriVariant == variant.id,
-                                    onClick = { selectedIrodoriVariant = variant.id },
-                                    label = { Text(variant.displayName) },
-                                )
-                            }
-                        }
-                        Text("Irodori Decoder & Server Output", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            FilterChip(
-                                selected = preferDistilledDecoder,
-                                onClick = { preferDistilledDecoder = true },
-                                label = { Text("Distilled 24k (DeNA)") },
-                            )
-                            FilterChip(
-                                selected = !preferDistilledDecoder,
-                                onClick = { preferDistilledDecoder = false },
-                                label = { Text("Original 48k") },
-                            )
-                            FilterChip(
-                                selected = streamingDecode,
-                                onClick = { streamingDecode = !streamingDecode },
-                                label = { Text(if (streamingDecode) "Stream Decode: ON" else "Stream Decode: OFF") },
-                            )
-                        }
-                    }
-
-                    if (selectedEngine == GoogleTtsSeedVcEngine.ENGINE_ID) {
-                        Text("Google TTS + Seed-VC Filter", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            FilterChip(
-                                selected = vcEnabled,
-                                onClick = { vcEnabled = true },
-                                label = { Text("Seed-VC ON") },
-                            )
-                            FilterChip(
-                                selected = !vcEnabled,
-                                onClick = { vcEnabled = false },
-                                label = { Text("Passthrough (Raw TTS)") },
-                            )
-                        }
-                        if (vcEnabled) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                FilterChip(
-                                    selected = !vcPreserveF0,
-                                    onClick = { vcPreserveF0 = false },
-                                    label = { Text("Prosody Regen (F0 OFF)") },
-                                )
-                                FilterChip(
-                                    selected = vcPreserveF0,
-                                    onClick = { vcPreserveF0 = true },
-                                    label = { Text("Keep F0 (F0 ON)") },
-                                )
-                            }
-                        }
-                    }
+                    ModelParameterPanel(
+                        params = draftParams,
+                        onChange = { draftParams = it },
+                    )
 
                     if (state.runtimeDiagnostics.isNotEmpty()) {
                         Text(
@@ -315,17 +223,7 @@ fun ServerDashboardScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = {
-                                onStartServer(
-                                    selectedEngine,
-                                    selectedBackend,
-                                    selectedIrodoriVariant,
-                                    preferDistilledDecoder,
-                                    streamingDecode,
-                                    vcEnabled,
-                                    vcPreserveF0,
-                                )
-                            },
+                            onClick = { onStartServer(draftParams) },
                             enabled = !state.isRunning || configChanged,
                         ) { Text(if (configChanged) "Switch & Restart" else "Start Server") }
                         OutlinedButton(

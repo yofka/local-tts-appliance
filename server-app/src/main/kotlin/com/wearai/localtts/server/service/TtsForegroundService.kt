@@ -15,8 +15,8 @@ import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.EngineBackend
+import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.EngineRegistry
-import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 
 data class ServerUiState(
@@ -49,6 +51,7 @@ data class ServerUiState(
     val streamingDecodeEnabled: Boolean = true,
     val vcFilterEnabled: Boolean = true,
     val vcPreserveF0: Boolean = false,
+    val launchParams: EngineLaunchParams = EngineLaunchParams(),
     val activeVoiceId: String = VoiceProfileStore.DEFAULT_MOCK_VOICE_ID,
     val availableEngines: List<String> = listOf(
         "mock-pcm",
@@ -101,28 +104,36 @@ class TtsForegroundService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                val engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "mock-pcm"
-                val backendName = intent?.getStringExtra(EXTRA_BACKEND) ?: EngineBackend.QNN_HTP.name
-                val backend = runCatching { EngineBackend.valueOf(backendName) }.getOrDefault(EngineBackend.QNN_HTP)
-                val irodoriVariant = intent?.getStringExtra(EXTRA_IRODORI_VARIANT)
-                    ?: IrodoriModelVariant.V5_PDD_2STEP.id
-                val preferDistilled = intent?.getBooleanExtra(EXTRA_PREFER_DISTILLED_DECODER, true) ?: true
-                val streamingDecode = intent?.getBooleanExtra(EXTRA_STREAMING_DECODE, true) ?: true
-                val vcEnabled = intent?.getBooleanExtra(EXTRA_VC_ENABLED, true) ?: true
-                val vcPreserveF0 = intent?.getBooleanExtra(EXTRA_VC_PRESERVE_F0, false) ?: false
+                val paramsJson = intent?.getStringExtra(EXTRA_LAUNCH_PARAMS_JSON)
+                val parsedParams = paramsJson?.let { raw ->
+                    runCatching { paramsCodec.decodeFromString<EngineLaunchParams>(raw) }.getOrNull()
+                }
+                val launchParams = parsedParams ?: run {
+                    val engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: "mock-pcm"
+                    val backendName = intent?.getStringExtra(EXTRA_BACKEND) ?: EngineBackend.QNN_HTP.name
+                    val backend = runCatching { EngineBackend.valueOf(backendName) }.getOrDefault(EngineBackend.QNN_HTP)
+                    val irodoriVariant = intent?.getStringExtra(EXTRA_IRODORI_VARIANT)
+                        ?: IrodoriModelVariant.V5_PDD_2STEP.id
+                    val variantEnum = IrodoriModelVariant.fromId(irodoriVariant)
+                    val preferDistilled = intent?.getBooleanExtra(EXTRA_PREFER_DISTILLED_DECODER, true) ?: true
+                    val streamingDecode = intent?.getBooleanExtra(EXTRA_STREAMING_DECODE, true) ?: true
+                    val vcEnabled = intent?.getBooleanExtra(EXTRA_VC_ENABLED, true) ?: true
+                    val vcPreserveF0 = intent?.getBooleanExtra(EXTRA_VC_PRESERVE_F0, false) ?: false
+                    EngineLaunchParams(
+                        engineId = engineId,
+                        backend = backend,
+                        irodoriVariantId = variantEnum.id,
+                        irodoriSteps = variantEnum.defaultSteps,
+                        preferDistilledDecoder = preferDistilled,
+                        streamingDecodeEnabled = streamingDecode,
+                        vcFilterEnabled = vcEnabled,
+                        vcPreserveF0 = vcPreserveF0,
+                    )
+                }
                 val port = intent?.getIntExtra(EXTRA_PORT, TtsProtocolConstants.DEFAULT_PORT)
                     ?: TtsProtocolConstants.DEFAULT_PORT
-                startForegroundWithNotification("Starting Local TTS ($engineId / ${backend.name})...")
-                startAppliance(
-                    engineId = engineId,
-                    backend = backend,
-                    irodoriVariant = irodoriVariant,
-                    preferDistilledDecoder = preferDistilled,
-                    streamingDecode = streamingDecode,
-                    vcEnabled = vcEnabled,
-                    vcPreserveF0 = vcPreserveF0,
-                    port = port,
-                )
+                startForegroundWithNotification("Starting Local TTS (${launchParams.engineId} / ${launchParams.backend.name})...")
+                startAppliance(launchParams = launchParams, port = port)
                 return START_STICKY
             }
         }
@@ -137,51 +148,38 @@ class TtsForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startAppliance(
-        engineId: String,
-        backend: EngineBackend,
-        irodoriVariant: String,
-        preferDistilledDecoder: Boolean,
-        streamingDecode: Boolean,
-        vcEnabled: Boolean,
-        vcPreserveF0: Boolean,
+        launchParams: EngineLaunchParams,
         port: Int,
     ) {
         serviceScope.launch {
             stopApplianceInternal()
             acquireWakeLock()
 
-            val variantEnum = IrodoriModelVariant.fromId(irodoriVariant)
+            val variantEnum = IrodoriModelVariant.fromId(launchParams.irodoriVariantId)
+            val normalizedParams = launchParams.copy(irodoriVariantId = variantEnum.id)
             _state.value = _state.value.copy(
                 isRunning = false,
-                activeEngineId = engineId,
-                activeBackend = backend,
+                activeEngineId = normalizedParams.engineId,
+                activeBackend = normalizedParams.backend,
                 irodoriVariantId = variantEnum.id,
-                preferDistilledDecoder = preferDistilledDecoder,
-                streamingDecodeEnabled = streamingDecode,
-                vcFilterEnabled = vcEnabled,
-                vcPreserveF0 = vcPreserveF0,
+                preferDistilledDecoder = normalizedParams.preferDistilledDecoder,
+                streamingDecodeEnabled = normalizedParams.streamingDecodeEnabled,
+                vcFilterEnabled = normalizedParams.vcFilterEnabled,
+                vcPreserveF0 = normalizedParams.vcPreserveF0,
+                launchParams = normalizedParams,
                 port = port,
                 runtimeDiagnostics = "",
-                statusMessage = "Initializing $engineId (${backend.name})...",
+                statusMessage = "Initializing ${normalizedParams.engineId} (${normalizedParams.backend.name})...",
             )
 
             try {
-                val engine = engineRegistry.create(engineId)
-                val modelDir = File(filesDir, "models/$engineId")
+                val engine = engineRegistry.create(normalizedParams.engineId)
+                val modelDir = File(filesDir, "models/${normalizedParams.engineId}")
                 val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
 
                 engine.initialize(
                     modelDir = if (modelDir.isDirectory) modelDir else null,
-                    config = EngineRuntimeConfig(
-                        preferredBackend = backend,
-                        gpuCacheDir = cacheDir,
-                        irodoriSteps = variantEnum.defaultSteps,
-                        irodoriVariantId = variantEnum.id,
-                        preferDistilledDecoder = preferDistilledDecoder,
-                        enableStreamingDecode = streamingDecode,
-                        enableVcFilter = vcEnabled,
-                        vcPreserveF0 = vcPreserveF0,
-                    ),
+                    config = normalizedParams.toRuntimeConfig(gpuCacheDir = cacheDir),
                 )
                 voiceStore.scanDirectory()
                 val voiceProfile = voiceStore.get("default")
@@ -211,16 +209,17 @@ class TtsForegroundService : Service() {
                 _state.value = _state.value.copy(
                     isRunning = true,
                     activeEngineId = engine.id,
-                    activeBackend = backend,
+                    activeBackend = normalizedParams.backend,
                     irodoriVariantId = variantEnum.id,
-                    preferDistilledDecoder = preferDistilledDecoder,
-                    streamingDecodeEnabled = streamingDecode,
-                    vcFilterEnabled = vcEnabled,
-                    vcPreserveF0 = vcPreserveF0,
+                    preferDistilledDecoder = normalizedParams.preferDistilledDecoder,
+                    streamingDecodeEnabled = normalizedParams.streamingDecodeEnabled,
+                    vcFilterEnabled = normalizedParams.vcFilterEnabled,
+                    vcPreserveF0 = normalizedParams.vcPreserveF0,
+                    launchParams = normalizedParams.copy(engineId = engine.id),
                     activeVoiceId = voiceStore.activeVoiceId,
                     telemetry = snap,
                     runtimeDiagnostics = diagnostics,
-                    statusMessage = "Listening on :$port (${backend.name})",
+                    statusMessage = "Listening on :$port (${normalizedParams.compactTag()})",
                 )
                 updateNotification(buildEndpointSummary(snap.localAddresses, port))
 
@@ -330,7 +329,15 @@ class TtsForegroundService : Service() {
         const val EXTRA_STREAMING_DECODE = "streaming_decode"
         const val EXTRA_VC_ENABLED = "vc_enabled"
         const val EXTRA_VC_PRESERVE_F0 = "vc_preserve_f0"
+        const val EXTRA_LAUNCH_PARAMS_JSON = "launch_params_json"
         const val EXTRA_PORT = "port"
+
+        private val paramsCodec = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun encodeLaunchParams(params: EngineLaunchParams): String = paramsCodec.encodeToString(params)
 
         @Volatile
         private var liveEngineRef: TtsEngine? = null

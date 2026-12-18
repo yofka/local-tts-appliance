@@ -216,15 +216,18 @@ class PhononTtsEngine(
     @Volatile
     private var activeVoiceName: String? = null
 
+    @Volatile
+    private var runtimeConfig: EngineRuntimeConfig = EngineRuntimeConfig()
+
     val activeExecutionMode: PhononExecutionMode
         get() = backend.activeMode
 
     val runtimeDiagnostics: String
-        get() = backend.diagnostics
+        get() = "${backend.diagnostics} | lang=${runtimeConfig.phononLanguage} | temp=${"%.2f".format(runtimeConfig.phononTemperature)} | speed=${"%.2fx".format(runtimeConfig.phononSpeed)}"
 
     override val capabilities: EngineCapabilities
         get() = EngineCapabilities(
-            supportedLanguages = setOf("auto", "ja", "japanese"),
+            supportedLanguages = setOf("auto", "ja", "japanese", "en", "fr", "de", "es"),
             nativeSampleRate = backend.sampleRate,
             supportsStyleInstruct = false,
             supportsStreaming = true,
@@ -241,9 +244,10 @@ class PhononTtsEngine(
         require(dir.isDirectory) { "Phonon model directory does not exist: ${dir.absolutePath}" }
         validateModelDir(dir)
 
+        runtimeConfig = config
         backend.load(
             modelDir = dir,
-            language = "ja",
+            language = config.phononLanguage.ifBlank { "ja" },
             preferredBackend = config.preferredBackend,
         )
         initialized = true
@@ -271,7 +275,16 @@ class PhononTtsEngine(
             return@callbackFlow
         }
 
-        val lang = mapLanguageCode(request.language)
+        val lang = if (request.language.isBlank() || request.language == "auto") {
+            runtimeConfig.phononLanguage.ifBlank { "ja" }
+        } else {
+            mapLanguageCode(request.language)
+        }
+        val textToSpeak = if (runtimeConfig.enableJapaneseNormalization && lang == "ja") {
+            JapaneseTextNormalizer.normalize(request.text)
+        } else {
+            request.text
+        }
         val sr = backend.sampleRate
         var seqNo = 0
         var anyNonSilent = false
@@ -279,7 +292,7 @@ class PhononTtsEngine(
         withContext(Dispatchers.Default) {
             try {
                 backend.speakStream(
-                    text = request.text,
+                    text = textToSpeak,
                     language = lang,
                     voiceId = activeVoiceName,
                 ) { floatFrame ->
