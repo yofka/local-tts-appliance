@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.wearai.localtts.server.client.AudioHistoryStore
 import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
@@ -24,6 +25,7 @@ import com.wearai.localtts.server.service.ThermalMemoryWatchdog
 import com.wearai.localtts.server.service.TtsForegroundService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -31,11 +33,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var watchdog: ThermalMemoryWatchdog
     private lateinit var loopbackTester: LoopbackTtsTester
     private var selfTestLog by mutableStateOf("")
+    private var exportNotice by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         watchdog = ThermalMemoryWatchdog(this)
-        loopbackTester = LoopbackTtsTester()
+        val historyStore = AudioHistoryStore(File(filesDir, "tts_history"))
+        loopbackTester = LoopbackTtsTester(historyStore = historyStore)
 
         setContent {
             MaterialTheme {
@@ -84,9 +88,44 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onCancelLoopbackTest = { loopbackTester.cancelPlaybackAsync() },
-                    onClearLoopbackHistory = { loopbackTester.clearHistory() },
+                    onClearLoopbackHistory = { keepFavorites -> loopbackTester.clearHistory(keepFavorites) },
                     onReplayRun = { runId -> loopbackTester.replayRunAsync(runId) },
+                    onPlayRun = { runId, startFraction, queueIds ->
+                        loopbackTester.playRun(runId, startFraction, queueIds)
+                    },
+                    onTogglePlayPause = { loopbackTester.togglePlayPause() },
+                    onSeekTo = { frac -> loopbackTester.seekTo(frac) },
+                    onSetSpeed = { spd -> loopbackTester.setPlaybackSpeed(spd) },
+                    onSetContinuousPlay = { enabled -> loopbackTester.setContinuousPlay(enabled) },
+                    onPlayNext = { loopbackTester.playNext() },
+                    onPlayPrevious = { loopbackTester.playPrevious() },
                     onStopReplay = { loopbackTester.stopReplayAsync() },
+                    onToggleFavorite = { runId -> loopbackTester.toggleFavorite(runId) },
+                    onSetQualityRating = { runId, rating -> loopbackTester.setQualityRating(runId, rating) },
+                    onUpdateMemo = { runId, memo -> loopbackTester.updateMemo(runId, memo) },
+                    onDeleteRun = { runId -> loopbackTester.deleteRun(runId) },
+                    onShareWav = { runId ->
+                        val rec = testerState.history.firstOrNull { it.runId == runId }
+                        val wavFile = loopbackTester.ensureWavFile(runId, File(cacheDir, "tts_export"))
+                        if (rec != null && wavFile != null) {
+                            WavExportHelper.shareWav(this, rec, wavFile)
+                                .onFailure { exportNotice = "共有エラー: ${it.message}" }
+                        } else {
+                            exportNotice = "共有できる WAV が見つかりませんでした"
+                        }
+                    },
+                    onSaveWav = { runId ->
+                        val rec = testerState.history.firstOrNull { it.runId == runId }
+                        val wavFile = loopbackTester.ensureWavFile(runId, File(cacheDir, "tts_export"))
+                        if (rec != null && wavFile != null) {
+                            WavExportHelper.saveWavToDownloads(this, rec, wavFile)
+                                .onSuccess { savedPath -> exportNotice = "保存完了: $savedPath" }
+                                .onFailure { exportNotice = "保存エラー: ${it.message}" }
+                        } else {
+                            exportNotice = "保存できる WAV が見つかりませんでした"
+                        }
+                    },
+                    exportNotice = exportNotice,
                     onRequestBatteryExemption = {
                         val intent = Intent(
                             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,

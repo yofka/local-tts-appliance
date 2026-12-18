@@ -48,9 +48,16 @@ data class TtsTestRunRecord(
     val timeline: TtsTimelineTrace? = null,
     val sampleRate: Int = TtsProtocolConstants.DEFAULT_SAMPLE_RATE,
     val recordedPcm: ByteArray? = null,
+    val wavFilePath: String? = null,
+    val waveformPeaks: List<Float> = emptyList(),
+    val isFavorite: Boolean = false,
+    val qualityRating: QualityRating = QualityRating.NONE,
+    val memo: String = "",
     val createdAtMs: Long = System.currentTimeMillis(),
 ) {
-    val hasAudio: Boolean get() = recordedPcm != null && recordedPcm.isNotEmpty()
+    val hasAudio: Boolean
+        get() = (recordedPcm != null && recordedPcm.isNotEmpty()) ||
+            (wavFilePath != null && java.io.File(wavFilePath).exists())
 }
 
 data class LoopbackTesterUiState(
@@ -58,6 +65,7 @@ data class LoopbackTesterUiState(
     val deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     val isBusy: Boolean = false,
     val playingRunId: Long? = null,
+    val playerState: ReplayPlayerState = ReplayPlayerState(),
     val connectedEngine: String? = null,
     val statusMessage: String = "Idle",
     val latestRun: TtsTestRunRecord? = null,
@@ -196,6 +204,8 @@ class LoopbackTtsTester(
     private val audioSinkFactory: (onPlaybackStarted: () -> Unit) -> PcmAudioSink = { onStart ->
         PcmAudioTrackPlayer(onPlaybackStarted = onStart)
     },
+    private val replayOutputFactory: () -> ReplayAudioOutput = { AndroidReplayAudioOutput() },
+    private val historyStore: AudioHistoryStore? = null,
     private val maxHistory: Int = MAX_HISTORY_SIZE,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -214,6 +224,11 @@ class LoopbackTtsTester(
         scope = scope,
     )
 
+    private val recordedPlayer: RecordedAudioPlayer = RecordedAudioPlayer(
+        scope = scope,
+        outputFactory = replayOutputFactory,
+    )
+
     private val _state = MutableStateFlow(LoopbackTesterUiState())
     val state: StateFlow<LoopbackTesterUiState> = _state.asStateFlow()
 
@@ -224,10 +239,26 @@ class LoopbackTtsTester(
     private var activeJob: Job? = null
 
     @Volatile
-    private var replayJob: Job? = null
+    private var activeQueueIds: List<Long> = emptyList()
 
-    @Volatile
-    private var activeReplaySink: PcmAudioSink? = null
+    init {
+        if (historyStore != null) {
+            val (nextId, persisted) = historyStore.loadAll()
+            runCounter.set((nextId - 1L).coerceAtLeast(0L))
+            _state.value = _state.value.copy(
+                history = persisted,
+                latestRun = persisted.firstOrNull(),
+            )
+        }
+        scope.launch {
+            recordedPlayer.state.collect { pState ->
+                _state.value = _state.value.copy(
+                    playerState = pState,
+                    playingRunId = if (pState.isPlaying) pState.activeRunId else null,
+                )
+            }
+        }
+    }
 
     fun generateAndPlayAsync(
         wsUrl: String,
@@ -236,7 +267,7 @@ class LoopbackTtsTester(
         modeHint: String = "",
         deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     ): Job {
-        stopReplayInternal()
+        recordedPlayer.stop()
         activeJob?.cancel()
         val job = scope.launch {
             generateAndPlay(
@@ -263,7 +294,7 @@ class LoopbackTtsTester(
         require(trimmedUrl.isNotEmpty()) { "WebSocket URL must not be empty" }
         require(trimmedText.isNotEmpty()) { "Test text must not be empty" }
 
-        stopReplayInternal()
+        recordedPlayer.stop()
         cancelledFlag.set(false)
         timingSink.interrupt()
         timingSink.resetTiming(deliveryMode)
@@ -340,6 +371,8 @@ class LoopbackTtsTester(
             val audioMs = maxOf(serverTotalAudioMs, timingSink.receivedAudioMs())
             val rtf = if (audioMs > 0L) genCompleteMs.toDouble() / audioMs.toDouble() else 0.0
             val wasCancelled = cancelledFlag.get()
+            val pcm = timingSink.snapshotRecordedPcm()
+            val peaks = pcm?.let { WavCodec.extractWaveformPeaks(it) } ?: emptyList()
 
             val record = TtsTestRunRecord(
                 runId = runCounter.incrementAndGet(),
@@ -355,13 +388,13 @@ class LoopbackTtsTester(
                 cancelled = wasCancelled,
                 timeline = timeline,
                 sampleRate = timingSink.currentSampleRate(),
-                recordedPcm = timingSink.snapshotRecordedPcm(),
+                recordedPcm = pcm,
+                waveformPeaks = peaks,
             )
             recordResult(
                 record = record,
                 status = if (wasCancelled) "Cancelled" else "Done [${deliveryMode.shortLabel}] (再生開始 ${playStart ?: "-"}ms / 生成完了 ${genCompleteMs}ms)",
             )
-            record
         } catch (t: Throwable) {
             val elapsedMs = ((System.nanoTime() - t0Ns) / 1_000_000L).coerceAtLeast(0L)
             val wasCancelled = cancelledFlag.get()
@@ -378,6 +411,8 @@ class LoopbackTtsTester(
             } else {
                 null
             }
+            val pcm = timingSink.snapshotRecordedPcm()
+            val peaks = pcm?.let { WavCodec.extractWaveformPeaks(it) } ?: emptyList()
             val record = TtsTestRunRecord(
                 runId = runCounter.incrementAndGet(),
                 wsUrl = trimmedUrl,
@@ -393,88 +428,145 @@ class LoopbackTtsTester(
                 error = if (wasCancelled) null else (t.message ?: t::class.simpleName),
                 timeline = timeline,
                 sampleRate = timingSink.currentSampleRate(),
-                recordedPcm = timingSink.snapshotRecordedPcm(),
+                recordedPcm = pcm,
+                waveformPeaks = peaks,
             )
             recordResult(
                 record = record,
                 status = if (wasCancelled) "Cancelled" else "Error: ${record.error}",
             )
-            record
         } finally {
             metricsCollector?.cancel()
         }
     }
 
-    fun replayRunAsync(runId: Long): Job {
-        stopReplayInternal()
-        val job = scope.launch {
-            replayRun(runId)
+    fun playRun(
+        runId: Long,
+        startFraction: Float = 0f,
+        queueIds: List<Long> = emptyList(),
+    ): Job? {
+        val record = _state.value.history.firstOrNull { it.runId == runId } ?: return null
+        val loaded = loadPcm(record) ?: return null
+        if (queueIds.isNotEmpty()) {
+            activeQueueIds = queueIds
+        } else if (activeQueueIds.isEmpty() || !activeQueueIds.contains(runId)) {
+            activeQueueIds = _state.value.history.filter { it.hasAudio }.map { it.runId }
         }
-        replayJob = job
-        return job
+        val (pcm, sampleRate) = loaded
+        return recordedPlayer.play(
+            runId = runId,
+            pcm = pcm,
+            sampleRate = sampleRate,
+            startFraction = startFraction,
+            onCompleted = { finishedId ->
+                if (recordedPlayer.state.value.continuousPlay) {
+                    playAdjacentFrom(finishedId, delta = 1)
+                }
+            },
+        )
     }
 
-    suspend fun replayRun(runId: Long): Boolean {
-        val record = _state.value.history.firstOrNull { it.runId == runId } ?: return false
-        val pcm = record.recordedPcm?.takeIf { it.isNotEmpty() } ?: return false
+    fun replayRunAsync(runId: Long): Job? = playRun(runId)
 
-        val sink = audioSinkFactory {}
-        activeReplaySink = sink
-        _state.value = _state.value.copy(
-            playingRunId = runId,
-            statusMessage = "Replaying #$runId (${record.engineLabel})...",
-        )
-        return try {
-            sink.onStreamStart(record.sampleRate)
-            val chunkSize = 4096
-            var offset = 0
-            while (offset < pcm.size) {
-                if (!kotlinx.coroutines.currentCoroutineContext().let { kotlinx.coroutines.Job.Key.let { k -> it[k]?.isActive != false } }) {
-                    break
-                }
-                val len = minOf(chunkSize, pcm.size - offset)
-                sink.writePcm(pcm.copyOfRange(offset, offset + len))
-                offset += len
-            }
-            sink.onStreamComplete()
-            true
-        } catch (_: kotlinx.coroutines.CancellationException) {
-            runCatching { sink.interrupt() }
-            false
-        } finally {
-            runCatching { sink.release() }
-            if (activeReplaySink === sink) {
-                activeReplaySink = null
-            }
-            if (_state.value.playingRunId == runId) {
-                _state.value = _state.value.copy(
-                    playingRunId = null,
-                    statusMessage = "Idle",
-                )
-            }
+    suspend fun replayRun(runId: Long): Boolean {
+        val job = playRun(runId) ?: return false
+        job.join()
+        return true
+    }
+
+    fun togglePlayPause() {
+        val activeId = recordedPlayer.state.value.activeRunId
+        if (activeId == null) {
+            val firstPlayable = _state.value.history.firstOrNull { it.hasAudio } ?: return
+            playRun(firstPlayable.runId)
+        } else {
+            recordedPlayer.togglePlayPause()
         }
+    }
+
+    fun seekTo(fraction: Float) {
+        recordedPlayer.seekTo(fraction)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        recordedPlayer.setSpeed(speed)
+    }
+
+    fun setContinuousPlay(enabled: Boolean) {
+        recordedPlayer.setContinuousPlay(enabled)
+    }
+
+    fun playNext(): Job? {
+        val currentId = recordedPlayer.state.value.activeRunId ?: return null
+        return playAdjacentFrom(currentId, delta = 1)
+    }
+
+    fun playPrevious(): Job? {
+        val currentId = recordedPlayer.state.value.activeRunId ?: return null
+        return playAdjacentFrom(currentId, delta = -1)
+    }
+
+    private fun playAdjacentFrom(currentId: Long, delta: Int): Job? {
+        val queue = activeQueueIds.ifEmpty {
+            _state.value.history.filter { it.hasAudio }.map { it.runId }
+        }
+        val idx = queue.indexOf(currentId)
+        if (idx < 0) return null
+        val nextIdx = idx + delta
+        if (nextIdx !in queue.indices) return null
+        return playRun(queue[nextIdx], startFraction = 0f, queueIds = queue)
     }
 
     fun stopReplayAsync() {
-        stopReplayInternal()
+        recordedPlayer.stop()
     }
 
-    private fun stopReplayInternal() {
-        replayJob?.cancel()
-        replayJob = null
-        runCatching { activeReplaySink?.interrupt() }
-        activeReplaySink = null
-        if (_state.value.playingRunId != null) {
-            _state.value = _state.value.copy(
-                playingRunId = null,
-                statusMessage = "Replay stopped",
-            )
+    fun toggleFavorite(runId: Long) {
+        val current = _state.value.history.firstOrNull { it.runId == runId } ?: return
+        val nextFav = !current.isFavorite
+        historyStore?.updateAnnotations(runId, isFavorite = nextFav)
+        updateHistoryItem(runId) { it.copy(isFavorite = nextFav) }
+    }
+
+    fun setQualityRating(runId: Long, rating: QualityRating) {
+        val current = _state.value.history.firstOrNull { it.runId == runId } ?: return
+        val next = if (current.qualityRating == rating) QualityRating.NONE else rating
+        historyStore?.updateAnnotations(runId, qualityRating = next)
+        updateHistoryItem(runId) { it.copy(qualityRating = next) }
+    }
+
+    fun updateMemo(runId: Long, memo: String) {
+        val trimmed = memo.trim()
+        historyStore?.updateAnnotations(runId, memo = trimmed)
+        updateHistoryItem(runId) { it.copy(memo = trimmed) }
+    }
+
+    fun deleteRun(runId: Long) {
+        if (recordedPlayer.state.value.activeRunId == runId) {
+            recordedPlayer.stop()
         }
+        historyStore?.deleteRun(runId)
+        val remaining = _state.value.history.filterNot { it.runId == runId }
+        _state.value = _state.value.copy(
+            history = remaining,
+            latestRun = remaining.firstOrNull(),
+        )
+    }
+
+    fun ensureWavFile(runId: Long, fallbackDir: java.io.File): java.io.File? {
+        val rec = _state.value.history.firstOrNull { it.runId == runId } ?: return null
+        historyStore?.ensureWavFile(rec)?.let { return it }
+        rec.wavFilePath?.let { java.io.File(it) }?.takeIf { it.exists() }?.let { return it }
+        val pcm = rec.recordedPcm?.takeIf { it.isNotEmpty() } ?: return null
+        if (!fallbackDir.exists()) fallbackDir.mkdirs()
+        val out = java.io.File(fallbackDir, "clip_${rec.runId}.wav")
+        out.writeBytes(WavCodec.encodePcm16MonoToWav(pcm, rec.sampleRate))
+        return out
     }
 
     fun cancelPlaybackAsync() {
         cancelledFlag.set(true)
-        stopReplayInternal()
+        recordedPlayer.stop()
         scope.launch {
             runCatching { client.cancelCurrentSpeech("ui_barge_in") }
             timingSink.interrupt()
@@ -485,33 +577,61 @@ class LoopbackTtsTester(
         }
     }
 
-    fun clearHistory() {
-        stopReplayInternal()
+    fun clearHistory(keepFavorites: Boolean = false) {
+        recordedPlayer.stop()
+        historyStore?.clearAll(keepFavorites = keepFavorites)
+        val remaining = if (keepFavorites) _state.value.history.filter { it.isFavorite } else emptyList()
         _state.value = _state.value.copy(
-            latestRun = null,
-            history = emptyList(),
+            latestRun = remaining.firstOrNull(),
+            history = remaining,
         )
     }
 
     fun release() {
-        stopReplayInternal()
+        recordedPlayer.stop()
         activeJob?.cancel()
         runCatching { client.close() }
         scope.cancel()
     }
 
-    private fun recordResult(record: TtsTestRunRecord, status: String) {
-        val updatedHistory = (listOf(record) + _state.value.history).take(maxHistory)
+    private fun loadPcm(record: TtsTestRunRecord): Pair<ByteArray, Int>? {
+        val inMem = record.recordedPcm
+        if (inMem != null && inMem.isNotEmpty()) return inMem to record.sampleRate
+        historyStore?.loadPcmForRun(record)?.let { return it }
+        val path = record.wavFilePath ?: return null
+        val file = java.io.File(path)
+        if (!file.exists()) return null
+        return runCatching { WavCodec.decodeWavToPcm16Mono(file.readBytes()) }.getOrNull()
+    }
+
+    private fun updateHistoryItem(runId: Long, transform: (TtsTestRunRecord) -> TtsTestRunRecord) {
+        val updated = _state.value.history.map { if (it.runId == runId) transform(it) else it }
+        val latest = _state.value.latestRun?.let { if (it.runId == runId) transform(it) else it }
         _state.value = _state.value.copy(
-            isBusy = false,
-            statusMessage = status,
-            latestRun = record,
-            history = updatedHistory,
+            history = updated,
+            latestRun = latest,
         )
     }
 
+    private fun recordResult(record: TtsTestRunRecord, status: String): TtsTestRunRecord {
+        val saved = historyStore?.saveNewRun(record) ?: record
+        val merged = (listOf(saved) + _state.value.history.filterNot { it.runId == saved.runId }).toMutableList()
+        while (merged.size > maxHistory) {
+            val victimIdx = merged.indexOfLast { !it.isFavorite }
+            if (victimIdx < 0) break
+            merged.removeAt(victimIdx)
+        }
+        _state.value = _state.value.copy(
+            isBusy = false,
+            statusMessage = status,
+            latestRun = saved,
+            history = merged,
+        )
+        return saved
+    }
+
     companion object {
-        const val MAX_HISTORY_SIZE = 10
+        const val MAX_HISTORY_SIZE = AudioHistoryStore.DEFAULT_MAX_PERSISTED_ITEMS
 
         fun defaultLoopbackUrl(port: Int): String =
             "ws://127.0.0.1:$port${TtsProtocolConstants.WS_STREAM_PATH}"

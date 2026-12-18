@@ -72,9 +72,21 @@ class LoopbackTtsTesterTest {
         )
         server.start(wait = false)
 
-        val createdSinks = mutableListOf<FakePlaybackSink>()
+        var replayOutputsCreated = 0
+        var replayedBytes = 0
         val tester = LoopbackTtsTester(
-            audioSinkFactory = { onStart -> FakePlaybackSink(onStart).also { createdSinks.add(it) } },
+            audioSinkFactory = { onStart -> FakePlaybackSink(onStart) },
+            replayOutputFactory = {
+                replayOutputsCreated++
+                object : com.wearai.localtts.server.client.ReplayAudioOutput {
+                    override fun start(sampleRate: Int, speed: Float) = Unit
+                    override fun setSpeed(speed: Float) = Unit
+                    override fun write(pcmChunk: ByteArray, offset: Int, length: Int) {
+                        replayedBytes += length
+                    }
+                    override fun stopAndRelease() = Unit
+                }
+            },
             maxHistory = 3,
         )
         try {
@@ -96,12 +108,24 @@ class LoopbackTtsTesterTest {
             assertTrue("totalAudioMs should be positive", rec1.totalAudioMs > 0L)
             assertTrue("recorded PCM should be retained for replay", rec1.hasAudio)
             assertTrue("recorded PCM size should be positive", rec1.recordedPcm!!.isNotEmpty())
+            assertTrue("waveformPeaks should be extracted", rec1.waveformPeaks.isNotEmpty())
 
-            // Verify replaying a recorded run feeds the exact PCM bytes to a fresh playback sink
-            val sinksBeforeReplay = createdSinks.size
+            // Verify replaying a recorded run feeds the exact PCM bytes to RecordedAudioPlayer
             assertTrue("replayRun should succeed for recorded run", tester.replayRun(rec1.runId))
-            assertEquals(sinksBeforeReplay + 1, createdSinks.size)
+            assertEquals(1, replayOutputsCreated)
+            assertEquals(rec1.recordedPcm!!.size, replayedBytes)
             assertNull("playingRunId should clear after replay finishes", tester.state.value.playingRunId)
+
+            // Verify favorite / rating / memo annotations
+            tester.toggleFavorite(rec1.runId)
+            tester.setQualityRating(rec1.runId, com.wearai.localtts.server.client.QualityRating.GOOD)
+            tester.updateMemo(rec1.runId, "クリアな発音")
+            val annotated = tester.state.value.history.first { it.runId == rec1.runId }
+            assertTrue(annotated.isFavorite)
+            assertEquals(com.wearai.localtts.server.client.QualityRating.GOOD, annotated.qualityRating)
+            assertEquals("クリアな発音", annotated.memo)
+            // Unstar so the maxHistory=3 eviction test below behaves deterministically
+            tester.toggleFavorite(rec1.runId)
 
             val trace = rec1.timeline
             assertNotNull("timeline trace should be recorded for completed run", trace)

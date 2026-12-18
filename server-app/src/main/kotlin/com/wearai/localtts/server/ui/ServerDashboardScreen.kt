@@ -37,6 +37,7 @@ import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.server.client.LoopbackTesterUiState
 import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.client.PlaybackDeliveryMode
+import com.wearai.localtts.server.client.QualityRating
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
@@ -63,9 +64,23 @@ fun ServerDashboardScreen(
     onStopServer: () -> Unit,
     onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
     onCancelLoopbackTest: () -> Unit,
-    onClearLoopbackHistory: () -> Unit,
+    onClearLoopbackHistory: (keepFavorites: Boolean) -> Unit,
     onReplayRun: (runId: Long) -> Unit = {},
+    onPlayRun: (runId: Long, startFraction: Float, queueIds: List<Long>) -> Unit = { id, _, _ -> onReplayRun(id) },
+    onTogglePlayPause: () -> Unit = {},
+    onSeekTo: (fraction: Float) -> Unit = {},
+    onSetSpeed: (speed: Float) -> Unit = {},
+    onSetContinuousPlay: (enabled: Boolean) -> Unit = {},
+    onPlayNext: () -> Unit = {},
+    onPlayPrevious: () -> Unit = {},
     onStopReplay: () -> Unit = {},
+    onToggleFavorite: (runId: Long) -> Unit = {},
+    onSetQualityRating: (runId: Long, rating: QualityRating) -> Unit = { _, _ -> },
+    onUpdateMemo: (runId: Long, memo: String) -> Unit = { _, _ -> },
+    onDeleteRun: (runId: Long) -> Unit = {},
+    onShareWav: (runId: Long) -> Unit = {},
+    onSaveWav: (runId: Long) -> Unit = {},
+    exportNotice: String = "",
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
     selfTestLog: String,
@@ -130,8 +145,20 @@ fun ServerDashboardScreen(
         if (activeTab == DashboardTab.AUDIO_LIST) {
             AudioHistoryScreen(
                 testerState = testerState,
-                onReplayRun = onReplayRun,
+                onPlayRun = onPlayRun,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeekTo = onSeekTo,
+                onSetSpeed = onSetSpeed,
+                onSetContinuousPlay = onSetContinuousPlay,
+                onPlayNext = onPlayNext,
+                onPlayPrevious = onPlayPrevious,
                 onStopReplay = onStopReplay,
+                onToggleFavorite = onToggleFavorite,
+                onSetQualityRating = onSetQualityRating,
+                onUpdateMemo = onUpdateMemo,
+                onDeleteRun = onDeleteRun,
+                onShareWav = onShareWav,
+                onSaveWav = onSaveWav,
                 onOpenTimeline = { runId ->
                     timelineTargetRunId = runId
                     activeTab = DashboardTab.TIMELINE
@@ -142,6 +169,7 @@ fun ServerDashboardScreen(
                 },
                 onClearHistory = onClearLoopbackHistory,
                 onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
+                exportNotice = exportNotice,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold
@@ -442,7 +470,7 @@ fun ServerDashboardScreen(
                                 TextButton(onClick = { activeTab = DashboardTab.AUDIO_LIST }) {
                                     Text("音声リストを開く")
                                 }
-                                TextButton(onClick = onClearLoopbackHistory) {
+                                TextButton(onClick = { onClearLoopbackHistory(true) }) {
                                     Text("Clear")
                                 }
                             }
