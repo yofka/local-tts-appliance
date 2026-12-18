@@ -19,8 +19,8 @@ android {
         applicationId = "com.wearai.localtts.server"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = findProperty("localTtsVersionCode")?.toString()?.toIntOrNull() ?: 1
+        versionName = findProperty("localTtsVersionName")?.toString() ?: "0.1.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -36,6 +36,18 @@ android {
                         "-DLOCAL_TTS_ENABLE_PHONON=${if (enablePhonon) "ON" else "OFF"}",
                     )
                 }
+            }
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val sharedDebugKeystore = file("debug.keystore")
+            if (sharedDebugKeystore.exists()) {
+                storeFile = sharedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }

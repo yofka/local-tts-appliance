@@ -1,0 +1,113 @@
+name: Build & Publish Debug APK
+
+on:
+  push:
+    branches:
+      - main
+      - feat/irodori-tts-support
+    paths-ignore:
+      - "**.md"
+      - "eval-tools/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute version metadata
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +'%Y-%m-%d %H:%M UTC')"
+          VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="0.1.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit_msg<<EOF"
+            echo "${COMMIT_MSG}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: |
+          ./gradlew :protocol:test :client-sdk:testDebugUnitTest :server-app:testDebugUnitTest \
+            -PlocalTtsEnableNative=false \
+            --no-daemon
+
+      - name: Build server-app Debug APK
+        run: |
+          ./gradlew :server-app:assembleDebug \
+            -PlocalTtsEnableNative=false \
+            -PlocalTtsVersionCode=${{ steps.meta.outputs.version_code }} \
+            -PlocalTtsVersionName=${{ steps.meta.outputs.version_name }} \
+            --no-daemon
+          cp server-app/build/outputs/apk/debug/server-app-debug.apk local-tts-appliance-debug.apk
+          ls -lh local-tts-appliance-debug.apk
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-tts-appliance-debug-${{ steps.meta.outputs.short_sha }}
+          path: local-tts-appliance-debug.apk
+          retention-days: 14
+
+      - name: Publish rolling Debug APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest-debug"
+          TITLE="Debug APK (${{ steps.meta.outputs.version_name }})"
+          NOTES=$(cat <<'EOF'
+          自動ビルドされた最新の開発用 Debug APK です（同じ開発用デバッグ鍵で署名しているため、端末の保存済み音声・モデルを消さずに上書きインストールできます）。
+
+          - **Branch**: `${{ github.ref_name }}`
+          - **Commit**: `${{ steps.meta.outputs.short_sha }}` — ${{ steps.meta.outputs.commit_msg }}
+          - **Version**: `${{ steps.meta.outputs.version_name }}` (versionCode `${{ steps.meta.outputs.version_code }}`)
+          - **Built at**: ${{ steps.meta.outputs.build_date }}
+
+          ### Android スマホへのインストール手順
+          1. 下の **`local-tts-appliance-debug.apk`** をタップしてダウンロード＆インストール
+          2. 毎回ブラウザを開くのが面倒な場合は、オープンソースの **Obtainium** アプリにこのリポジトリ URL を登録するとワンタップ更新できます。
+          EOF
+          )
+
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$TAG"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --prerelease
+            gh release upload "$TAG" local-tts-appliance-debug.apk --clobber
+          else
+            gh release create "$TAG" local-tts-appliance-debug.apk \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --prerelease
+          fi
