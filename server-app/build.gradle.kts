@@ -6,6 +6,7 @@ plugins {
 }
 
 val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() == true)
+val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() == true)
 val ndkDirPresent = System.getenv("ANDROID_NDK_HOME")?.let { file(it).exists() } == true ||
     file("${System.getenv("ANDROID_HOME") ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
 val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: ndkDirPresent)
@@ -32,6 +33,7 @@ android {
                     arguments += listOf(
                         "-DANDROID_STL=c++_shared",
                         "-DLOCAL_TTS_ENABLE_MNN=${if (enableMnn) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_PHONON=${if (enablePhonon) "ON" else "OFF"}",
                     )
                 }
             }

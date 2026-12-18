@@ -20,6 +20,8 @@ import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
+import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
 import com.wearai.localtts.server.net.TtsWebSocketServer
@@ -52,6 +54,7 @@ data class ServerUiState(
         "mock-pcm",
         GoogleTtsSeedVcEngine.ENGINE_ID,
         IrodoriTtsOnnxEngine.ENGINE_ID,
+        PhononTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",
         "zonos3-mini-ggml",
         "cosyvoice3-mnn",
@@ -85,6 +88,7 @@ class TtsForegroundService : Service() {
         voiceStore = VoiceProfileStore(File(filesDir, "voices").apply { mkdirs() })
         engineRegistry = EngineRegistry(
             guideTtsFactory = { AndroidSystemTtsSource(applicationContext) },
+            phononBackendFactory = { NativePhononRuntimeBackend(applicationContext) },
         )
         createNotificationChannel()
     }
@@ -200,6 +204,7 @@ class TtsForegroundService : Service() {
                 val diagnostics = when (engine) {
                     is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+                    is PhononTtsEngine -> engine.runtimeDiagnostics
                     else -> ""
                 }
                 val snap = watchdog.snapshot()

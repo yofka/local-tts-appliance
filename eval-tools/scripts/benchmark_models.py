@@ -484,6 +484,58 @@ class GoogleTtsSeedVcAdapter(GoogleTtsGuideAdapter):
             return pcm, total_ms, total_ms
 
 
+class PhononTtsPythonAdapter(BaseTtsAdapter):
+    """
+    Adapter for Gradium Phonon TTS (`hf://gradium/phonon-40m-ja`) via `pip install ptts`.
+
+    Streams 80 ms frames at 24 kHz mono via `tts.stream()` and records true TTFA
+    (time to first audio frame) as well as total generation time.
+    """
+
+    def __init__(
+        self,
+        model_id: str = "hf://gradium/phonon-40m-ja",
+        name: str = "phonon_40m_ja",
+        lang: str = "ja",
+        quant: str = "q8",
+        voice: Optional[str] = None,
+    ) -> None:
+        self.model_id = model_id
+        self.name = name
+        self.lang = lang
+        self.quant = quant
+        self.voice = voice
+        self.sample_rate = 24000
+        self._tts = None
+
+    def _ensure_loaded(self) -> None:
+        if self._tts is not None:
+            return
+        import ptts  # type: ignore[import-not-found]
+
+        self._tts = ptts.TTS(self.model_id, lang=self.lang, quant=self.quant)
+
+    def synthesize(self, utt: Utterance, ref_audio: Optional[Path]) -> Tuple[bytes, float, float]:
+        self._ensure_loaded()
+        t0 = time.perf_counter()
+        ttfa_ms: Optional[float] = None
+        pcm = bytearray()
+        kwargs = {"voice": self.voice} if self.voice else {}
+        with self._tts.stream(utt.text, **kwargs) as audio:
+            sr = getattr(audio, "sample_rate", None)
+            if sr:
+                self.sample_rate = int(sr)
+            for chunk in audio:
+                if ttfa_ms is None:
+                    ttfa_ms = (time.perf_counter() - t0) * 1000.0
+                samples = chunk.tolist() if hasattr(chunk, "tolist") else list(chunk)
+                for x in samples:
+                    clamped = max(-1.0, min(1.0, float(x)))
+                    pcm.extend(struct.pack("<h", int(round(clamped * 32767.0))))
+        total_ms = (time.perf_counter() - t0) * 1000.0
+        return bytes(pcm), (ttfa_ms if ttfa_ms is not None else total_ms), total_ms
+
+
 def render_html_report(records: List[BenchmarkRecord], out_path: Path) -> None:
     by_engine: Dict[str, List[BenchmarkRecord]] = {}
     for rec in records:
@@ -692,6 +744,15 @@ def build_adapters(
                     use_style_tags=False,
                 )
             )
+        elif name == "phonon_40m_ja":
+            adapters.append(
+                PhononTtsPythonAdapter(
+                    model_id="hf://gradium/phonon-40m-ja",
+                    name="phonon_40m_ja",
+                    lang="ja",
+                    quant="q8",
+                )
+            )
         elif name == "google_tts_raw":
             adapters.append(GoogleTtsGuideAdapter(name="google_tts_raw", guide_audio_dir=guide_audio_dir))
         elif name == "google_tts_seedvc":
@@ -736,6 +797,7 @@ def main() -> int:
             "irodori_v5_mf",
             "irodori_v5",
             "irodori_v41_mf",
+            "phonon_40m_ja",
             "google_tts_raw",
             "google_tts_seedvc",
             "google_tts_seedvc_f0",

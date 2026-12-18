@@ -110,7 +110,7 @@ fun ServerDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        state.availableEngines.take(4).forEach { id ->
+                        state.availableEngines.take(5).forEach { id ->
                             FilterChip(
                                 selected = selectedEngine == id,
                                 onClick = { selectedEngine = id },

@@ -80,13 +80,19 @@ class CosyVoice3MnnEngine : TtsEngine {
 class EngineRegistry(
     private val factories: Map<String, () -> TtsEngine>,
 ) {
-    constructor(guideTtsFactory: (() -> GuideTtsSource)? = null) : this(
+    constructor(
+        guideTtsFactory: (() -> GuideTtsSource)? = null,
+        phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
+    ) : this(
         buildMap {
             put("mock-pcm") { MockPcmTtsEngine() }
             if (guideTtsFactory != null) {
                 put(GoogleTtsSeedVcEngine.ENGINE_ID) { GoogleTtsSeedVcEngine(guideTts = guideTtsFactory()) }
             }
             put(IrodoriTtsOnnxEngine.ENGINE_ID) { IrodoriTtsOnnxEngine() }
+            put(PhononTtsEngine.ENGINE_ID) {
+                PhononTtsEngine(backend = phononBackendFactory?.invoke() ?: NativePhononRuntimeBackend())
+            }
             put("qwen3-tts-mnn") { Qwen3TtsMnnEngine() }
             put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
             put("cosyvoice3-mnn") { CosyVoice3MnnEngine() }

@@ -206,6 +206,47 @@ class EvalHarnessTests(unittest.TestCase):
             self.assertIn("google_tts_seedvc", html_content)
             self.assertIn("google_tts_seedvc_f0", html_content)
 
+    def test_phonon_python_adapter_streams_24k_and_records_ttfa(self) -> None:
+        class _FakeStream:
+            sample_rate = 24000
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def __iter__(self):
+                sr = 24000
+                n = 1920  # 80 ms frame
+                for f in range(4):
+                    yield [0.25 * math.sin(2 * math.pi * 220 * (f * n + i) / sr) for i in range(n)]
+
+        class _FakePtts:
+            def stream(self, text, **kwargs):
+                return _FakeStream()
+
+        adapter = bm.build_adapters(["phonon_40m_ja"])[0]
+        self.assertIsInstance(adapter, bm.PhononTtsPythonAdapter)
+        adapter._tts = _FakePtts()  # type: ignore[attr-defined]
+
+        utt = bm.Utterance(
+            id="ja_phonon_01",
+            lang="ja",
+            category="dialogue",
+            style="natural",
+            text="採用されました！月曜日から働き始めます。",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "phonon_bench"
+            records = bm.run_benchmark([adapter], [utt], out_dir)
+            self.assertEqual(len(records), 1)
+            rec = records[0]
+            self.assertIsNone(rec.error)
+            self.assertFalse(rec.is_digital_silence)
+            self.assertAlmostEqual(rec.audio_duration_ms, 320.0, delta=5.0)
+            self.assertLessEqual(rec.ttfa_ms, rec.total_gen_ms)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -44,3 +44,35 @@ else()
         ${log-lib}
     )
 endif()
+
+option(LOCAL_TTS_ENABLE_PHONON "Link against prebuilt gradium-ai/xn-ptts libptts_ffi.so for Phonon TTS" OFF)
+
+add_library(localtts_phonon_jni SHARED
+    phonon_tts_jni.cpp
+)
+
+if(LOCAL_TTS_ENABLE_PHONON)
+    set(PHONON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/phonon/include")
+    set(PHONON_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
+
+    if(NOT EXISTS "${PHONON_INCLUDE_DIR}/ptts.h" OR NOT EXISTS "${PHONON_LIB_DIR}/libptts_ffi.so")
+        message(FATAL_ERROR
+            "LOCAL_TTS_ENABLE_PHONON=ON requires ptts.h in ${PHONON_INCLUDE_DIR} "
+            "and libptts_ffi.so in ${PHONON_LIB_DIR}. Run server-app/scripts/build_phonon_android.sh first.")
+    endif()
+
+    target_compile_definitions(localtts_phonon_jni PRIVATE LOCAL_TTS_ENABLE_PHONON=1)
+    target_include_directories(localtts_phonon_jni PRIVATE "${PHONON_INCLUDE_DIR}")
+
+    add_library(phonon_ffi SHARED IMPORTED)
+    set_target_properties(phonon_ffi PROPERTIES IMPORTED_LOCATION "${PHONON_LIB_DIR}/libptts_ffi.so")
+
+    target_link_libraries(localtts_phonon_jni PRIVATE
+        phonon_ffi
+        ${log-lib}
+    )
+else()
+    target_link_libraries(localtts_phonon_jni PRIVATE
+        ${log-lib}
+    )
+endif()

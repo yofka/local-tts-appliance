@@ -51,7 +51,18 @@ python3 server-app/scripts/export_seedvc_onnx.py --src-dir /path/to/seedvc_onnx 
 adb push server-app/output/google-tts-vc/. /sdcard/Android/data/com.wearai.localtts.server/files/models/google-tts-vc/
 ```
 
-#### C. MNN (Qwen3-TTS) ネイティブビルド
+#### C. Phonon TTS (`gradium/phonon-40m-ja`, 40M / 74.6 MB Q8 / ネイティブ 80ms ストリーミング)
+> 注意: `gradium/phonon-40m-ja` は Hugging Face の gated モデル（CC BY-NC 4.0 / 非商用）です。
+```bash
+# gradium-ai/xn-ptts (libptts_ffi.so) を Android arm64-v8a 向けにビルド
+./server-app/scripts/build_phonon_android.sh
+./gradlew :server-app:assembleDebug -PlocalTtsEnablePhonon=true
+
+# モデル配置（model.q8.gguf + tokenizer + config）
+adb push /path/to/phonon-40m-ja/. /sdcard/Android/data/com.wearai.localtts.server/files/models/phonon-40m-ja/
+```
+
+#### D. MNN (Qwen3-TTS) ネイティブビルド
 ```bash
 # PR #5064 含む MNN 3.6.2+ を Android arm64-v8a 向けにビルドして jniLibs へ配置
 ./server-app/scripts/build_mnn_android.sh
