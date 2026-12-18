@@ -1,11 +1,13 @@
 package com.wearai.localtts.server.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,15 +22,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +48,20 @@ import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.service.ServerUiState
 
 private enum class DashboardTab { DASHBOARD, AUDIO_LIST, TIMELINE }
+
+private enum class RightPaneTab { AUDIO_LIST, TIMELINE }
+
+enum class FoldableLayoutMode(val label: String) {
+    AUTO("自動"),
+    TWO_PANE("2画面"),
+    SINGLE_PANE("1画面"),
+}
+
+internal fun shouldUseFoldableTwoPane(widthDp: Float, mode: FoldableLayoutMode): Boolean = when (mode) {
+    FoldableLayoutMode.AUTO -> widthDp >= 600f
+    FoldableLayoutMode.TWO_PANE -> true
+    FoldableLayoutMode.SINGLE_PANE -> false
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,7 +94,9 @@ fun ServerDashboardScreen(
     onRunLocalSelfTest: () -> Unit,
     selfTestLog: String,
 ) {
+    var layoutMode by remember { mutableStateOf(FoldableLayoutMode.AUTO) }
     var activeTab by remember { mutableStateOf(DashboardTab.DASHBOARD) }
+    var rightPaneTab by remember { mutableStateOf(RightPaneTab.AUDIO_LIST) }
     var timelineTargetRunId by remember { mutableStateOf<Long?>(null) }
     var draftParams by remember(state.launchParams) { mutableStateOf(state.launchParams) }
     var wsUrlInput by remember(state.port) { mutableStateOf(LoopbackTtsTester.defaultLoopbackUrl(state.port)) }
@@ -86,93 +107,324 @@ fun ServerDashboardScreen(
     val audioCount = testerState.history.size
     val timelineCount = testerState.history.count { it.timeline != null }
 
-    Scaffold(
-        topBar = {
-            TabRow(selectedTabIndex = activeTab.ordinal) {
-                Tab(
-                    selected = activeTab == DashboardTab.DASHBOARD,
-                    onClick = { activeTab = DashboardTab.DASHBOARD },
-                    text = { Text("Dashboard") },
-                )
-                Tab(
-                    selected = activeTab == DashboardTab.AUDIO_LIST,
-                    onClick = { activeTab = DashboardTab.AUDIO_LIST },
-                    text = {
-                        Text(
-                            if (audioCount > 0) "音声リスト ($audioCount)" else "音声リスト",
-                        )
-                    },
-                )
-                Tab(
-                    selected = activeTab == DashboardTab.TIMELINE,
-                    onClick = {
-                        timelineTargetRunId = null
-                        activeTab = DashboardTab.TIMELINE
-                    },
-                    text = {
-                        Text(
-                            if (timelineCount > 0) "Timeline ($timelineCount)" else "Timeline",
-                        )
-                    },
-                )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useTwoPane = shouldUseFoldableTwoPane(maxWidth.value, layoutMode)
+
+        val openTimelineForRun: (Long?) -> Unit = { runId ->
+            timelineTargetRunId = runId
+            if (useTwoPane) {
+                rightPaneTab = RightPaneTab.TIMELINE
+            } else {
+                activeTab = DashboardTab.TIMELINE
             }
-        },
-    ) { padding ->
-        if (activeTab == DashboardTab.AUDIO_LIST) {
-            AudioHistoryScreen(
+        }
+        val openAudioList: () -> Unit = {
+            if (useTwoPane) {
+                rightPaneTab = RightPaneTab.AUDIO_LIST
+            } else {
+                activeTab = DashboardTab.AUDIO_LIST
+            }
+        }
+        val cycleLayoutMode: () -> Unit = {
+            val all = FoldableLayoutMode.entries
+            layoutMode = all[(all.indexOf(layoutMode) + 1) % all.size]
+        }
+
+        Scaffold(
+            topBar = {
+                if (useTwoPane) {
+                    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Local TTS Appliance (折りたたみ 2画面)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = state.statusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                FilterChip(
+                                    selected = layoutMode != FoldableLayoutMode.AUTO,
+                                    onClick = cycleLayoutMode,
+                                    label = { Text("表示: ${layoutMode.label}") },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TabRow(
+                            selectedTabIndex = activeTab.ordinal,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Tab(
+                                selected = activeTab == DashboardTab.DASHBOARD,
+                                onClick = { activeTab = DashboardTab.DASHBOARD },
+                                text = { Text("Dashboard") },
+                            )
+                            Tab(
+                                selected = activeTab == DashboardTab.AUDIO_LIST,
+                                onClick = { activeTab = DashboardTab.AUDIO_LIST },
+                                text = {
+                                    Text(
+                                        if (audioCount > 0) "音声 ($audioCount)" else "音声リスト",
+                                    )
+                                },
+                            )
+                            Tab(
+                                selected = activeTab == DashboardTab.TIMELINE,
+                                onClick = {
+                                    timelineTargetRunId = null
+                                    activeTab = DashboardTab.TIMELINE
+                                },
+                                text = {
+                                    Text(
+                                        if (timelineCount > 0) "Timeline ($timelineCount)" else "Timeline",
+                                    )
+                                },
+                            )
+                        }
+                        TextButton(onClick = cycleLayoutMode) {
+                            Text(layoutMode.label)
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            if (useTwoPane) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                ) {
+                    // Left Pane: Generation & Server Controls
+                    DashboardGeneratorPane(
+                        state = state,
+                        testerState = testerState,
+                        batteryOptIgnored = batteryOptIgnored,
+                        draftParams = draftParams,
+                        onDraftParamsChange = { draftParams = it },
+                        configChanged = configChanged,
+                        wsUrlInput = wsUrlInput,
+                        onWsUrlChange = { wsUrlInput = it },
+                        testTextInput = testTextInput,
+                        onTestTextChange = { testTextInput = it },
+                        deliveryMode = deliveryMode,
+                        onDeliveryModeChange = { deliveryMode = it },
+                        onStartServer = onStartServer,
+                        onStopServer = onStopServer,
+                        onRunLoopbackTest = onRunLoopbackTest,
+                        onCancelLoopbackTest = onCancelLoopbackTest,
+                        onClearLoopbackHistory = onClearLoopbackHistory,
+                        onReplayRun = onReplayRun,
+                        onStopReplay = onStopReplay,
+                        onOpenAudioList = openAudioList,
+                        onOpenTimeline = openTimelineForRun,
+                        onRequestBatteryExemption = onRequestBatteryExemption,
+                        onRunLocalSelfTest = onRunLocalSelfTest,
+                        selfTestLog = selfTestLog,
+                        showCompactHistory = false,
+                        modifier = Modifier
+                            .weight(0.50f)
+                            .fillMaxHeight(),
+                    )
+
+                    VerticalDivider(thickness = 1.dp)
+
+                    // Right Pane: Generated Audio List (default) / Timeline Profiler
+                    Column(
+                        modifier = Modifier
+                            .weight(0.50f)
+                            .fillMaxHeight(),
+                    ) {
+                        TabRow(selectedTabIndex = rightPaneTab.ordinal) {
+                            Tab(
+                                selected = rightPaneTab == RightPaneTab.AUDIO_LIST,
+                                onClick = { rightPaneTab = RightPaneTab.AUDIO_LIST },
+                                text = {
+                                    Text(
+                                        if (audioCount > 0) "生成音声リスト ($audioCount)" else "生成音声リスト",
+                                    )
+                                },
+                            )
+                            Tab(
+                                selected = rightPaneTab == RightPaneTab.TIMELINE,
+                                onClick = {
+                                    timelineTargetRunId = null
+                                    rightPaneTab = RightPaneTab.TIMELINE
+                                },
+                                text = {
+                                    Text(
+                                        if (timelineCount > 0) "Timeline 検証 ($timelineCount)" else "Timeline 検証",
+                                    )
+                                },
+                            )
+                        }
+                        if (rightPaneTab == RightPaneTab.AUDIO_LIST) {
+                            AudioHistoryScreen(
+                                testerState = testerState,
+                                onPlayRun = onPlayRun,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSeekTo = onSeekTo,
+                                onSetSpeed = onSetSpeed,
+                                onSetContinuousPlay = onSetContinuousPlay,
+                                onPlayNext = onPlayNext,
+                                onPlayPrevious = onPlayPrevious,
+                                onStopReplay = onStopReplay,
+                                onToggleFavorite = onToggleFavorite,
+                                onSetQualityRating = onSetQualityRating,
+                                onUpdateMemo = onUpdateMemo,
+                                onDeleteRun = onDeleteRun,
+                                onShareWav = onShareWav,
+                                onSaveWav = onSaveWav,
+                                onOpenTimeline = { runId -> openTimelineForRun(runId) },
+                                onReuseScript = { script -> testTextInput = script },
+                                onClearHistory = onClearLoopbackHistory,
+                                onJumpToDashboard = {},
+                                exportNotice = exportNotice,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            TimelineProfilerScreen(
+                                testerState = testerState,
+                                onJumpToDashboard = { rightPaneTab = RightPaneTab.AUDIO_LIST },
+                                initialSelectedRunId = timelineTargetRunId,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+                return@Scaffold
+            }
+
+            if (activeTab == DashboardTab.AUDIO_LIST) {
+                AudioHistoryScreen(
+                    testerState = testerState,
+                    onPlayRun = onPlayRun,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSeekTo = onSeekTo,
+                    onSetSpeed = onSetSpeed,
+                    onSetContinuousPlay = onSetContinuousPlay,
+                    onPlayNext = onPlayNext,
+                    onPlayPrevious = onPlayPrevious,
+                    onStopReplay = onStopReplay,
+                    onToggleFavorite = onToggleFavorite,
+                    onSetQualityRating = onSetQualityRating,
+                    onUpdateMemo = onUpdateMemo,
+                    onDeleteRun = onDeleteRun,
+                    onShareWav = onShareWav,
+                    onSaveWav = onSaveWav,
+                    onOpenTimeline = { runId -> openTimelineForRun(runId) },
+                    onReuseScript = { script ->
+                        testTextInput = script
+                        activeTab = DashboardTab.DASHBOARD
+                    },
+                    onClearHistory = onClearLoopbackHistory,
+                    onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
+                    exportNotice = exportNotice,
+                    modifier = Modifier.padding(padding),
+                )
+                return@Scaffold
+            }
+
+            if (activeTab == DashboardTab.TIMELINE) {
+                TimelineProfilerScreen(
+                    testerState = testerState,
+                    onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
+                    initialSelectedRunId = timelineTargetRunId,
+                    modifier = Modifier.padding(padding),
+                )
+                return@Scaffold
+            }
+
+            DashboardGeneratorPane(
+                state = state,
                 testerState = testerState,
-                onPlayRun = onPlayRun,
-                onTogglePlayPause = onTogglePlayPause,
-                onSeekTo = onSeekTo,
-                onSetSpeed = onSetSpeed,
-                onSetContinuousPlay = onSetContinuousPlay,
-                onPlayNext = onPlayNext,
-                onPlayPrevious = onPlayPrevious,
+                batteryOptIgnored = batteryOptIgnored,
+                draftParams = draftParams,
+                onDraftParamsChange = { draftParams = it },
+                configChanged = configChanged,
+                wsUrlInput = wsUrlInput,
+                onWsUrlChange = { wsUrlInput = it },
+                testTextInput = testTextInput,
+                onTestTextChange = { testTextInput = it },
+                deliveryMode = deliveryMode,
+                onDeliveryModeChange = { deliveryMode = it },
+                onStartServer = onStartServer,
+                onStopServer = onStopServer,
+                onRunLoopbackTest = onRunLoopbackTest,
+                onCancelLoopbackTest = onCancelLoopbackTest,
+                onClearLoopbackHistory = onClearLoopbackHistory,
+                onReplayRun = onReplayRun,
                 onStopReplay = onStopReplay,
-                onToggleFavorite = onToggleFavorite,
-                onSetQualityRating = onSetQualityRating,
-                onUpdateMemo = onUpdateMemo,
-                onDeleteRun = onDeleteRun,
-                onShareWav = onShareWav,
-                onSaveWav = onSaveWav,
-                onOpenTimeline = { runId ->
-                    timelineTargetRunId = runId
-                    activeTab = DashboardTab.TIMELINE
-                },
-                onReuseScript = { script ->
-                    testTextInput = script
-                    activeTab = DashboardTab.DASHBOARD
-                },
-                onClearHistory = onClearLoopbackHistory,
-                onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
-                exportNotice = exportNotice,
-                modifier = Modifier.padding(padding),
+                onOpenAudioList = openAudioList,
+                onOpenTimeline = openTimelineForRun,
+                onRequestBatteryExemption = onRequestBatteryExemption,
+                onRunLocalSelfTest = onRunLocalSelfTest,
+                selfTestLog = selfTestLog,
+                showCompactHistory = true,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
             )
-            return@Scaffold
         }
+    }
+}
 
-        if (activeTab == DashboardTab.TIMELINE) {
-            TimelineProfilerScreen(
-                testerState = testerState,
-                onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
-                initialSelectedRunId = timelineTargetRunId,
-                modifier = Modifier.padding(padding),
-            )
-            return@Scaffold
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Local TTS Appliance (Terminal B)",
-                style = MaterialTheme.typography.headlineSmall,
-            )
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DashboardGeneratorPane(
+    state: ServerUiState,
+    testerState: LoopbackTesterUiState,
+    batteryOptIgnored: Boolean,
+    draftParams: EngineLaunchParams,
+    onDraftParamsChange: (EngineLaunchParams) -> Unit,
+    configChanged: Boolean,
+    wsUrlInput: String,
+    onWsUrlChange: (String) -> Unit,
+    testTextInput: String,
+    onTestTextChange: (String) -> Unit,
+    deliveryMode: PlaybackDeliveryMode,
+    onDeliveryModeChange: (PlaybackDeliveryMode) -> Unit,
+    onStartServer: (EngineLaunchParams) -> Unit,
+    onStopServer: () -> Unit,
+    onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
+    onCancelLoopbackTest: () -> Unit,
+    onClearLoopbackHistory: (keepFavorites: Boolean) -> Unit,
+    onReplayRun: (runId: Long) -> Unit,
+    onStopReplay: () -> Unit,
+    onOpenAudioList: () -> Unit,
+    onOpenTimeline: (runId: Long?) -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    onRunLocalSelfTest: () -> Unit,
+    selfTestLog: String,
+    showCompactHistory: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "Local TTS Appliance (Terminal B)",
+            style = MaterialTheme.typography.headlineSmall,
+        )
             Text(
                 text = "Status: ${state.statusMessage} | Clients: ${state.connectionCount}",
                 style = MaterialTheme.typography.bodyMedium,
@@ -188,7 +440,7 @@ fun ServerDashboardScreen(
                         state.availableEngines.take(5).forEach { id ->
                             FilterChip(
                                 selected = draftParams.engineId == id,
-                                onClick = { draftParams = draftParams.copy(engineId = id) },
+                                onClick = { onDraftParamsChange(draftParams.copy(engineId = id)) },
                                 label = { Text(id) },
                             )
                         }
@@ -198,19 +450,19 @@ fun ServerDashboardScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = draftParams.backend == EngineBackend.QNN_HTP,
-                            onClick = { draftParams = draftParams.copy(backend = EngineBackend.QNN_HTP) },
+                            onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.QNN_HTP)) },
                             label = { Text("NPU Max (QNN HTP)") },
                         )
                         FilterChip(
                             selected = draftParams.backend == EngineBackend.CPU,
-                            onClick = { draftParams = draftParams.copy(backend = EngineBackend.CPU) },
+                            onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.CPU)) },
                             label = { Text("CPU Only (INT8)") },
                         )
                     }
 
                     ModelParameterPanel(
                         params = draftParams,
-                        onChange = { draftParams = it },
+                        onChange = onDraftParamsChange,
                     )
 
                     if (state.runtimeDiagnostics.isNotEmpty()) {
@@ -244,7 +496,7 @@ fun ServerDashboardScreen(
 
                     OutlinedTextField(
                         value = wsUrlInput,
-                        onValueChange = { wsUrlInput = it },
+                        onValueChange = onWsUrlChange,
                         label = { Text("Server WebSocket URL") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -258,7 +510,7 @@ fun ServerDashboardScreen(
                         PlaybackDeliveryMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = deliveryMode == mode,
-                                onClick = { deliveryMode = mode },
+                                onClick = { onDeliveryModeChange(mode) },
                                 label = { Text(mode.label) },
                             )
                         }
@@ -271,7 +523,7 @@ fun ServerDashboardScreen(
                         LoopbackTtsTester.PRESET_UTTERANCES.forEach { preset ->
                             FilterChip(
                                 selected = testTextInput == preset.text,
-                                onClick = { testTextInput = preset.text },
+                                onClick = { onTestTextChange(preset.text) },
                                 label = { Text(preset.label) },
                             )
                         }
@@ -279,7 +531,7 @@ fun ServerDashboardScreen(
 
                     OutlinedTextField(
                         value = testTextInput,
-                        onValueChange = { testTextInput = it },
+                        onValueChange = onTestTextChange,
                         label = { Text("Test Utterance") },
                         minLines = 2,
                         maxLines = 4,
@@ -342,10 +594,7 @@ fun ServerDashboardScreen(
                                 }
                                 if (latest.timeline != null) {
                                     OutlinedButton(
-                                        onClick = {
-                                            timelineTargetRunId = latest.runId
-                                            activeTab = DashboardTab.TIMELINE
-                                        },
+                                        onClick = { onOpenTimeline(latest.runId) },
                                     ) {
                                         Text("Timeline 検証 (${latest.timeline.rows.size} rows)")
                                     }
@@ -354,7 +603,7 @@ fun ServerDashboardScreen(
                         }
                     }
 
-                    if (testerState.history.isNotEmpty()) {
+                    if (showCompactHistory && testerState.history.isNotEmpty()) {
                         HorizontalDivider()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -365,7 +614,7 @@ fun ServerDashboardScreen(
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { activeTab = DashboardTab.AUDIO_LIST }) {
+                                TextButton(onClick = onOpenAudioList) {
                                     Text("音声リストを開く")
                                 }
                                 TextButton(onClick = { onClearLoopbackHistory(true) }) {
@@ -468,6 +717,5 @@ fun ServerDashboardScreen(
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
-        }
     }
 }

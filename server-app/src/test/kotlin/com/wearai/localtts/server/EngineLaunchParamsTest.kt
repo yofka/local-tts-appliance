@@ -90,4 +90,12 @@ class EngineLaunchParamsTest {
         assertTrue(qwenTag.contains("K30"))
         assertTrue(qwenTag.contains("P0.95"))
     }
+
+    @Test
+    fun foldableTwoPaneDecisionRespectsWidthAndManualOverride() {
+        assertEquals(false, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(412f, com.wearai.localtts.server.ui.FoldableLayoutMode.AUTO))
+        assertEquals(true, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(673f, com.wearai.localtts.server.ui.FoldableLayoutMode.AUTO))
+        assertEquals(true, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(360f, com.wearai.localtts.server.ui.FoldableLayoutMode.TWO_PANE))
+        assertEquals(false, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(840f, com.wearai.localtts.server.ui.FoldableLayoutMode.SINGLE_PANE))
+    }
 }
