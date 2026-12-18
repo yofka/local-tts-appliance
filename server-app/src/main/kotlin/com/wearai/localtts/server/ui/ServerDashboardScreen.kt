@@ -43,7 +43,7 @@ import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.service.ServerUiState
 
-private enum class DashboardTab { DASHBOARD, TIMELINE }
+private enum class DashboardTab { DASHBOARD, AUDIO_LIST, TIMELINE }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,11 +64,14 @@ fun ServerDashboardScreen(
     onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
     onCancelLoopbackTest: () -> Unit,
     onClearLoopbackHistory: () -> Unit,
+    onReplayRun: (runId: Long) -> Unit = {},
+    onStopReplay: () -> Unit = {},
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
     selfTestLog: String,
 ) {
     var activeTab by remember { mutableStateOf(DashboardTab.DASHBOARD) }
+    var timelineTargetRunId by remember { mutableStateOf<Long?>(null) }
     var selectedEngine by remember(state.activeEngineId) { mutableStateOf(state.activeEngineId) }
     var selectedBackend by remember(state.activeBackend) { mutableStateOf(state.activeBackend) }
     var selectedIrodoriVariant by remember(state.irodoriVariantId) { mutableStateOf(state.irodoriVariantId) }
@@ -89,6 +92,7 @@ fun ServerDashboardScreen(
             vcEnabled != state.vcFilterEnabled ||
             vcPreserveF0 != state.vcPreserveF0
         )
+    val audioCount = testerState.history.size
     val timelineCount = testerState.history.count { it.timeline != null }
 
     Scaffold(
@@ -100,21 +104,54 @@ fun ServerDashboardScreen(
                     text = { Text("Dashboard") },
                 )
                 Tab(
-                    selected = activeTab == DashboardTab.TIMELINE,
-                    onClick = { activeTab = DashboardTab.TIMELINE },
+                    selected = activeTab == DashboardTab.AUDIO_LIST,
+                    onClick = { activeTab = DashboardTab.AUDIO_LIST },
                     text = {
                         Text(
-                            if (timelineCount > 0) "Timeline 検証 ($timelineCount)" else "Timeline 検証",
+                            if (audioCount > 0) "音声リスト ($audioCount)" else "音声リスト",
+                        )
+                    },
+                )
+                Tab(
+                    selected = activeTab == DashboardTab.TIMELINE,
+                    onClick = {
+                        timelineTargetRunId = null
+                        activeTab = DashboardTab.TIMELINE
+                    },
+                    text = {
+                        Text(
+                            if (timelineCount > 0) "Timeline ($timelineCount)" else "Timeline",
                         )
                     },
                 )
             }
         },
     ) { padding ->
+        if (activeTab == DashboardTab.AUDIO_LIST) {
+            AudioHistoryScreen(
+                testerState = testerState,
+                onReplayRun = onReplayRun,
+                onStopReplay = onStopReplay,
+                onOpenTimeline = { runId ->
+                    timelineTargetRunId = runId
+                    activeTab = DashboardTab.TIMELINE
+                },
+                onReuseScript = { script ->
+                    testTextInput = script
+                    activeTab = DashboardTab.DASHBOARD
+                },
+                onClearHistory = onClearLoopbackHistory,
+                onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
+                modifier = Modifier.padding(padding),
+            )
+            return@Scaffold
+        }
+
         if (activeTab == DashboardTab.TIMELINE) {
             TimelineProfilerScreen(
                 testerState = testerState,
                 onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
+                initialSelectedRunId = timelineTargetRunId,
                 modifier = Modifier.padding(padding),
             )
             return@Scaffold
@@ -362,11 +399,30 @@ fun ServerDashboardScreen(
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            if (latest.timeline != null) {
-                                OutlinedButton(
-                                    onClick = { activeTab = DashboardTab.TIMELINE },
-                                ) {
-                                    Text("Timeline 検証を開く (${latest.timeline.rows.size} rows)")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (latest.hasAudio) {
+                                    val isPlayingLatest = testerState.playingRunId == latest.runId
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (isPlayingLatest) onStopReplay() else onReplayRun(latest.runId)
+                                        },
+                                        enabled = !testerState.isBusy || isPlayingLatest,
+                                    ) {
+                                        Text(if (isPlayingLatest) "⏹ 停止" else "▶ 再再生")
+                                    }
+                                }
+                                if (latest.timeline != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            timelineTargetRunId = latest.runId
+                                            activeTab = DashboardTab.TIMELINE
+                                        },
+                                    ) {
+                                        Text("Timeline 検証 (${latest.timeline.rows.size} rows)")
+                                    }
                                 }
                             }
                         }
@@ -382,8 +438,13 @@ fun ServerDashboardScreen(
                                 text = "Recent History (${testerState.history.size}/${LoopbackTtsTester.MAX_HISTORY_SIZE})",
                                 style = MaterialTheme.typography.labelLarge,
                             )
-                            TextButton(onClick = onClearLoopbackHistory) {
-                                Text("Clear")
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { activeTab = DashboardTab.AUDIO_LIST }) {
+                                    Text("音声リストを開く")
+                                }
+                                TextButton(onClick = onClearLoopbackHistory) {
+                                    Text("Clear")
+                                }
                             }
                         }
                         testerState.history.forEach { rec ->
@@ -396,11 +457,26 @@ fun ServerDashboardScreen(
                             } else {
                                 "#${rec.runId} [$tag] 再生 ${rec.playbackStartMs ?: "-"}ms / 完了 ${rec.generationCompleteMs}ms (RTF ${"%.2f".format(rec.rtf)}) — $preview"
                             }
-                            Text(
-                                text = summary,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = summary,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (rec.hasAudio) {
+                                    val isPlaying = testerState.playingRunId == rec.runId
+                                    TextButton(
+                                        onClick = { if (isPlaying) onStopReplay() else onReplayRun(rec.runId) },
+                                        enabled = !testerState.isBusy || isPlaying,
+                                    ) {
+                                        Text(if (isPlaying) "⏹" else "▶")
+                                    }
+                                }
+                            }
                         }
                     }
                 }

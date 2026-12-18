@@ -46,12 +46,18 @@ data class TtsTestRunRecord(
     val cancelled: Boolean = false,
     val error: String? = null,
     val timeline: TtsTimelineTrace? = null,
-)
+    val sampleRate: Int = TtsProtocolConstants.DEFAULT_SAMPLE_RATE,
+    val recordedPcm: ByteArray? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
+) {
+    val hasAudio: Boolean get() = recordedPcm != null && recordedPcm.isNotEmpty()
+}
 
 data class LoopbackTesterUiState(
     val wsUrl: String = LoopbackTtsTester.defaultLoopbackUrl(TtsProtocolConstants.DEFAULT_PORT),
     val deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     val isBusy: Boolean = false,
+    val playingRunId: Long? = null,
     val connectedEngine: String? = null,
     val statusMessage: String = "Idle",
     val latestRun: TtsTestRunRecord? = null,
@@ -60,9 +66,9 @@ data class LoopbackTesterUiState(
 
 /**
  * Wraps a [PcmAudioSink] to timestamp the first received PCM frame (`firstAudioRxNs`),
- * record per-chunk receive timestamps for timeline profiling, support
- * [PlaybackDeliveryMode.STREAMING] vs [PlaybackDeliveryMode.BATCH] (buffer until
- * generation completes, then play), and measure total received PCM duration.
+ * record per-chunk receive timestamps for timeline profiling, retain the received PCM
+ * stream for replay, support [PlaybackDeliveryMode.STREAMING] vs [PlaybackDeliveryMode.BATCH]
+ * (buffer until generation completes, then play), and measure total received PCM duration.
  */
 class TimingPcmAudioSink(
     private val delegate: PcmAudioSink,
@@ -78,6 +84,7 @@ class TimingPcmAudioSink(
     private val firstAudioRxNs = AtomicLong(-1L)
     private val totalPcmBytes = AtomicLong(0L)
     private val batchBuffer = java.io.ByteArrayOutputStream()
+    private val recordedBuffer = java.io.ByteArrayOutputStream()
     private val rxChunks = mutableListOf<RawRxChunk>()
 
     fun resetTiming(mode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING) {
@@ -85,10 +92,17 @@ class TimingPcmAudioSink(
         firstAudioRxNs.set(-1L)
         totalPcmBytes.set(0L)
         synchronized(batchBuffer) { batchBuffer.reset() }
+        synchronized(recordedBuffer) { recordedBuffer.reset() }
         synchronized(rxChunks) { rxChunks.clear() }
     }
 
     fun firstAudioRxTimeNs(): Long = firstAudioRxNs.get()
+
+    fun currentSampleRate(): Int = sampleRate
+
+    fun snapshotRecordedPcm(): ByteArray? = synchronized(recordedBuffer) {
+        if (recordedBuffer.size() == 0) null else recordedBuffer.toByteArray()
+    }
 
     fun snapshotRxChunks(t0Ns: Long): List<ClientRxChunk> = synchronized(rxChunks) {
         rxChunks.mapIndexed { idx, raw ->
@@ -121,6 +135,12 @@ class TimingPcmAudioSink(
             synchronized(rxChunks) {
                 rxChunks.add(RawRxChunk(rxNs = nowNs, audioMs = chunkAudioMs))
             }
+            synchronized(recordedBuffer) {
+                val remaining = MAX_RECORDED_PCM_BYTES - recordedBuffer.size()
+                if (remaining > 0) {
+                    recordedBuffer.write(pcmBytes, 0, minOf(pcmBytes.size, remaining))
+                }
+            }
         }
         if (deliveryMode == PlaybackDeliveryMode.BATCH) {
             synchronized(batchBuffer) { batchBuffer.write(pcmBytes) }
@@ -148,7 +168,13 @@ class TimingPcmAudioSink(
 
     override fun release() {
         synchronized(batchBuffer) { batchBuffer.reset() }
+        synchronized(recordedBuffer) { recordedBuffer.reset() }
         delegate.release()
+    }
+
+    companion object {
+        // Cap recorded clip buffer at ~60 seconds of 48kHz 16-bit mono PCM (~5.76 MB)
+        private const val MAX_RECORDED_PCM_BYTES = 48_000 * 2 * 60
     }
 }
 
@@ -167,7 +193,7 @@ class LoopbackTtsTester(
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build(),
-    audioSinkFactory: (onPlaybackStarted: () -> Unit) -> PcmAudioSink = { onStart ->
+    private val audioSinkFactory: (onPlaybackStarted: () -> Unit) -> PcmAudioSink = { onStart ->
         PcmAudioTrackPlayer(onPlaybackStarted = onStart)
     },
     private val maxHistory: Int = MAX_HISTORY_SIZE,
@@ -197,6 +223,12 @@ class LoopbackTtsTester(
     @Volatile
     private var activeJob: Job? = null
 
+    @Volatile
+    private var replayJob: Job? = null
+
+    @Volatile
+    private var activeReplaySink: PcmAudioSink? = null
+
     fun generateAndPlayAsync(
         wsUrl: String,
         text: String,
@@ -204,6 +236,7 @@ class LoopbackTtsTester(
         modeHint: String = "",
         deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
     ): Job {
+        stopReplayInternal()
         activeJob?.cancel()
         val job = scope.launch {
             generateAndPlay(
@@ -230,6 +263,7 @@ class LoopbackTtsTester(
         require(trimmedUrl.isNotEmpty()) { "WebSocket URL must not be empty" }
         require(trimmedText.isNotEmpty()) { "Test text must not be empty" }
 
+        stopReplayInternal()
         cancelledFlag.set(false)
         timingSink.interrupt()
         timingSink.resetTiming(deliveryMode)
@@ -320,6 +354,8 @@ class LoopbackTtsTester(
                 rtf = rtf,
                 cancelled = wasCancelled,
                 timeline = timeline,
+                sampleRate = timingSink.currentSampleRate(),
+                recordedPcm = timingSink.snapshotRecordedPcm(),
             )
             recordResult(
                 record = record,
@@ -356,6 +392,8 @@ class LoopbackTtsTester(
                 cancelled = wasCancelled,
                 error = if (wasCancelled) null else (t.message ?: t::class.simpleName),
                 timeline = timeline,
+                sampleRate = timingSink.currentSampleRate(),
+                recordedPcm = timingSink.snapshotRecordedPcm(),
             )
             recordResult(
                 record = record,
@@ -367,8 +405,76 @@ class LoopbackTtsTester(
         }
     }
 
+    fun replayRunAsync(runId: Long): Job {
+        stopReplayInternal()
+        val job = scope.launch {
+            replayRun(runId)
+        }
+        replayJob = job
+        return job
+    }
+
+    suspend fun replayRun(runId: Long): Boolean {
+        val record = _state.value.history.firstOrNull { it.runId == runId } ?: return false
+        val pcm = record.recordedPcm?.takeIf { it.isNotEmpty() } ?: return false
+
+        val sink = audioSinkFactory {}
+        activeReplaySink = sink
+        _state.value = _state.value.copy(
+            playingRunId = runId,
+            statusMessage = "Replaying #$runId (${record.engineLabel})...",
+        )
+        return try {
+            sink.onStreamStart(record.sampleRate)
+            val chunkSize = 4096
+            var offset = 0
+            while (offset < pcm.size) {
+                if (!kotlinx.coroutines.currentCoroutineContext().let { kotlinx.coroutines.Job.Key.let { k -> it[k]?.isActive != false } }) {
+                    break
+                }
+                val len = minOf(chunkSize, pcm.size - offset)
+                sink.writePcm(pcm.copyOfRange(offset, offset + len))
+                offset += len
+            }
+            sink.onStreamComplete()
+            true
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            runCatching { sink.interrupt() }
+            false
+        } finally {
+            runCatching { sink.release() }
+            if (activeReplaySink === sink) {
+                activeReplaySink = null
+            }
+            if (_state.value.playingRunId == runId) {
+                _state.value = _state.value.copy(
+                    playingRunId = null,
+                    statusMessage = "Idle",
+                )
+            }
+        }
+    }
+
+    fun stopReplayAsync() {
+        stopReplayInternal()
+    }
+
+    private fun stopReplayInternal() {
+        replayJob?.cancel()
+        replayJob = null
+        runCatching { activeReplaySink?.interrupt() }
+        activeReplaySink = null
+        if (_state.value.playingRunId != null) {
+            _state.value = _state.value.copy(
+                playingRunId = null,
+                statusMessage = "Replay stopped",
+            )
+        }
+    }
+
     fun cancelPlaybackAsync() {
         cancelledFlag.set(true)
+        stopReplayInternal()
         scope.launch {
             runCatching { client.cancelCurrentSpeech("ui_barge_in") }
             timingSink.interrupt()
@@ -380,6 +486,7 @@ class LoopbackTtsTester(
     }
 
     fun clearHistory() {
+        stopReplayInternal()
         _state.value = _state.value.copy(
             latestRun = null,
             history = emptyList(),
@@ -387,6 +494,7 @@ class LoopbackTtsTester(
     }
 
     fun release() {
+        stopReplayInternal()
         activeJob?.cancel()
         runCatching { client.close() }
         scope.cancel()

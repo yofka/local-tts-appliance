@@ -85,6 +85,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onCancelLoopbackTest = { loopbackTester.cancelPlaybackAsync() },
                     onClearLoopbackHistory = { loopbackTester.clearHistory() },
+                    onReplayRun = { runId -> loopbackTester.replayRunAsync(runId) },
+                    onStopReplay = { loopbackTester.stopReplayAsync() },
                     onRequestBatteryExemption = {
                         val intent = Intent(
                             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,

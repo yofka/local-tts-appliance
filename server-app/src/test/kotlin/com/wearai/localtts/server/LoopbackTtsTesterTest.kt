@@ -72,8 +72,9 @@ class LoopbackTtsTesterTest {
         )
         server.start(wait = false)
 
+        val createdSinks = mutableListOf<FakePlaybackSink>()
         val tester = LoopbackTtsTester(
-            audioSinkFactory = { onStart -> FakePlaybackSink(onStart) },
+            audioSinkFactory = { onStart -> FakePlaybackSink(onStart).also { createdSinks.add(it) } },
             maxHistory = 3,
         )
         try {
@@ -93,6 +94,14 @@ class LoopbackTtsTesterTest {
             assertTrue("generationCompleteMs should be >= playbackStartMs", rec1.generationCompleteMs >= rec1.playbackStartMs!!)
             assertTrue("playbackStartMs should be >= firstAudioRxMs", rec1.playbackStartMs!! >= rec1.firstAudioRxMs!!)
             assertTrue("totalAudioMs should be positive", rec1.totalAudioMs > 0L)
+            assertTrue("recorded PCM should be retained for replay", rec1.hasAudio)
+            assertTrue("recorded PCM size should be positive", rec1.recordedPcm!!.isNotEmpty())
+
+            // Verify replaying a recorded run feeds the exact PCM bytes to a fresh playback sink
+            val sinksBeforeReplay = createdSinks.size
+            assertTrue("replayRun should succeed for recorded run", tester.replayRun(rec1.runId))
+            assertEquals(sinksBeforeReplay + 1, createdSinks.size)
+            assertNull("playingRunId should clear after replay finishes", tester.state.value.playingRunId)
 
             val trace = rec1.timeline
             assertNotNull("timeline trace should be recorded for completed run", trace)

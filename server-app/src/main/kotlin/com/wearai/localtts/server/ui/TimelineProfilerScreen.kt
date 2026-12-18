@@ -65,14 +65,15 @@ private val MARKER_B_COLOR = Color(0xFF1E88E5)
 fun TimelineProfilerScreen(
     testerState: LoopbackTesterUiState,
     onJumpToDashboard: () -> Unit,
+    initialSelectedRunId: Long? = null,
     modifier: Modifier = Modifier,
 ) {
     val runsWithTimeline = remember(testerState.history) {
         testerState.history.filter { it.timeline != null }
     }
 
-    var selectedRunId by remember(runsWithTimeline.firstOrNull()?.runId) {
-        mutableStateOf(runsWithTimeline.firstOrNull()?.runId)
+    var selectedRunId by remember(initialSelectedRunId, runsWithTimeline.firstOrNull()?.runId) {
+        mutableStateOf(initialSelectedRunId ?: runsWithTimeline.firstOrNull()?.runId)
     }
     val activeRun = runsWithTimeline.firstOrNull { it.runId == selectedRunId }
         ?: runsWithTimeline.firstOrNull()
