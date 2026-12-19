@@ -561,11 +561,20 @@ class ModelStorageManager(
                 }
             }
             GoogleTtsSeedVcEngine.ENGINE_ID -> {
-                val onnxCount = names.count { it.endsWith(".onnx") }
-                if (onnxCount >= 3) {
-                    ModelReadiness.READY to "Seed-VC ONNX ${onnxCount}個 準備完了"
-                } else {
-                    ModelReadiness.INCOMPLETE to "Seed-VC ONNX 未完備（パススルー生Google音声はモデル不要で動作します）"
+                val baseNames = names.map { it.substringAfterLast('/') }.toSet()
+                val v2Required = setOf("content.onnx", "campplus.onnx", "regulator.onnx", "estimator.onnx", "vocoder.onnx")
+                val hasV2Complete = v2Required.all { it in baseNames }
+                val hasMelBasis = "mel_basis.npy" in baseNames
+                val hasLegacyComplete = baseNames.any { it.startsWith("content_encoder") && it.endsWith(".onnx") } &&
+                    baseNames.any { it.startsWith("seedvc_dit") && it.endsWith(".onnx") } &&
+                    "vocoder.onnx" in baseNames
+                when {
+                    hasV2Complete -> {
+                        val suffix = if (hasMelBasis) " + mel_basis.npy" else "（mel_basis.npy 省略時は内蔵Slaney基底を使用）"
+                        ModelReadiness.READY to "Seed-VC v2 ONNX 5個$suffix 準備完了"
+                    }
+                    hasLegacyComplete -> ModelReadiness.READY to "Seed-VC カスタム ONNX 準備完了"
+                    else -> ModelReadiness.INCOMPLETE to "Seed-VC ONNX 未完備（content/campplus/regulator/estimator/vocoder を確認。パススルー生Google音声はモデル不要で動作します）"
                 }
             }
             else -> ModelReadiness.READY to "${files.size} ファイル配置済み"
@@ -613,14 +622,14 @@ class ModelStorageManager(
             ModelCatalogSpec(
                 engineId = GoogleTtsSeedVcEngine.ENGINE_ID,
                 displayName = "Google音声 + Seed-VC (ONNX)",
-                defaultSourceUrl = "Plachta/Seed-VC",
-                sourceHint = "変換済み Seed-VC ONNX パックの HF リポジトリ ID または .zip URL を指定（パススルーモードはモデル不要）",
-                requiredExtensions = setOf(".onnx", ".json"),
+                defaultSourceUrl = "moonbox-dev/Seed-VC-v2-ONNX",
+                sourceHint = "公開 ONNX パック（既定: moonbox-dev/Seed-VC-v2-ONNX の int8/ 一式 約718MB）または .zip URL を指定（未配置でもパススルー生Google音声は動作）",
+                requiredExtensions = setOf(".onnx", ".npy", ".json"),
             ),
         )
 
         private val DOWNLOADABLE_EXTENSIONS = setOf(
-            ".onnx", ".onnx_data", ".data",
+            ".onnx", ".onnx_data", ".data", ".npy",
             ".gguf", ".mnn", ".safetensors",
             ".json", ".txt", ".model", ".vocab", ".bin", ".tiktoken",
         )
@@ -674,6 +683,13 @@ class ModelStorageManager(
                     val baseName = node.path.lowercase().substringAfterLast('/')
                     (hasPrimaryDacvae && (baseName == "dacvae_decode_int8.onnx" || baseName.startsWith("dacvae_decode_qnn"))) ||
                         (hasOnnx && baseName.startsWith("voice_decoder_") && baseName.endsWith(".bin"))
+                }
+            }
+            // For Seed-VC ONNX (`moonbox-dev/Seed-VC-v2-ONNX`), prefer `int8/` subfolder over `fp16/` (~718 MB vs ~1.6 GB)
+            if (engineId == GoogleTtsSeedVcEngine.ENGINE_ID) {
+                val int8Files = filtered.filter { it.path.lowercase().startsWith("int8/") }
+                if (int8Files.isNotEmpty()) {
+                    return int8Files
                 }
             }
             return filtered

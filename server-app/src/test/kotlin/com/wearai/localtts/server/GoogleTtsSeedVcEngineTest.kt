@@ -8,8 +8,11 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.GuideAudioChunk
 import com.wearai.localtts.server.engine.GuideTtsSource
 import com.wearai.localtts.server.engine.ResolvedSeedVcModelFiles
+import com.wearai.localtts.server.engine.SeedVcAudioFeatures
+import com.wearai.localtts.server.engine.SeedVcCondTensor
 import com.wearai.localtts.server.engine.SeedVcExecutionMode
 import com.wearai.localtts.server.engine.SeedVcFilterBackend
+import com.wearai.localtts.server.engine.SeedVcPackLayout
 import com.wearai.localtts.server.engine.VoiceProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -83,6 +86,11 @@ class GoogleTtsSeedVcEngineTest {
         var speakerEncodeCalls = 0
         var f0Calls = 0
         var flowStepCalls = 0
+        var v2TokenCalls = 0
+        var v2StyleCalls = 0
+        var v2RegulatorCalls = 0
+        var v2EstimatorSteps = 0
+        var lastV2Frames = 0
         var lastSpeakerEmbedding: FloatArray? = null
         var lastF0Curve: FloatArray? = null
 
@@ -129,6 +137,44 @@ class GoogleTtsSeedVcEngineTest {
             lastSpeakerEmbedding = speakerEmbedding
             lastF0Curve = f0Curve
             return FloatArray(frames * melBins) { 0.02f }
+        }
+
+        override fun extractContentTokens(wav16k: FloatArray): LongArray {
+            v2TokenCalls++
+            val tokenCount = (wav16k.size / 320).coerceAtLeast(4)
+            return LongArray(tokenCount) { (it % 128).toLong() }
+        }
+
+        override fun encodeCampplusStyle(fbankCentered: FloatArray, frames: Int, melBins: Int): FloatArray {
+            v2StyleCalls++
+            assertEquals(frames * melBins, fbankCentered.size)
+            return FloatArray(192) { 0.1f }
+        }
+
+        override fun regulateTokens(tokens: LongArray): SeedVcCondTensor {
+            v2RegulatorCalls++
+            val dim = 16
+            return SeedVcCondTensor(data = FloatArray(tokens.size * dim) { 0.05f }, frames = tokens.size, dim = dim)
+        }
+
+        override fun runV2EstimatorCfgStep(
+            x: FloatArray,
+            promptX: FloatArray,
+            frames: Int,
+            melBins: Int,
+            t: Float,
+            style: FloatArray,
+            cond: FloatArray,
+            condDim: Int,
+            cfgIntel: Float,
+            cfgSim: Float,
+        ): FloatArray {
+            v2EstimatorSteps++
+            lastV2Frames = frames
+            assertEquals(melBins * frames, x.size)
+            assertEquals(melBins * frames, promptX.size)
+            assertEquals(frames * condDim, cond.size)
+            return FloatArray(melBins * frames) { 0.01f }
         }
 
         override fun decodeVocoder(mel: FloatArray, frames: Int, melBins: Int): FloatArray {
@@ -292,5 +338,92 @@ class GoogleTtsSeedVcEngineTest {
         val engine = registry.create(GoogleTtsSeedVcEngine.ENGINE_ID)
         assertEquals(GoogleTtsSeedVcEngine.ENGINE_ID, engine.id)
         assertFalse(engine.isReady)
+    }
+
+    @Test
+    fun runsPublicSeedVcV2OnnxPipelineWithAndWithoutReferenceWav() = runTest {
+        val modelDir = tempFolder.newFolder("seedvc_v2_${System.nanoTime()}")
+        val int8Dir = File(modelDir, "int8").apply { mkdirs() }
+        listOf("content.onnx", "campplus.onnx", "regulator.onnx", "estimator.onnx", "vocoder.onnx").forEach {
+            File(int8Dir, it).writeText("dummy")
+        }
+        // Write valid NumPy v1.0 mel_basis.npy (80 x 513 <f4)
+        val basis = SeedVcAudioFeatures.buildDefaultSlaneyMelBasis()
+        val headerText = "{'descr': '<f4', 'fortran_order': False, 'shape': (80, 513), }\n"
+        val padLen = (16 - ((10 + headerText.length) % 16)) % 16
+        val headerBytes = (headerText + " ".repeat(padLen)).toByteArray(Charsets.US_ASCII)
+        val npyBuf = ByteBuffer.allocate(10 + headerBytes.size + basis.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        npyBuf.put(0x93.toByte())
+        npyBuf.put("NUMPY".toByteArray(Charsets.US_ASCII))
+        npyBuf.put(1)
+        npyBuf.put(0)
+        npyBuf.putShort(headerBytes.size.toShort())
+        npyBuf.put(headerBytes)
+        basis.forEach { npyBuf.putFloat(it) }
+        File(int8Dir, "mel_basis.npy").writeBytes(npyBuf.array())
+
+        val guide = FakeGuideTtsSource(sampleRate = 24_000, durationMs = 400)
+        val vc = FakeSeedVcBackend()
+        val engine = GoogleTtsSeedVcEngine(guideTts = guide, vcBackend = vc)
+
+        engine.initialize(
+            modelDir = modelDir,
+            config = EngineRuntimeConfig(preferredBackend = EngineBackend.CPU, enableVcFilter = true, vcSteps = 5),
+        )
+        assertEquals(SeedVcPackLayout.SEED_VC_V2_ONNX, vc.lastResolvedFiles?.layout)
+        assertEquals("estimator.onnx", vc.lastResolvedFiles?.vcDit?.name)
+        assertNotNull(vc.lastResolvedFiles?.melBasisNpy)
+
+        // 1. Without reference WAV: falls back to guide self-reference and still runs all 5 models cleanly
+        val chunksSelf = engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "v2-self", segIndex = 0, text = "テスト発話です。"),
+            cancelFlag = AtomicBoolean(false),
+        ).toList()
+        assertTrue(chunksSelf.isNotEmpty())
+        assertEquals(22_050, chunksSelf.first().sampleRate)
+        assertEquals(5, vc.v2EstimatorSteps)
+        assertEquals(1, vc.v2StyleCalls)
+        assertTrue(vc.lastV2Frames > 0)
+
+        // 2. With target reference WAV: caches style/prompt in loadVoiceProfile and runs CFG flow steps
+        val refWav = createDummyWav(sampleRate = 22_050, durationMs = 300)
+        engine.loadVoiceProfile(VoiceProfile(id = "target", displayName = "Target", language = "ja", referenceWavPath = refWav))
+        assertEquals(2, vc.v2StyleCalls)
+        val chunksRef = engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "v2-ref", segIndex = 1, text = "ターゲット話者に変換します。"),
+            cancelFlag = AtomicBoolean(false),
+        ).toList()
+        assertTrue(chunksRef.isNotEmpty())
+        assertEquals(10, vc.v2EstimatorSteps)
+        assertEquals(2, vc.v2StyleCalls) // cached from loadVoiceProfile, not recomputed
+        engine.release()
+    }
+
+    @Test
+    fun seedVcAudioFeaturesComputesMelFbankNearestAndSchedule() {
+        val wav22 = FloatArray(4410) { i -> (0.2 * sin(2.0 * PI * 300.0 * i / 22050.0)).toFloat() }
+        val basis = SeedVcAudioFeatures.buildDefaultSlaneyMelBasis()
+        val (mel, frames) = SeedVcAudioFeatures.computeMelSpectrogram(wav22, basis)
+        assertTrue(frames > 10)
+        assertEquals(80 * frames, mel.size)
+        assertTrue(mel.all { it.isFinite() })
+
+        val wav16 = SeedVcAudioFeatures.resampleSinc(wav22, 22_050, 16_000)
+        val (fbank, fbFrames) = SeedVcAudioFeatures.computeKaldiFbankCentered(wav16)
+        assertTrue(fbFrames > 10)
+        assertEquals(fbFrames * 80, fbank.size)
+        // Per-bin mean should be ~0 after centering
+        var bin0Sum = 0.0
+        for (t in 0 until fbFrames) bin0Sum += fbank[t * 80]
+        assertEquals(0.0, bin0Sum / fbFrames, 1e-4)
+
+        val nearest = SeedVcAudioFeatures.nearestTokens(longArrayOf(10L, 20L, 30L), 6)
+        assertEquals(listOf(10L, 10L, 20L, 20L, 30L, 30L), nearest.toList())
+
+        val ts = SeedVcAudioFeatures.cfmTimeSchedule(4)
+        assertEquals(5, ts.size)
+        assertEquals(0.0f, ts.first(), 1e-5f)
+        assertEquals(1.0f, ts.last(), 1e-5f)
+        assertTrue(ts[1] < 0.25f) // cosine-warped schedule concentrates early steps near t=0
     }
 }

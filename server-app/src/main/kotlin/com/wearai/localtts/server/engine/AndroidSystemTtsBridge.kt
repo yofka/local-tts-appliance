@@ -173,6 +173,7 @@ class AndroidSystemTtsSource(
         }.getOrNull()
 
         val doneSignal = CompletableDeferred<Unit>()
+        var completedNormally = false
         val capture = ActiveCapture(
             cancelFlag = cancelFlag,
             onChunk = { chunk ->
@@ -217,6 +218,7 @@ class AndroidSystemTtsSource(
                 }
 
                 doneSignal.await()
+                completedNormally = true
                 close()
             }
         } catch (t: Throwable) {
@@ -231,9 +233,10 @@ class AndroidSystemTtsSource(
         }
 
         awaitClose {
-            cancelFlag.set(true)
             captures.remove(utteranceId)
-            runCatching { instance.stop() }
+            if (!completedNormally) {
+                runCatching { instance.stop() }
+            }
         }
     }
 

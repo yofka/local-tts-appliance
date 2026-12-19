@@ -1,5 +1,6 @@
 package com.wearai.localtts.server
 
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.model.ModelReadiness
@@ -310,6 +311,71 @@ class ModelStorageManagerTest {
             assertEquals("", restoredManager.state.value.savedHfToken)
         } finally {
             restoredManager.release()
+        }
+    }
+
+    @Test
+    fun downloadsSeedVcV2Int8OnnxPackAndSkipsFp16Subfolder() = runBlocking {
+        val dummyOnnx = ByteArray(256) { 0x33 }
+        val dummyNpy = ByteArray(128) { 0x44 }
+        val treeJson = """
+            [
+              {"type":"file","path":"README.md","size":1000},
+              {"type":"file","path":"fp16/content.onnx","size":9999},
+              {"type":"file","path":"fp16/campplus.onnx","size":9999},
+              {"type":"file","path":"fp16/regulator.onnx","size":9999},
+              {"type":"file","path":"fp16/estimator.onnx","size":9999},
+              {"type":"file","path":"fp16/vocoder.onnx","size":9999},
+              {"type":"file","path":"fp16/mel_basis.npy","size":9999},
+              {"type":"file","path":"int8/pipeline.py","size":9000},
+              {"type":"file","path":"int8/content.onnx","size":${dummyOnnx.size}},
+              {"type":"file","path":"int8/campplus.onnx","size":${dummyOnnx.size}},
+              {"type":"file","path":"int8/regulator.onnx","size":${dummyOnnx.size}},
+              {"type":"file","path":"int8/estimator.onnx","size":${dummyOnnx.size}},
+              {"type":"file","path":"int8/vocoder.onnx","size":${dummyOnnx.size}},
+              {"type":"file","path":"int8/mel_basis.npy","size":${dummyNpy.size}}
+            ]
+        """.trimIndent().toByteArray()
+
+        val client = fakeHttpClient(
+            mapOf(
+                "/api/models/moonbox-dev/Seed-VC-v2-ONNX/tree/main" to treeJson,
+                "/moonbox-dev/Seed-VC-v2-ONNX/resolve/main/int8/content.onnx" to dummyOnnx,
+                "/moonbox-dev/Seed-VC-v2-ONNX/resolve/main/int8/campplus.onnx" to dummyOnnx,
+                "/moonbox-dev/Seed-VC-v2-ONNX/resolve/main/int8/regulator.onnx" to dummyOnnx,
+                "/moonbox-dev/Seed-VC-v2-ONNX/resolve/main/int8/estimator.onnx" to dummyOnnx,
+                "/moonbox-dev/Seed-VC-v2-ONNX/resolve/main/int8/vocoder.onnx" to dummyOnnx,
+                "/moonbox-dev/Seed-VC-v2-ONNX/resolve/main/int8/mel_basis.npy" to dummyNpy,
+            ),
+        )
+
+        val modelsRoot = tempFolder.newFolder("models_seedvc")
+        val manager = ModelStorageManager(
+            modelsRootDir = modelsRoot,
+            okHttpClient = client,
+            hfApiBaseUrl = "https://mock.huggingface.local",
+        )
+        try {
+            val spec = ModelStorageManager.CATALOG.first { it.engineId == GoogleTtsSeedVcEngine.ENGINE_ID }
+            assertEquals("moonbox-dev/Seed-VC-v2-ONNX", spec.defaultSourceUrl)
+
+            manager.startDownload(GoogleTtsSeedVcEngine.ENGINE_ID, spec.defaultSourceUrl).join()
+            val info = manager.state.value.models.first { it.engineId == GoogleTtsSeedVcEngine.ENGINE_ID }
+            assertEquals(ModelReadiness.READY, info.readiness)
+            assertEquals(
+                listOf(
+                    "int8/campplus.onnx",
+                    "int8/content.onnx",
+                    "int8/estimator.onnx",
+                    "int8/mel_basis.npy",
+                    "int8/regulator.onnx",
+                    "int8/vocoder.onnx",
+                ),
+                info.files.map { it.relativePath },
+            )
+            assertTrue(info.readinessNote.contains("Seed-VC v2 ONNX"))
+        } finally {
+            manager.release()
         }
     }
 }
