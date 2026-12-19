@@ -50,11 +50,12 @@ import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.client.QualityRating
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ServerUiState
 
-private enum class DashboardTab { DASHBOARD, AUDIO_LIST, TIMELINE }
+private enum class DashboardTab { DASHBOARD, AUDIO_LIST, TIMELINE, MODELS }
 
-private enum class RightPaneTab { AUDIO_LIST, TIMELINE }
+private enum class RightPaneTab { AUDIO_LIST, TIMELINE, MODELS }
 
 enum class FoldableLayoutMode(val label: String) {
     AUTO("自動"),
@@ -73,6 +74,7 @@ internal fun shouldUseFoldableTwoPane(widthDp: Float, mode: FoldableLayoutMode):
 fun ServerDashboardScreen(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
+    modelManagerState: ModelManagerUiState = ModelManagerUiState(),
     batteryOptIgnored: Boolean,
     onStartServer: (EngineLaunchParams) -> Unit,
     onStopServer: () -> Unit,
@@ -95,6 +97,13 @@ fun ServerDashboardScreen(
     onShareWav: (runId: Long) -> Unit = {},
     onSaveWav: (runId: Long) -> Unit = {},
     exportNotice: String = "",
+    onRefreshModels: () -> Unit = {},
+    onStartModelDownload: (engineId: String, sourceUrl: String, hfToken: String?) -> Unit = { _, _, _ -> },
+    onCancelModelDownload: (engineId: String) -> Unit = {},
+    onDeleteModelFile: (engineId: String, relativePath: String) -> Unit = { _, _ -> },
+    onDeleteAllModelFiles: (engineId: String) -> Unit = {},
+    onCopyModelPath: (path: String) -> Unit = {},
+    modelCopyNotice: String = "",
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
     onCopyDiagnosticLogs: () -> Unit = {},
@@ -138,6 +147,13 @@ fun ServerDashboardScreen(
                 rightPaneTab = RightPaneTab.AUDIO_LIST
             } else {
                 activeTab = DashboardTab.AUDIO_LIST
+            }
+        }
+        val openModelManager: () -> Unit = {
+            if (useTwoPane) {
+                rightPaneTab = RightPaneTab.MODELS
+            } else {
+                activeTab = DashboardTab.MODELS
             }
         }
         val cycleLayoutMode: () -> Unit = {
@@ -201,14 +217,14 @@ fun ServerDashboardScreen(
                                 Tab(
                                     selected = activeTab == DashboardTab.DASHBOARD,
                                     onClick = { activeTab = DashboardTab.DASHBOARD },
-                                    text = { Text("生成・設定") },
+                                    text = { Text("生成") },
                                 )
                                 Tab(
                                     selected = activeTab == DashboardTab.AUDIO_LIST,
                                     onClick = { activeTab = DashboardTab.AUDIO_LIST },
                                     text = {
                                         Text(
-                                            if (audioCount > 0) "音声 ($audioCount)" else "音声リスト",
+                                            if (audioCount > 0) "音声($audioCount)" else "音声",
                                         )
                                     },
                                 )
@@ -220,9 +236,14 @@ fun ServerDashboardScreen(
                                     },
                                     text = {
                                         Text(
-                                            if (timelineCount > 0) "計測 ($timelineCount)" else "タイムライン",
+                                            if (timelineCount > 0) "計測($timelineCount)" else "計測",
                                         )
                                     },
+                                )
+                                Tab(
+                                    selected = activeTab == DashboardTab.MODELS,
+                                    onClick = { activeTab = DashboardTab.MODELS },
+                                    text = { Text("モデル") },
                                 )
                             }
                             TextButton(onClick = cycleLayoutMode) {
@@ -262,6 +283,7 @@ fun ServerDashboardScreen(
                         onStopReplay = onStopReplay,
                         onOpenAudioList = openAudioList,
                         onOpenTimeline = openTimelineForRun,
+                        onOpenModelManager = openModelManager,
                         onRequestBatteryExemption = onRequestBatteryExemption,
                         onRunLocalSelfTest = onRunLocalSelfTest,
                         onCopyDiagnosticLogs = onCopyDiagnosticLogs,
@@ -274,7 +296,7 @@ fun ServerDashboardScreen(
 
                     VerticalDivider(thickness = 1.dp)
 
-                    // Right Pane: Generated Audio List (default) / Timeline Profiler
+                    // Right Pane: Generated Audio List (default) / Timeline / Model Manager
                     Column(
                         modifier = Modifier
                             .weight(0.50f)
@@ -286,7 +308,7 @@ fun ServerDashboardScreen(
                                 onClick = { rightPaneTab = RightPaneTab.AUDIO_LIST },
                                 text = {
                                     Text(
-                                        if (audioCount > 0) "生成音声リスト ($audioCount)" else "生成音声リスト",
+                                        if (audioCount > 0) "音声リスト ($audioCount)" else "音声リスト",
                                     )
                                 },
                             )
@@ -298,13 +320,18 @@ fun ServerDashboardScreen(
                                 },
                                 text = {
                                     Text(
-                                        if (timelineCount > 0) "タイムライン検証 ($timelineCount)" else "タイムライン検証",
+                                        if (timelineCount > 0) "計測 ($timelineCount)" else "計測",
                                     )
                                 },
                             )
+                            Tab(
+                                selected = rightPaneTab == RightPaneTab.MODELS,
+                                onClick = { rightPaneTab = RightPaneTab.MODELS },
+                                text = { Text("モデル管理") },
+                            )
                         }
-                        if (rightPaneTab == RightPaneTab.AUDIO_LIST) {
-                            AudioHistoryScreen(
+                        when (rightPaneTab) {
+                            RightPaneTab.AUDIO_LIST -> AudioHistoryScreen(
                                 testerState = testerState,
                                 onPlayRun = onPlayRun,
                                 onTogglePlayPause = onTogglePlayPause,
@@ -327,11 +354,21 @@ fun ServerDashboardScreen(
                                 exportNotice = exportNotice,
                                 modifier = Modifier.fillMaxSize(),
                             )
-                        } else {
-                            TimelineProfilerScreen(
+                            RightPaneTab.TIMELINE -> TimelineProfilerScreen(
                                 testerState = testerState,
                                 onJumpToDashboard = { rightPaneTab = RightPaneTab.AUDIO_LIST },
                                 initialSelectedRunId = timelineTargetRunId,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            RightPaneTab.MODELS -> ModelManagerScreen(
+                                state = modelManagerState,
+                                onRefresh = onRefreshModels,
+                                onStartDownload = onStartModelDownload,
+                                onCancelDownload = onCancelModelDownload,
+                                onDeleteFile = onDeleteModelFile,
+                                onDeleteAllFiles = onDeleteAllModelFiles,
+                                onCopyPath = onCopyModelPath,
+                                pathCopyNotice = modelCopyNotice,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -380,6 +417,21 @@ fun ServerDashboardScreen(
                 return@Scaffold
             }
 
+            if (activeTab == DashboardTab.MODELS) {
+                ModelManagerScreen(
+                    state = modelManagerState,
+                    onRefresh = onRefreshModels,
+                    onStartDownload = onStartModelDownload,
+                    onCancelDownload = onCancelModelDownload,
+                    onDeleteFile = onDeleteModelFile,
+                    onDeleteAllFiles = onDeleteAllModelFiles,
+                    onCopyPath = onCopyModelPath,
+                    pathCopyNotice = modelCopyNotice,
+                    modifier = Modifier.padding(padding),
+                )
+                return@Scaffold
+            }
+
             DashboardGeneratorPane(
                 state = state,
                 testerState = testerState,
@@ -402,6 +454,7 @@ fun ServerDashboardScreen(
                 onStopReplay = onStopReplay,
                 onOpenAudioList = openAudioList,
                 onOpenTimeline = openTimelineForRun,
+                onOpenModelManager = openModelManager,
                 onRequestBatteryExemption = onRequestBatteryExemption,
                 onRunLocalSelfTest = onRunLocalSelfTest,
                 onCopyDiagnosticLogs = onCopyDiagnosticLogs,
@@ -439,6 +492,7 @@ private fun DashboardGeneratorPane(
     onStopReplay: () -> Unit,
     onOpenAudioList: () -> Unit,
     onOpenTimeline: (runId: Long?) -> Unit,
+    onOpenModelManager: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
     onCopyDiagnosticLogs: () -> Unit,
@@ -467,12 +521,19 @@ private fun DashboardGeneratorPane(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = state.statusMessage,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.bodySmall,
+                Column(
                     modifier = Modifier.padding(12.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = state.statusMessage,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = onOpenModelManager) {
+                        Text("モデル管理・ダウンロードを開く")
+                    }
+                }
             }
         }
 

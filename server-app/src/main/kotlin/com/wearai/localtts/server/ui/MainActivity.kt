@@ -21,6 +21,7 @@ import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.model.ModelStorageManager
 import com.wearai.localtts.server.service.ThermalMemoryWatchdog
 import com.wearai.localtts.server.service.TtsForegroundService
 import kotlinx.coroutines.Dispatchers
@@ -32,22 +33,29 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var watchdog: ThermalMemoryWatchdog
     private lateinit var loopbackTester: LoopbackTtsTester
+    private lateinit var modelStorageManager: ModelStorageManager
     private var selfTestLog by mutableStateOf("")
     private var exportNotice by mutableStateOf("")
+    private var modelCopyNotice by mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         watchdog = ThermalMemoryWatchdog(this)
         val historyStore = AudioHistoryStore(File(filesDir, "tts_history"))
         loopbackTester = LoopbackTtsTester(historyStore = historyStore)
+        val modelsRoot = getExternalFilesDir(null)?.let { File(it, "models") } ?: File(filesDir, "models")
+        modelsRoot.mkdirs()
+        modelStorageManager = ModelStorageManager(modelsRootDir = modelsRoot)
 
         setContent {
             MaterialTheme {
                 val state by TtsForegroundService.state.collectAsState()
                 val testerState by loopbackTester.state.collectAsState()
+                val modelManagerState by modelStorageManager.state.collectAsState()
                 ServerDashboardScreen(
                     state = state,
                     testerState = testerState,
+                    modelManagerState = modelManagerState,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
                     onStartServer = { launchParams ->
                         val intent = Intent(this, TtsForegroundService::class.java).apply {
@@ -113,6 +121,25 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     exportNotice = exportNotice,
+                    onRefreshModels = { modelStorageManager.refreshAll() },
+                    onStartModelDownload = { engineId, sourceUrl, hfToken ->
+                        modelStorageManager.startDownload(engineId, sourceUrl, hfToken)
+                    },
+                    onCancelModelDownload = { engineId ->
+                        modelStorageManager.cancelDownload(engineId)
+                    },
+                    onDeleteModelFile = { engineId, relPath ->
+                        modelStorageManager.deleteFile(engineId, relPath)
+                    },
+                    onDeleteAllModelFiles = { engineId ->
+                        modelStorageManager.deleteAllModelFiles(engineId)
+                    },
+                    onCopyModelPath = { path ->
+                        val cm = getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Model Path", path))
+                        modelCopyNotice = "パスをコピーしました: $path"
+                    },
+                    modelCopyNotice = modelCopyNotice,
                     onRequestBatteryExemption = {
                         val intent = Intent(
                             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -156,6 +183,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::modelStorageManager.isInitialized) {
+            modelStorageManager.release()
+        }
         if (::loopbackTester.isInitialized) {
             loopbackTester.release()
         }
