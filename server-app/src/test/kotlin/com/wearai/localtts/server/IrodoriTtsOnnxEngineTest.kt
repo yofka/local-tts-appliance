@@ -4,8 +4,10 @@ import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
+import com.wearai.localtts.server.engine.HuggingFaceUnigramTokenizer
 import com.wearai.localtts.server.engine.IrodoriExecutionMode
 import com.wearai.localtts.server.engine.IrodoriInferenceBackend
+import com.wearai.localtts.server.engine.IrodoriSamplerType
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.JapaneseTextNormalizer
 import com.wearai.localtts.server.engine.ResolvedIrodoriModelFiles
@@ -311,5 +313,98 @@ class IrodoriTtsOnnxEngineTest {
         val created = registry.create(IrodoriTtsOnnxEngine.ENGINE_ID)
         assertEquals(IrodoriTtsOnnxEngine.ENGINE_ID, created.id)
         assertFalse(created.isReady)
+    }
+
+    @Test
+    fun unigramTokenizerSegmentsJapaneseWithMetaspaceAndByteFallback() {
+        val tokJson = """
+            {
+              "version": "1.0",
+              "added_tokens": [
+                {"id": 0, "content": "<unk>", "special": true},
+                {"id": 1, "content": "<s>", "special": true},
+                {"id": 2, "content": "</s>", "special": true},
+                {"id": 3, "content": "<pad>", "special": true}
+              ],
+              "pre_tokenizer": {
+                "type": "Metaspace",
+                "replacement": "▁",
+                "prepend_scheme": "never",
+                "split": false
+              },
+              "model": {
+                "type": "Unigram",
+                "unk_id": 0,
+                "byte_fallback": true,
+                "vocab": [
+                  ["<unk>", 0.0],
+                  ["<s>", 0.0],
+                  ["</s>", 0.0],
+                  ["<pad>", 0.0],
+                  ["こんにちは", -3.0],
+                  ["こん", -4.0],
+                  ["にちは", -4.0],
+                  ["▁", -2.0],
+                  ["世界", -3.5],
+                  ["<0x21>", -9.0]
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val tokenizer = HuggingFaceUnigramTokenizer.fromJsonString(tokJson)
+        assertEquals(1, tokenizer.bosTokenId)
+        assertEquals(3, tokenizer.padTokenId)
+
+        // "こんにちは 世界!" -> [<s>(1), こんにちは(4), ▁(7), 世界(8), <0x21>(9)]
+        val ids = tokenizer.encode("こんにちは 世界!", addBos = true)
+        assertEquals(listOf(1L, 4L, 7L, 8L, 9L), ids.toList())
+
+        val noBos = tokenizer.encode("こんにちは", addBos = false)
+        assertEquals(listOf(4L), noBos.toList())
+    }
+
+    @Test
+    fun resolveModelFilesReadsExportConfigJsonAndDetectsMeanFlowAndTokenizer() {
+        val modelDir = createDummyModelDir(includeQdq = false)
+        File(modelDir, "config.json").writeText(
+            """
+            {
+              "model": {
+                "flow_parameterization": "meanflow",
+                "latent_dim": 32,
+                "num_layers": 12,
+                "text_add_bos": true,
+                "text_dim": 512,
+                "speaker_dim": 768,
+                "caption_dim": 512,
+                "use_caption_condition": true
+              },
+              "export": {
+                "sample_rate": 48000,
+                "hop_length": 1920,
+                "default_num_steps": 4,
+                "has_caption": true,
+                "flow_parameterization": "meanflow"
+              }
+            }
+            """.trimIndent(),
+        )
+        val tokDir = File(modelDir, "tokenizer").apply { mkdirs() }
+        File(tokDir, "tokenizer.json").writeText("{}")
+
+        val resolved = IrodoriTtsOnnxEngine.resolveModelFiles(
+            modelDir = modelDir,
+            preferredBackend = EngineBackend.QNN_HTP,
+            variantId = "v5-pdd-2step", // Even if UI defaults to PDD, config.json overrides to MeanFlow
+            preferDistilledDecoder = true,
+        )
+        assertEquals(IrodoriSamplerType.MEANFLOW, resolved.samplerType)
+        assertEquals(48_000, resolved.effectiveSampleRate)
+        assertEquals(4, resolved.manifest.defaultSteps)
+        assertEquals(12, resolved.manifest.numLayers)
+        assertTrue(resolved.manifest.textAddBos)
+        assertNotNull(resolved.tokenizerFile)
+        assertEquals("tokenizer.json", resolved.tokenizerFile?.name)
     }
 }

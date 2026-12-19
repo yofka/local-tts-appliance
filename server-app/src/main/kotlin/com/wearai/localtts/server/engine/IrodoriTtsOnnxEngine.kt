@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -19,6 +20,7 @@ import java.nio.LongBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.expm1
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -63,6 +65,12 @@ data class IrodoriModelPackManifest(
     val latentDim: Int = 32,
     val latentFrameRateHz: Float = 25.0f,
     val defaultSteps: Int = 4,
+    val textAddBos: Boolean = true,
+    val textDim: Int = 512,
+    val speakerDim: Int = 768,
+    val captionDim: Int = 512,
+    val numLayers: Int = 12,
+    val hasCaption: Boolean = true,
     val textEncoderFile: String = "text_encoder_int8.onnx",
     val durationFile: String = "duration.onnx",
     val contextKvFile: String = "context_kv.onnx",
@@ -74,6 +82,35 @@ data class IrodoriModelPackManifest(
     val distilledDecoderSampleRate: Int = 24_000,
     val lightDecoderFile: String? = "vocos_decode.onnx",
     val tokenizerFile: String = "tokenizer/tokenizer.json",
+)
+
+@Serializable
+internal data class IrodoriExportConfigJson(
+    val model: IrodoriExportModelSection = IrodoriExportModelSection(),
+    val export: IrodoriExportMetaSection = IrodoriExportMetaSection(),
+)
+
+@Serializable
+internal data class IrodoriExportModelSection(
+    @SerialName("flow_parameterization") val flowParameterization: String = "meanflow",
+    @SerialName("latent_dim") val latentDim: Int = 32,
+    @SerialName("num_layers") val numLayers: Int = 12,
+    @SerialName("text_add_bos") val textAddBos: Boolean = true,
+    @SerialName("text_dim") val textDim: Int = 512,
+    @SerialName("speaker_dim") val speakerDim: Int = 768,
+    @SerialName("caption_dim") val captionDim: Int = 512,
+    @SerialName("use_caption_condition") val useCaptionCondition: Boolean = true,
+)
+
+@Serializable
+internal data class IrodoriExportMetaSection(
+    @SerialName("sample_rate") val sampleRate: Int = 48_000,
+    @SerialName("hop_length") val hopLength: Int = 1920,
+    @SerialName("latent_dim") val latentDim: Int? = null,
+    @SerialName("num_layers") val numLayers: Int? = null,
+    @SerialName("has_caption") val hasCaption: Boolean? = null,
+    @SerialName("flow_parameterization") val flowParameterization: String? = null,
+    @SerialName("default_num_steps") val defaultNumSteps: Int = 4,
 )
 
 data class ResolvedIrodoriModelFiles(
@@ -88,6 +125,29 @@ data class ResolvedIrodoriModelFiles(
     val speakerEncoder: File?,
     val decoder: File,
     val usingLightDecoder: Boolean,
+    val tokenizerFile: File? = null,
+)
+
+data class IrodoriTextEncoding(
+    val textState: FloatArray,
+    val captionState: FloatArray?,
+    val tokenCount: Int,
+    val hiddenDim: Int,
+    val mask: FloatArray,
+)
+
+data class IrodoriNamedTensor(
+    val data: FloatArray,
+    val shape: LongArray,
+)
+
+data class IrodoriRichContextKv(
+    val tensors: Map<String, IrodoriNamedTensor>,
+    val textMask: FloatArray,
+    val speakerMask: FloatArray,
+    val captionMask: FloatArray,
+    val numLayers: Int,
+    val legacyFlat: FloatArray = FloatArray(0),
 )
 
 enum class IrodoriExecutionMode(val label: String) {
@@ -130,7 +190,53 @@ interface IrodoriInferenceBackend {
 
     fun decodeWaveform(latents: FloatArray, frames: Int, latentDim: Int): FloatArray
 
+    fun encodeTextRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding {
+        val raw = encodeText(tokenIds, attentionMask)
+        val count = tokenIds.size.coerceAtLeast(1)
+        return IrodoriTextEncoding(
+            textState = raw,
+            captionState = null,
+            tokenCount = tokenCountOrFallback(tokenIds.size),
+            hiddenDim = (raw.size / count).coerceAtLeast(1),
+            mask = FloatArray(tokenIds.size) { i -> if (attentionMask.getOrElse(i) { 1L } != 0L) 1.0f else 0.0f },
+        )
+    }
+
+    fun predictLatentFramesRich(
+        textEncoding: IrodoriTextEncoding,
+        captionEncoding: IrodoriTextEncoding?,
+        speakerLatent: FloatArray?,
+        maxFrames: Int,
+    ): Int = predictLatentFrames(textEncoding.textState, textEncoding.tokenCount, maxFrames)
+
+    fun buildContextKvRich(
+        textEncoding: IrodoriTextEncoding,
+        captionEncoding: IrodoriTextEncoding?,
+        speakerLatent: FloatArray?,
+    ): IrodoriRichContextKv {
+        val flat = buildContextKv(textEncoding.textState, speakerLatent)
+        return IrodoriRichContextKv(
+            tensors = emptyMap(),
+            textMask = textEncoding.mask,
+            speakerMask = floatArrayOf(if (speakerLatent != null && speakerLatent.isNotEmpty()) 1.0f else 0.0f),
+            captionMask = captionEncoding?.mask ?: floatArrayOf(0.0f),
+            numLayers = 12,
+            legacyFlat = flat,
+        )
+    }
+
+    fun runDitStepRich(
+        latents: FloatArray,
+        frames: Int,
+        latentDim: Int,
+        tStart: Float,
+        tEnd: Float,
+        contextKv: IrodoriRichContextKv,
+    ): FloatArray = runDitStep(latents, frames, latentDim, tStart, tEnd, contextKv.legacyFlat)
+
     fun close()
+
+    private fun tokenCountOrFallback(size: Int): Int = size.coerceAtLeast(1)
 }
 
 /**
@@ -145,6 +251,7 @@ interface IrodoriInferenceBackend {
  */
 class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
     private var env: OrtEnvironment? = null
+    private var loadedManifest: IrodoriModelPackManifest = IrodoriModelPackManifest()
     private var textEncoderSession: OrtSession? = null
     private var durationSession: OrtSession? = null
     private var contextKvSession: OrtSession? = null
@@ -165,6 +272,7 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         qnnCacheDir: File?,
     ) {
         close()
+        loadedManifest = files.manifest
         val ortEnv = OrtEnvironment.getEnvironment()
         env = ortEnv
 
@@ -301,74 +409,229 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         }
     }
 
-    override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray {
+    override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray =
+        encodeTextRich(tokenIds, attentionMask).textState
+
+    override fun encodeTextRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(textEncoderSession)
+        val inputInfos = session.inputInfo
         val names = session.inputNames.toList()
-        val idTensor = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(tokenIds), longArrayOf(1L, tokenIds.size.toLong()))
-        val maskTensor = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(attentionMask), longArrayOf(1L, attentionMask.size.toLong()))
+        val maskFloats = FloatArray(tokenIds.size) { i ->
+            if (attentionMask.getOrElse(i) { 1L } != 0L) 1.0f else 0.0f
+        }
+        val created = ArrayList<OnnxTensor>(2)
         return try {
-            val feed = buildMap {
-                put(names.getOrElse(0) { "input_ids" }, idTensor)
-                if (names.size > 1) {
-                    put(names[1], maskTensor)
+            val idName = names.firstOrNull { it.contains("id", ignoreCase = true) } ?: names.getOrElse(0) { "input_ids" }
+            val idTensor = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(tokenIds), longArrayOf(1L, tokenIds.size.toLong()))
+            created.add(idTensor)
+
+            val feed = LinkedHashMap<String, OnnxTensor>()
+            feed[idName] = idTensor
+
+            val maskName = names.firstOrNull { it != idName }
+            if (maskName != null) {
+                val maskInfo = inputInfos[maskName]?.info as? TensorInfo
+                val maskTensor = when (maskInfo?.type) {
+                    ai.onnxruntime.OnnxJavaType.FLOAT ->
+                        OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(maskFloats), longArrayOf(1L, maskFloats.size.toLong()))
+                    else ->
+                        OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(attentionMask), longArrayOf(1L, attentionMask.size.toLong()))
                 }
+                created.add(maskTensor)
+                feed[maskName] = maskTensor
             }
+
             session.run(feed).use { result ->
-                extractFlatFloatArray(result[0].value)
+                val textTensor = result[0] as? OnnxTensor
+                val textData = extractTensorFloats(result[0])
+                val textShape = textTensor?.info?.shape
+                val hiddenDim = if (textShape != null && textShape.size >= 3 && textShape[2] > 0L) {
+                    textShape[2].toInt()
+                } else {
+                    (textData.size / tokenIds.size.coerceAtLeast(1)).coerceAtLeast(1)
+                }
+                val captionData = if (result.size() > 1) extractTensorFloats(result[1]) else null
+                IrodoriTextEncoding(
+                    textState = textData,
+                    captionState = captionData,
+                    tokenCount = tokenIds.size,
+                    hiddenDim = hiddenDim,
+                    mask = maskFloats,
+                )
             }
         } catch (t: Throwable) {
             throw IllegalStateException("encodeText failed: ${t.message} | ${describeSession("text", session)}", t)
         } finally {
-            idTensor.close()
-            maskTensor.close()
+            created.forEach { runCatching { it.close() } }
         }
     }
 
     override fun predictLatentFrames(textHidden: FloatArray, tokenCount: Int, maxFrames: Int): Int {
+        val encoding = IrodoriTextEncoding(
+            textState = textHidden,
+            captionState = null,
+            tokenCount = tokenCount,
+            hiddenDim = (textHidden.size / tokenCount.coerceAtLeast(1)).coerceAtLeast(1),
+            mask = FloatArray(tokenCount) { 1.0f },
+        )
+        return predictLatentFramesRich(encoding, null, null, maxFrames)
+    }
+
+    override fun predictLatentFramesRich(
+        textEncoding: IrodoriTextEncoding,
+        captionEncoding: IrodoriTextEncoding?,
+        speakerLatent: FloatArray?,
+        maxFrames: Int,
+    ): Int {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(durationSession)
-        val hiddenDim = (textHidden.size / tokenCount.coerceAtLeast(1)).coerceAtLeast(1)
-        val inputName = session.inputNames.first()
+        val inputNames = session.inputNames.toSet()
+        val outputName = session.outputNames.firstOrNull().orEmpty()
+        val created = ArrayList<OnnxTensor>(8)
         return try {
-            OnnxTensor.createTensor(
-                ortEnv,
-                FloatBuffer.wrap(textHidden),
-                longArrayOf(1L, tokenCount.toLong(), hiddenDim.toLong()),
-            ).use { tensor ->
-                session.run(mapOf(inputName to tensor)).use { result ->
-                    val raw = extractFlatFloatArray(result[0].value)
-                    val predicted = raw.firstOrNull()?.roundToInt() ?: (tokenCount * 3)
-                    predicted.coerceIn(16, maxFrames.coerceAtLeast(32))
+            val feed = LinkedHashMap<String, OnnxTensor>()
+            fun addFloat(name: String, data: FloatArray, shape: LongArray) {
+                if (name in inputNames) {
+                    val t = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(data), shape)
+                    created.add(t)
+                    feed[name] = t
                 }
+            }
+
+            val textInputName = session.inputNames.firstOrNull { it.contains("text_state", ignoreCase = true) }
+                ?: session.inputNames.first()
+            addFloat(
+                textInputName,
+                textEncoding.textState,
+                longArrayOf(1L, textEncoding.tokenCount.toLong(), textEncoding.hiddenDim.toLong()),
+            )
+            addFloat("text_mask", textEncoding.mask, longArrayOf(1L, textEncoding.tokenCount.toLong()))
+
+            val spkDim = loadedManifest.speakerDim.coerceAtLeast(1)
+            val hasSpeaker = speakerLatent != null && speakerLatent.size >= spkDim
+            val spkFrames = if (hasSpeaker) (speakerLatent!!.size / spkDim).coerceAtLeast(1) else 1
+            val spkData = if (hasSpeaker) speakerLatent!! else FloatArray(spkDim)
+            addFloat("speaker_state", spkData, longArrayOf(1L, spkFrames.toLong(), spkDim.toLong()))
+            addFloat("has_speaker", floatArrayOf(if (hasSpeaker) 1.0f else 0.0f), longArrayOf(1L))
+
+            val capDim = loadedManifest.captionDim.coerceAtLeast(1)
+            val capState = captionEncoding?.captionState ?: captionEncoding?.textState
+            val hasCaption = captionEncoding != null && capState != null && capState.isNotEmpty()
+            val capTokens = if (hasCaption) captionEncoding!!.tokenCount else 1
+            val capData = if (hasCaption) capState!! else FloatArray(capDim)
+            val capMask = if (hasCaption) captionEncoding!!.mask else floatArrayOf(0.0f)
+            addFloat("caption_state", capData, longArrayOf(1L, capTokens.toLong(), capDim.toLong()))
+            addFloat("caption_mask", capMask, longArrayOf(1L, capTokens.toLong()))
+            addFloat("has_caption", floatArrayOf(if (hasCaption) 1.0f else 0.0f), longArrayOf(1L))
+
+            session.run(feed).use { result ->
+                val raw = extractTensorFloats(result[0])
+                val value = raw.firstOrNull()
+                val predicted = when {
+                    value == null || !value.isFinite() -> textEncoding.tokenCount * 3
+                    outputName.contains("log", ignoreCase = true) -> expm1(value.toDouble()).roundToInt()
+                    else -> value.roundToInt()
+                }
+                predicted.coerceIn(16, maxFrames.coerceAtLeast(32))
             }
         } catch (t: Throwable) {
             throw IllegalStateException("predictLatentFrames failed: ${t.message} | ${describeSession("dur", session)}", t)
+        } finally {
+            created.forEach { runCatching { it.close() } }
         }
     }
 
     override fun buildContextKv(textHidden: FloatArray, speakerLatent: FloatArray?): FloatArray {
+        val dim = loadedManifest.textDim.coerceAtLeast(1)
+        val tokens = (textHidden.size / dim).coerceAtLeast(1)
+        val enc = IrodoriTextEncoding(
+            textState = textHidden,
+            captionState = null,
+            tokenCount = tokens,
+            hiddenDim = dim,
+            mask = FloatArray(tokens) { 1.0f },
+        )
+        return buildContextKvRich(enc, null, speakerLatent).legacyFlat
+    }
+
+    override fun buildContextKvRich(
+        textEncoding: IrodoriTextEncoding,
+        captionEncoding: IrodoriTextEncoding?,
+        speakerLatent: FloatArray?,
+    ): IrodoriRichContextKv {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(contextKvSession)
-        val names = session.inputNames.toList()
-        val textTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(textHidden), longArrayOf(1L, textHidden.size.toLong()))
-        val spkArray = speakerLatent ?: FloatArray(0)
-        val spkTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(spkArray), longArrayOf(1L, spkArray.size.toLong()))
+        val inputNames = session.inputNames.toList()
+        val created = ArrayList<OnnxTensor>(4)
         return try {
-            val feed = buildMap {
-                put(names.getOrElse(0) { "text_hidden" }, textTensor)
-                if (names.size > 1) {
-                    put(names[1], spkTensor)
+            val spkDim = loadedManifest.speakerDim.coerceAtLeast(1)
+            val hasSpeaker = speakerLatent != null && speakerLatent.size >= spkDim
+            val spkFrames = if (hasSpeaker) (speakerLatent!!.size / spkDim).coerceAtLeast(1) else 1
+            val spkData = if (hasSpeaker) speakerLatent!! else FloatArray(spkDim)
+            val spkMask = FloatArray(spkFrames) { if (hasSpeaker) 1.0f else 0.0f }
+
+            val capDim = loadedManifest.captionDim.coerceAtLeast(1)
+            val capState = captionEncoding?.captionState ?: captionEncoding?.textState
+            val hasCaption = captionEncoding != null && capState != null && capState.isNotEmpty()
+            val capTokens = if (hasCaption) captionEncoding!!.tokenCount else 1
+            val capData = if (hasCaption) capState!! else FloatArray(capDim)
+            val capMask = if (hasCaption) captionEncoding!!.mask else floatArrayOf(0.0f)
+
+            val feed = LinkedHashMap<String, OnnxTensor>()
+            fun addFloat(name: String, data: FloatArray, shape: LongArray) {
+                if (name in inputNames) {
+                    val t = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(data), shape)
+                    created.add(t)
+                    feed[name] = t
                 }
             }
+
+            val textName = inputNames.firstOrNull { it.contains("text", ignoreCase = true) } ?: inputNames.first()
+            addFloat(
+                textName,
+                textEncoding.textState,
+                longArrayOf(1L, textEncoding.tokenCount.toLong(), textEncoding.hiddenDim.toLong()),
+            )
+            addFloat("speaker_state", spkData, longArrayOf(1L, spkFrames.toLong(), spkDim.toLong()))
+            addFloat("caption_state", capData, longArrayOf(1L, capTokens.toLong(), capDim.toLong()))
+
+            // Legacy 2-input fallback if non-standard speaker input name is used
+            if (feed.size < inputNames.size) {
+                for (name in inputNames) {
+                    if (name !in feed) {
+                        val t = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(spkData), longArrayOf(1L, spkData.size.toLong()))
+                        created.add(t)
+                        feed[name] = t
+                    }
+                }
+            }
+
+            val outNames = session.outputNames.toList()
             session.run(feed).use { result ->
-                extractFlatFloatArray(result[0].value)
+                val namedTensors = LinkedHashMap<String, IrodoriNamedTensor>(outNames.size)
+                var firstFlat = FloatArray(0)
+                for (i in 0 until result.size()) {
+                    val outVal = result[i]
+                    val data = extractTensorFloats(outVal)
+                    if (i == 0) firstFlat = data
+                    val shape = (outVal as? OnnxTensor)?.info?.shape ?: longArrayOf(1L, data.size.toLong())
+                    val name = outNames.getOrElse(i) { "out_$i" }
+                    namedTensors[name] = IrodoriNamedTensor(data = data, shape = shape.copyOf())
+                }
+                IrodoriRichContextKv(
+                    tensors = namedTensors,
+                    textMask = textEncoding.mask,
+                    speakerMask = spkMask,
+                    captionMask = capMask,
+                    numLayers = loadedManifest.numLayers,
+                    legacyFlat = firstFlat,
+                )
             }
         } catch (t: Throwable) {
             throw IllegalStateException("buildContextKv failed: ${t.message} | ${describeSession("ctx", session)}", t)
         } finally {
-            textTensor.close()
-            spkTensor.close()
+            created.forEach { runCatching { it.close() } }
         }
     }
 
@@ -380,30 +643,76 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         tEnd: Float,
         contextKv: FloatArray,
     ): FloatArray {
+        val rich = IrodoriRichContextKv(
+            tensors = emptyMap(),
+            textMask = floatArrayOf(1.0f),
+            speakerMask = floatArrayOf(0.0f),
+            captionMask = floatArrayOf(0.0f),
+            numLayers = loadedManifest.numLayers,
+            legacyFlat = contextKv,
+        )
+        return runDitStepRich(latents, frames, latentDim, tStart, tEnd, rich)
+    }
+
+    override fun runDitStepRich(
+        latents: FloatArray,
+        frames: Int,
+        latentDim: Int,
+        tStart: Float,
+        tEnd: Float,
+        contextKv: IrodoriRichContextKv,
+    ): FloatArray {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(ditSession)
+        val inputInfos = session.inputInfo
         val names = session.inputNames.toList()
-        val xTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(latents), longArrayOf(1L, frames.toLong(), latentDim.toLong()))
-        val tTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(floatArrayOf(tStart)), longArrayOf(1L))
-        val rTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(floatArrayOf(tEnd)), longArrayOf(1L))
-        val kvTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(contextKv), longArrayOf(1L, contextKv.size.toLong()))
+        val created = ArrayList<OnnxTensor>(names.size)
         return try {
-            val feed = buildMap {
-                put(names.getOrElse(0) { "x" }, xTensor)
-                if (names.size > 1) put(names[1], tTensor)
-                if (names.size > 2) put(names[2], rTensor)
-                if (names.size > 3) put(names[3], kvTensor)
+            val feed = LinkedHashMap<String, OnnxTensor>(names.size)
+            fun putFloat(name: String, data: FloatArray, shape: LongArray) {
+                val t = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(data), shape)
+                created.add(t)
+                feed[name] = t
             }
+
+            val deltaT = (tStart - tEnd).coerceAtLeast(0.0f)
+            for (name in names) {
+                val kvEntry = contextKv.tensors[name]
+                when {
+                    kvEntry != null -> putFloat(name, kvEntry.data, kvEntry.shape)
+                    name == "x_t" || name == "x" || name == "latents" ->
+                        putFloat(name, latents, longArrayOf(1L, frames.toLong(), latentDim.toLong()))
+                    name == "t" || name == "timestep" ->
+                        putFloat(name, floatArrayOf(tStart), longArrayOf(1L))
+                    name == "delta_t" || name == "dt" ->
+                        putFloat(name, floatArrayOf(deltaT), longArrayOf(1L))
+                    name == "r" || name == "t_end" ->
+                        putFloat(name, floatArrayOf(tEnd), longArrayOf(1L))
+                    name == "text_mask" ->
+                        putFloat(name, contextKv.textMask, longArrayOf(1L, contextKv.textMask.size.toLong()))
+                    name == "speaker_mask" ->
+                        putFloat(name, contextKv.speakerMask, longArrayOf(1L, contextKv.speakerMask.size.toLong()))
+                    name == "caption_mask" ->
+                        putFloat(name, contextKv.captionMask, longArrayOf(1L, contextKv.captionMask.size.toLong()))
+                    name == "speaker_kv_scales" -> {
+                        val ti = inputInfos[name]?.info as? TensorInfo
+                        val scaleLen = ti?.shape?.firstOrNull()?.toInt()?.takeIf { it > 0 } ?: contextKv.numLayers
+                        putFloat(name, FloatArray(scaleLen) { 1.0f }, longArrayOf(scaleLen.toLong()))
+                    }
+                    else -> {
+                        // Legacy single-KV fallback
+                        putFloat(name, contextKv.legacyFlat, longArrayOf(1L, contextKv.legacyFlat.size.toLong()))
+                    }
+                }
+            }
+
             session.run(feed).use { result ->
-                extractFlatFloatArray(result[0].value)
+                extractTensorFloats(result[0])
             }
         } catch (t: Throwable) {
             throw IllegalStateException("runDitStep failed: ${t.message} | ${describeSession("dit", session)}", t)
         } finally {
-            xTensor.close()
-            tTensor.close()
-            rTensor.close()
-            kvTensor.close()
+            created.forEach { runCatching { it.close() } }
         }
     }
 
@@ -411,19 +720,52 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(decoderSession)
         val inputName = session.inputNames.first()
+        val inputShape = (session.inputInfo[inputName]?.info as? TensorInfo)?.shape
+        // Check if ONNX expects [B, T, D] (e.g. [-1, -1, 32]) or [B, D, T] (e.g. [-1, 32, -1])
+        val channelsFirst = inputShape != null && inputShape.size == 3 &&
+            inputShape[1] == latentDim.toLong() && inputShape[2] != latentDim.toLong()
+        val tensorData = if (channelsFirst) {
+            FloatArray(frames * latentDim).also { dst ->
+                for (f in 0 until frames) {
+                    for (d in 0 until latentDim) {
+                        dst[d * frames + f] = latents[f * latentDim + d]
+                    }
+                }
+            }
+        } else {
+            latents
+        }
+        val tensorShape = if (channelsFirst) {
+            longArrayOf(1L, latentDim.toLong(), frames.toLong())
+        } else {
+            longArrayOf(1L, frames.toLong(), latentDim.toLong())
+        }
         return try {
             OnnxTensor.createTensor(
                 ortEnv,
-                FloatBuffer.wrap(latents),
-                longArrayOf(1L, latentDim.toLong(), frames.toLong()),
+                FloatBuffer.wrap(tensorData),
+                tensorShape,
             ).use { tensor ->
                 session.run(mapOf(inputName to tensor)).use { result ->
-                    extractFlatFloatArray(result[0].value)
+                    extractTensorFloats(result[0])
                 }
             }
         } catch (t: Throwable) {
             throw IllegalStateException("decodeWaveform failed: ${t.message} | ${describeSession("dec", session)}", t)
         }
+    }
+
+    private fun extractTensorFloats(onnxValue: ai.onnxruntime.OnnxValue): FloatArray {
+        val tensor = onnxValue as? OnnxTensor
+        if (tensor != null) {
+            val fb = tensor.floatBuffer
+            if (fb != null) {
+                val copy = FloatArray(fb.remaining())
+                fb.duplicate().get(copy)
+                return copy
+            }
+        }
+        return extractFlatFloatArray(onnxValue.value)
     }
 
     override fun close() {
@@ -477,6 +819,9 @@ class IrodoriTtsOnnxEngine(
     private var resolvedFiles: ResolvedIrodoriModelFiles? = null
 
     @Volatile
+    private var tokenizer: HuggingFaceUnigramTokenizer? = null
+
+    @Volatile
     private var runtimeConfig: EngineRuntimeConfig = EngineRuntimeConfig(preferredBackend = EngineBackend.QNN_HTP)
 
     @Volatile
@@ -526,6 +871,9 @@ class IrodoriTtsOnnxEngine(
             cpuThreads = config.cpuThreads,
             qnnCacheDir = qnnCacheDir,
         )
+        tokenizer = files.tokenizerFile?.takeIf { it.isFile }?.let { tokFile ->
+            HuggingFaceUnigramTokenizer.fromFile(tokFile)
+        }
         resolvedFiles = files
         runtimeConfig = config
         initialized = true
@@ -562,17 +910,44 @@ class IrodoriTtsOnnxEngine(
             supportsV5Tags = manifest.modelVersion.contains("v5", ignoreCase = true),
         )
 
-        val tokenIds = tokenizeFallbackUtf8(preparedText)
+        val activeTokenizer = tokenizer
+        val tokenIds = if (activeTokenizer != null) {
+            activeTokenizer.encode(preparedText, addBos = manifest.textAddBos)
+        } else {
+            tokenizeFallbackUtf8(preparedText)
+        }
         val attentionMask = LongArray(tokenIds.size) { 1L }
-        val textHidden = backend.encodeText(tokenIds, attentionMask)
+        val textEncoding = backend.encodeTextRich(tokenIds, attentionMask)
         if (cancelFlag.get()) return@flow
 
-        val frames = backend.predictLatentFrames(
-            textHidden = textHidden,
-            tokenCount = tokenIds.size,
+        val styleCaption = request.styleInstruct?.trim().orEmpty()
+        val captionEncoding = if (
+            manifest.hasCaption &&
+            styleCaption.isNotEmpty() &&
+            !manifest.modelVersion.contains("v5", ignoreCase = true)
+        ) {
+            val capIds = if (activeTokenizer != null) {
+                activeTokenizer.encode(styleCaption, addBos = manifest.textAddBos)
+            } else {
+                tokenizeFallbackUtf8(styleCaption)
+            }
+            backend.encodeTextRich(capIds, LongArray(capIds.size) { 1L })
+        } else {
+            null
+        }
+        if (cancelFlag.get()) return@flow
+
+        val frames = backend.predictLatentFramesRich(
+            textEncoding = textEncoding,
+            captionEncoding = captionEncoding,
+            speakerLatent = cachedSpeakerLatent,
             maxFrames = request.maxFrames.coerceAtLeast(32),
         )
-        val contextKv = backend.buildContextKv(textHidden, cachedSpeakerLatent)
+        val contextKv = backend.buildContextKvRich(
+            textEncoding = textEncoding,
+            captionEncoding = captionEncoding,
+            speakerLatent = cachedSpeakerLatent,
+        )
         if (cancelFlag.get()) return@flow
 
         val latentDim = manifest.latentDim
@@ -588,7 +963,7 @@ class IrodoriTtsOnnxEngine(
                 val tStart = times[step]
                 val tEnd = times[step + 1]
                 val deltaT = tEnd - tStart // negative (moving from t=1 noise -> t=0 data)
-                val rawOut = backend.runDitStep(
+                val rawOut = backend.runDitStepRich(
                     latents = latents,
                     frames = frames,
                     latentDim = latentDim,
@@ -610,7 +985,7 @@ class IrodoriTtsOnnxEngine(
                 val tStart = 1.0f - (step.toFloat() / steps.toFloat())
                 val tEnd = 1.0f - ((step + 1).toFloat() / steps.toFloat())
                 val dt = tStart - tEnd
-                val velocity = backend.runDitStep(
+                val velocity = backend.runDitStepRich(
                     latents = latents,
                     frames = frames,
                     latentDim = latentDim,
@@ -695,6 +1070,7 @@ class IrodoriTtsOnnxEngine(
         cachedSpeakerLatent = null
         cachedVoiceId = null
         resolvedFiles = null
+        tokenizer = null
         backend.close()
     }
 
@@ -788,15 +1164,39 @@ class IrodoriTtsOnnxEngine(
             val activeDir = variantDir ?: modelDir
 
             val manifestFile = File(activeDir, "irodori_manifest.json")
-            val manifest = if (manifestFile.isFile) {
-                json.decodeFromString(IrodoriModelPackManifest.serializer(), manifestFile.readText())
-            } else {
-                val variant = IrodoriModelVariant.fromId(variantId)
-                IrodoriModelPackManifest(
-                    modelVersion = variant.id,
-                    samplerType = if (variant.defaultSampler == IrodoriSamplerType.PDD) "pdd" else "meanflow",
-                    defaultSteps = variant.defaultSteps,
-                )
+            val configJsonFile = File(activeDir, "config.json").takeIf { it.isFile }
+                ?: File(modelDir, "config.json").takeIf { it.isFile }
+            val manifest = when {
+                manifestFile.isFile ->
+                    json.decodeFromString(IrodoriModelPackManifest.serializer(), manifestFile.readText())
+                configJsonFile != null -> {
+                    val cfg = json.decodeFromString(IrodoriExportConfigJson.serializer(), configJsonFile.readText())
+                    val flowParam = (cfg.export.flowParameterization ?: cfg.model.flowParameterization).lowercase()
+                    val sr = cfg.export.sampleRate.coerceAtLeast(8_000)
+                    val hop = cfg.export.hopLength.coerceAtLeast(1)
+                    IrodoriModelPackManifest(
+                        modelVersion = if (flowParam == "meanflow") "v4.1-mf" else IrodoriModelVariant.fromId(variantId).id,
+                        samplerType = if (flowParam == "pdd") "pdd" else "meanflow",
+                        sampleRate = sr,
+                        latentDim = cfg.export.latentDim ?: cfg.model.latentDim,
+                        latentFrameRateHz = sr.toFloat() / hop.toFloat(),
+                        defaultSteps = cfg.export.defaultNumSteps.coerceIn(1, 40),
+                        textAddBos = cfg.model.textAddBos,
+                        textDim = cfg.model.textDim,
+                        speakerDim = cfg.model.speakerDim,
+                        captionDim = cfg.model.captionDim,
+                        numLayers = cfg.export.numLayers ?: cfg.model.numLayers,
+                        hasCaption = cfg.export.hasCaption ?: cfg.model.useCaptionCondition,
+                    )
+                }
+                else -> {
+                    val variant = IrodoriModelVariant.fromId(variantId)
+                    IrodoriModelPackManifest(
+                        modelVersion = variant.id,
+                        samplerType = if (variant.defaultSampler == IrodoriSamplerType.PDD) "pdd" else "meanflow",
+                        defaultSteps = variant.defaultSteps,
+                    )
+                }
             }
 
             fun requireModel(primary: String, fallback: String? = null): File {
@@ -852,6 +1252,7 @@ class IrodoriTtsOnnxEngine(
             } else {
                 IrodoriSamplerType.MEANFLOW
             }
+            val tokenizerFile = optionalModel(manifest.tokenizerFile) ?: optionalModel("tokenizer.json")
 
             return ResolvedIrodoriModelFiles(
                 manifest = manifest,
@@ -865,6 +1266,7 @@ class IrodoriTtsOnnxEngine(
                 speakerEncoder = speakerEncoder,
                 decoder = decoder,
                 usingLightDecoder = usingLight,
+                tokenizerFile = tokenizerFile,
             )
         }
 
