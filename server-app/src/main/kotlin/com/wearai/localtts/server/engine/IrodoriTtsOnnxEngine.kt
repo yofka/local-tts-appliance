@@ -136,6 +136,13 @@ data class IrodoriTextEncoding(
     val mask: FloatArray,
 )
 
+data class IrodoriSpeakerEncoding(
+    val speakerState: FloatArray,
+    val speakerMask: FloatArray,
+    val frameCount: Int,
+    val hiddenDim: Int,
+)
+
 data class IrodoriNamedTensor(
     val data: FloatArray,
     val shape: LongArray,
@@ -202,23 +209,32 @@ interface IrodoriInferenceBackend {
         )
     }
 
+    fun encodeSpeakerFromLatents(
+        latents: FloatArray,
+        frames: Int,
+        latentDim: Int,
+    ): IrodoriSpeakerEncoding? = null
+
     fun predictLatentFramesRich(
         textEncoding: IrodoriTextEncoding,
         captionEncoding: IrodoriTextEncoding?,
         speakerLatent: FloatArray?,
         maxFrames: Int,
+        speakerEncoding: IrodoriSpeakerEncoding? = null,
     ): Int = predictLatentFrames(textEncoding.textState, textEncoding.tokenCount, maxFrames)
 
     fun buildContextKvRich(
         textEncoding: IrodoriTextEncoding,
         captionEncoding: IrodoriTextEncoding?,
         speakerLatent: FloatArray?,
+        speakerEncoding: IrodoriSpeakerEncoding? = null,
     ): IrodoriRichContextKv {
         val flat = buildContextKv(textEncoding.textState, speakerLatent)
         return IrodoriRichContextKv(
             tensors = emptyMap(),
             textMask = textEncoding.mask,
-            speakerMask = floatArrayOf(if (speakerLatent != null && speakerLatent.isNotEmpty()) 1.0f else 0.0f),
+            speakerMask = speakerEncoding?.speakerMask
+                ?: floatArrayOf(if (speakerLatent != null && speakerLatent.isNotEmpty()) 1.0f else 0.0f),
             captionMask = captionEncoding?.mask ?: floatArrayOf(0.0f),
             numLayers = 12,
             legacyFlat = flat,
@@ -409,6 +425,83 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         }
     }
 
+    override fun encodeSpeakerFromLatents(
+        latents: FloatArray,
+        frames: Int,
+        latentDim: Int,
+    ): IrodoriSpeakerEncoding? {
+        val ortEnv = env ?: return null
+        val session = speakerEncoderSession ?: return null
+        val inputNames = session.inputNames.toList()
+        if (inputNames.none { it.contains("latent", ignoreCase = true) }) {
+            return null
+        }
+        // Align to speaker_patch_size=4 and cap at export ref_len=100 frames (~4.0s)
+        val usableFrames = ((frames.coerceAtMost(100)) / 4) * 4
+        if (usableFrames < 4) return null
+
+        val refData = if (usableFrames * latentDim <= latents.size) {
+            latents.copyOfRange(0, usableFrames * latentDim)
+        } else {
+            return null
+        }
+        val refMask = FloatArray(usableFrames) { 1.0f }
+        val created = ArrayList<OnnxTensor>(2)
+        return try {
+            val feed = LinkedHashMap<String, OnnxTensor>()
+            val refName = inputNames.first { it.contains("latent", ignoreCase = true) }
+            val refTensor = OnnxTensor.createTensor(
+                ortEnv,
+                FloatBuffer.wrap(refData),
+                longArrayOf(1L, usableFrames.toLong(), latentDim.toLong()),
+            )
+            created.add(refTensor)
+            feed[refName] = refTensor
+
+            val maskName = inputNames.firstOrNull { it != refName }
+            if (maskName != null) {
+                val maskTensor = OnnxTensor.createTensor(
+                    ortEnv,
+                    FloatBuffer.wrap(refMask),
+                    longArrayOf(1L, usableFrames.toLong()),
+                )
+                created.add(maskTensor)
+                feed[maskName] = maskTensor
+            }
+
+            session.run(feed).use { result ->
+                val stateTensor = result[0] as? OnnxTensor
+                val stateData = extractTensorFloats(result[0])
+                val stateShape = stateTensor?.info?.shape
+                val hiddenDim = if (stateShape != null && stateShape.size >= 3 && stateShape[2] > 0L) {
+                    stateShape[2].toInt()
+                } else {
+                    loadedManifest.speakerDim.coerceAtLeast(1)
+                }
+                val outFrames = if (stateShape != null && stateShape.size >= 2 && stateShape[1] > 0L) {
+                    stateShape[1].toInt()
+                } else {
+                    (stateData.size / hiddenDim).coerceAtLeast(1)
+                }
+                val outMask = if (result.size() > 1) {
+                    extractTensorFloats(result[1])
+                } else {
+                    FloatArray(outFrames) { 1.0f }
+                }
+                IrodoriSpeakerEncoding(
+                    speakerState = stateData,
+                    speakerMask = outMask,
+                    frameCount = outFrames,
+                    hiddenDim = hiddenDim,
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            created.forEach { runCatching { it.close() } }
+        }
+    }
+
     override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray =
         encodeTextRich(tokenIds, attentionMask).textState
 
@@ -483,6 +576,7 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         captionEncoding: IrodoriTextEncoding?,
         speakerLatent: FloatArray?,
         maxFrames: Int,
+        speakerEncoding: IrodoriSpeakerEncoding?,
     ): Int {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(durationSession)
@@ -508,10 +602,18 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
             )
             addFloat("text_mask", textEncoding.mask, longArrayOf(1L, textEncoding.tokenCount.toLong()))
 
-            val spkDim = loadedManifest.speakerDim.coerceAtLeast(1)
-            val hasSpeaker = speakerLatent != null && speakerLatent.size >= spkDim
-            val spkFrames = if (hasSpeaker) (speakerLatent!!.size / spkDim).coerceAtLeast(1) else 1
-            val spkData = if (hasSpeaker) speakerLatent!! else FloatArray(spkDim)
+            val spkDim = speakerEncoding?.hiddenDim ?: loadedManifest.speakerDim.coerceAtLeast(1)
+            val hasSpeaker = speakerEncoding != null || (speakerLatent != null && speakerLatent.size >= spkDim)
+            val spkFrames = when {
+                speakerEncoding != null -> speakerEncoding.frameCount
+                hasSpeaker -> (speakerLatent!!.size / spkDim).coerceAtLeast(1)
+                else -> 1
+            }
+            val spkData = when {
+                speakerEncoding != null -> speakerEncoding.speakerState
+                hasSpeaker -> speakerLatent!!
+                else -> FloatArray(spkDim)
+            }
             addFloat("speaker_state", spkData, longArrayOf(1L, spkFrames.toLong(), spkDim.toLong()))
             addFloat("has_speaker", floatArrayOf(if (hasSpeaker) 1.0f else 0.0f), longArrayOf(1L))
 
@@ -559,17 +661,27 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         textEncoding: IrodoriTextEncoding,
         captionEncoding: IrodoriTextEncoding?,
         speakerLatent: FloatArray?,
+        speakerEncoding: IrodoriSpeakerEncoding?,
     ): IrodoriRichContextKv {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(contextKvSession)
         val inputNames = session.inputNames.toList()
         val created = ArrayList<OnnxTensor>(4)
         return try {
-            val spkDim = loadedManifest.speakerDim.coerceAtLeast(1)
-            val hasSpeaker = speakerLatent != null && speakerLatent.size >= spkDim
-            val spkFrames = if (hasSpeaker) (speakerLatent!!.size / spkDim).coerceAtLeast(1) else 1
-            val spkData = if (hasSpeaker) speakerLatent!! else FloatArray(spkDim)
-            val spkMask = FloatArray(spkFrames) { if (hasSpeaker) 1.0f else 0.0f }
+            val spkDim = speakerEncoding?.hiddenDim ?: loadedManifest.speakerDim.coerceAtLeast(1)
+            val hasSpeaker = speakerEncoding != null || (speakerLatent != null && speakerLatent.size >= spkDim)
+            val spkFrames = when {
+                speakerEncoding != null -> speakerEncoding.frameCount
+                hasSpeaker -> (speakerLatent!!.size / spkDim).coerceAtLeast(1)
+                else -> 1
+            }
+            val spkData = when {
+                speakerEncoding != null -> speakerEncoding.speakerState
+                hasSpeaker -> speakerLatent!!
+                else -> FloatArray(spkDim)
+            }
+            val spkMask = speakerEncoding?.speakerMask
+                ?: FloatArray(spkFrames) { if (hasSpeaker) 1.0f else 0.0f }
 
             val capDim = loadedManifest.captionDim.coerceAtLeast(1)
             val capState = captionEncoding?.captionState ?: captionEncoding?.textState
@@ -828,6 +940,9 @@ class IrodoriTtsOnnxEngine(
     private var cachedSpeakerLatent: FloatArray? = null
 
     @Volatile
+    private var autoSessionSpeaker: IrodoriSpeakerEncoding? = null
+
+    @Volatile
     private var cachedVoiceId: String? = null
 
     @Volatile
@@ -874,6 +989,7 @@ class IrodoriTtsOnnxEngine(
         tokenizer = files.tokenizerFile?.takeIf { it.isFile }?.let { tokFile ->
             HuggingFaceUnigramTokenizer.fromFile(tokFile)
         }
+        autoSessionSpeaker = null
         resolvedFiles = files
         runtimeConfig = config
         initialized = true
@@ -881,6 +997,7 @@ class IrodoriTtsOnnxEngine(
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
         check(initialized) { "$ENGINE_ID must be initialized before loading a voice profile" }
+        autoSessionSpeaker = null
         val refWav = profile.referenceWavPath
         if (refWav == null || !refWav.isFile) {
             cachedSpeakerLatent = null
@@ -937,16 +1054,19 @@ class IrodoriTtsOnnxEngine(
         }
         if (cancelFlag.get()) return@flow
 
+        val activeSpeakerEncoding = if (cachedSpeakerLatent == null) autoSessionSpeaker else null
         val frames = backend.predictLatentFramesRich(
             textEncoding = textEncoding,
             captionEncoding = captionEncoding,
             speakerLatent = cachedSpeakerLatent,
             maxFrames = request.maxFrames.coerceAtLeast(32),
+            speakerEncoding = activeSpeakerEncoding,
         )
         val contextKv = backend.buildContextKvRich(
             textEncoding = textEncoding,
             captionEncoding = captionEncoding,
             speakerLatent = cachedSpeakerLatent,
+            speakerEncoding = activeSpeakerEncoding,
         )
         if (cancelFlag.get()) return@flow
 
@@ -978,8 +1098,18 @@ class IrodoriTtsOnnxEngine(
                 }
             }
         } else {
-            // Aratako official MeanFlow few-step Euler integration from Gaussian noise (t = 1 -> 0)
-            val steps = runtimeConfig.irodoriSteps.coerceIn(1, 40)
+            // Aratako official MeanFlow few-step Euler integration from Gaussian noise (t = 1 -> 0).
+            // When UI defaults to a PDD 2-step preset while a MeanFlow 4-step checkpoint is loaded,
+            // enforce manifest.defaultSteps so MeanFlow does not under-denoise and hallucinate.
+            val configuredSteps = runtimeConfig.irodoriSteps.coerceIn(1, 40)
+            val steps = if (
+                runtimeConfig.irodoriVariantId.contains("pdd", ignoreCase = true) &&
+                configuredSteps < manifest.defaultSteps
+            ) {
+                manifest.defaultSteps.coerceIn(1, 40)
+            } else {
+                configuredSteps
+            }
             for (step in 0 until steps) {
                 if (cancelFlag.get()) return@flow
                 val tStart = 1.0f - (step.toFloat() / steps.toFloat())
@@ -1003,13 +1133,17 @@ class IrodoriTtsOnnxEngine(
 
         val sampleRate = files.effectiveSampleRate
         val chunkSamples = max(1, (sampleRate * CHUNK_DURATION_MS) / 1000)
+        val fadeSamples = max(1, (sampleRate * STREAM_CROSSFADE_MS) / 1000)
         var seqNo = 0
+        var emittedTotalSamples = 0
 
         val streamChunkFrames = runtimeConfig.irodoriStreamChunkFrames.coerceIn(10, 80)
         if (runtimeConfig.enableStreamingDecode && frames > streamChunkFrames) {
-            // Stream-decode latent windows with overlap context so playback begins early
+            // Stream-decode latent windows with wider overlap context and Hann crossfade
+            // so DACVAE receptive fields stay coherent and 1s window boundaries are click-free.
             val samplesPerFrame = (sampleRate / manifest.latentFrameRateHz).roundToInt().coerceAtLeast(1)
             var frameStart = 0
+            var pendingTail: FloatArray? = null
             while (frameStart < frames && !cancelFlag.get()) {
                 val frameEnd = min(frames, frameStart + streamChunkFrames)
                 val ctxStart = max(0, frameStart - STREAM_DECODE_OVERLAP_FRAMES)
@@ -1024,31 +1158,66 @@ class IrodoriTtsOnnxEngine(
                 val validEnd = (decoded.size - trimRight).coerceAtLeast(trimLeft)
                 val isFinalWindow = frameEnd >= frames
 
-                var offset = trimLeft
-                while (offset < validEnd && !cancelFlag.get()) {
-                    val end = min(validEnd, offset + chunkSamples)
+                // When blending with the held tail of the previous window, start fadeSamples earlier
+                // in the decoded context so both halves represent the exact same time span.
+                val prevTail = pendingTail
+                val alignedLeft = if (prevTail != null && prevTail.isNotEmpty()) {
+                    (trimLeft - prevTail.size).coerceAtLeast(0)
+                } else {
+                    trimLeft
+                }
+                var windowAudio = decoded.copyOfRange(alignedLeft, validEnd)
+                if (isFinalWindow) {
+                    windowAudio = trimTrailingSilence(windowAudio, sampleRate)
+                }
+
+                // Hann crossfade the boundary with the held tail of the previous window
+                if (prevTail != null && prevTail.isNotEmpty() && windowAudio.isNotEmpty()) {
+                    val blendLen = min(prevTail.size, windowAudio.size)
+                    for (i in 0 until blendLen) {
+                        val w = (0.5 * (1.0 - cos(PI * i.toDouble() / blendLen.toDouble()))).toFloat()
+                        windowAudio[i] = prevTail[i] * (1.0f - w) + windowAudio[i] * w
+                    }
+                    pendingTail = null
+                } else if (prevTail != null && prevTail.isNotEmpty()) {
+                    windowAudio = prevTail
+                    pendingTail = null
+                }
+
+                val emitLimit = if (!isFinalWindow && windowAudio.size > fadeSamples) {
+                    pendingTail = windowAudio.copyOfRange(windowAudio.size - fadeSamples, windowAudio.size)
+                    windowAudio.size - fadeSamples
+                } else {
+                    windowAudio.size
+                }
+
+                var offset = 0
+                while (offset < emitLimit && !cancelFlag.get()) {
+                    val end = min(emitLimit, offset + chunkSamples)
                     emit(
                         PcmAudioChunk(
                             seqNo = seqNo++,
                             sampleRate = sampleRate,
-                            pcmBytes = floatToPcm16Le(decoded, offset, end),
-                            isLast = isFinalWindow && end >= validEnd,
+                            pcmBytes = floatToPcm16Le(windowAudio, offset, end),
+                            isLast = isFinalWindow && end >= emitLimit,
                         ),
                     )
+                    emittedTotalSamples += (end - offset)
                     offset = end
                 }
                 frameStart = frameEnd
             }
         } else {
             // Batch decode all latent frames in one shot
-            val waveform = backend.decodeWaveform(latents, frames, latentDim)
-            if (waveform.isEmpty() || cancelFlag.get()) return@flow
+            val rawWaveform = backend.decodeWaveform(latents, frames, latentDim)
+            if (rawWaveform.isEmpty() || cancelFlag.get()) return@flow
 
-            val rms = computeRms(waveform)
+            val rms = computeRms(rawWaveform)
             check(rms >= DIGITAL_SILENCE_RMS_THRESHOLD) {
                 "Irodori-TTS produced near-zero digital silence (rms=$rms, mode=${backend.activeMode})"
             }
 
+            val waveform = trimTrailingSilence(rawWaveform, sampleRate)
             var offset = 0
             while (offset < waveform.size && !cancelFlag.get()) {
                 val end = min(waveform.size, offset + chunkSamples)
@@ -1060,14 +1229,28 @@ class IrodoriTtsOnnxEngine(
                         isLast = end >= waveform.size,
                     ),
                 )
+                emittedTotalSamples += (end - offset)
                 offset = end
             }
+        }
+
+        // Lock speaker identity across subsequent sentences/utterances using the first
+        // generated clip's active speech latents via speaker_encoder.onnx (no WAV codec needed).
+        if (!cancelFlag.get() && cachedSpeakerLatent == null && autoSessionSpeaker == null && frames >= 4) {
+            val samplesPerFrame = (sampleRate / manifest.latentFrameRateHz).roundToInt().coerceAtLeast(1)
+            val activeFrames = if (emittedTotalSamples > 0) {
+                (emittedTotalSamples / samplesPerFrame).coerceIn(4, frames)
+            } else {
+                frames
+            }
+            autoSessionSpeaker = backend.encodeSpeakerFromLatents(latents, activeFrames, latentDim)
         }
     }.flowOn(Dispatchers.Default)
 
     override suspend fun release() = withContext(Dispatchers.IO) {
         initialized = false
         cachedSpeakerLatent = null
+        autoSessionSpeaker = null
         cachedVoiceId = null
         resolvedFiles = null
         tokenizer = null
@@ -1079,10 +1262,50 @@ class IrodoriTtsOnnxEngine(
         const val NATIVE_SAMPLE_RATE = 48_000
         private const val CHUNK_DURATION_MS = 80
         internal const val STREAM_DECODE_CHUNK_FRAMES = 25 // ~1.0s at 25 Hz latent rate
-        private const val STREAM_DECODE_OVERLAP_FRAMES = 2
+        private const val STREAM_DECODE_OVERLAP_FRAMES = 6 // 240ms DACVAE context overlap
+        private const val STREAM_CROSSFADE_MS = 20 // 20ms Hann crossfade across windows
+        private const val TRIM_TAIL_RMS_THRESHOLD = 0.008
+        private const val TRIM_TAIL_KEEP_MS = 120
+        private const val TRIM_TAIL_FADE_OUT_MS = 12
         private const val DIGITAL_SILENCE_RMS_THRESHOLD = 1e-4
 
         private val json = Json { ignoreUnknownKeys = true }
+
+        internal fun trimTrailingSilence(waveform: FloatArray, sampleRate: Int): FloatArray {
+            if (waveform.isEmpty() || sampleRate <= 0) return waveform
+            val winSamples = max(1, (sampleRate * 20) / 1000) // 20ms analysis frames
+            if (waveform.size <= winSamples * 2) return waveform
+
+            var lastActiveEnd = 0
+            var pos = 0
+            while (pos < waveform.size) {
+                val end = min(waveform.size, pos + winSamples)
+                var sumSq = 0.0
+                for (i in pos until end) {
+                    val v = waveform[i].toDouble()
+                    sumSq += v * v
+                }
+                val rms = sqrt(sumSq / (end - pos))
+                if (rms >= TRIM_TAIL_RMS_THRESHOLD) {
+                    lastActiveEnd = end
+                }
+                pos = end
+            }
+            if (lastActiveEnd <= 0) return waveform
+
+            val keepSamples = (sampleRate * TRIM_TAIL_KEEP_MS) / 1000
+            val newLen = min(waveform.size, lastActiveEnd + keepSamples)
+            if (newLen >= waveform.size) return waveform
+
+            val trimmed = waveform.copyOfRange(0, newLen)
+            val fadeLen = min(trimmed.size, (sampleRate * TRIM_TAIL_FADE_OUT_MS) / 1000)
+            for (i in 0 until fadeLen) {
+                val idx = trimmed.size - fadeLen + i
+                val gain = (0.5 * (1.0 + cos(PI * i.toDouble() / fadeLen.toDouble()))).toFloat()
+                trimmed[idx] *= gain
+            }
+            return trimmed
+        }
 
         /**
          * DeNA PDD cosine time grid from noise (t=1.0) to clean data (t=0.0):

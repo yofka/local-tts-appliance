@@ -46,9 +46,9 @@ data class ServerUiState(
     val port: Int = TtsProtocolConstants.DEFAULT_PORT,
     val activeEngineId: String = "mock-pcm",
     val activeBackend: EngineBackend = EngineBackend.QNN_HTP,
-    val irodoriVariantId: String = IrodoriModelVariant.V5_PDD_2STEP.id,
+    val irodoriVariantId: String = IrodoriModelVariant.V41_MF.id,
     val preferDistilledDecoder: Boolean = true,
-    val streamingDecodeEnabled: Boolean = true,
+    val streamingDecodeEnabled: Boolean = false,
     val vcFilterEnabled: Boolean = true,
     val vcPreserveF0: Boolean = false,
     val launchParams: EngineLaunchParams = EngineLaunchParams(),
@@ -113,10 +113,10 @@ class TtsForegroundService : Service() {
                     val backendName = intent?.getStringExtra(EXTRA_BACKEND) ?: EngineBackend.QNN_HTP.name
                     val backend = runCatching { EngineBackend.valueOf(backendName) }.getOrDefault(EngineBackend.QNN_HTP)
                     val irodoriVariant = intent?.getStringExtra(EXTRA_IRODORI_VARIANT)
-                        ?: IrodoriModelVariant.V5_PDD_2STEP.id
+                        ?: IrodoriModelVariant.V41_MF.id
                     val variantEnum = IrodoriModelVariant.fromId(irodoriVariant)
                     val preferDistilled = intent?.getBooleanExtra(EXTRA_PREFER_DISTILLED_DECODER, true) ?: true
-                    val streamingDecode = intent?.getBooleanExtra(EXTRA_STREAMING_DECODE, true) ?: true
+                    val streamingDecode = intent?.getBooleanExtra(EXTRA_STREAMING_DECODE, false) ?: false
                     val vcEnabled = intent?.getBooleanExtra(EXTRA_VC_ENABLED, true) ?: true
                     val vcPreserveF0 = intent?.getBooleanExtra(EXTRA_VC_PRESERVE_F0, false) ?: false
                     EngineLaunchParams(
@@ -285,6 +285,7 @@ class TtsForegroundService : Service() {
         liveEngineRef = null
         activeEngine?.release()
         activeEngine = null
+        System.gc()
         releaseWakeLock()
     }
 

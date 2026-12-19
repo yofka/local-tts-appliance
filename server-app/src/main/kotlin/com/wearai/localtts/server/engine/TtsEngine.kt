@@ -59,11 +59,11 @@ data class EngineLaunchParams(
     val cpuThreads: Int = 4,
     val useMmap: Boolean = true,
     val enableJapaneseNormalization: Boolean = true,
-    // Irodori-TTS
-    val irodoriVariantId: String = "v5-pdd-2step",
-    val irodoriSteps: Int = 2,
+    // Irodori-TTS (v4.1-Small-MF 4-step + batch DACVAE decode for highest clarity and ~0.78 RTF)
+    val irodoriVariantId: String = "v4.1-mf",
+    val irodoriSteps: Int = 4,
     val preferDistilledDecoder: Boolean = true,
-    val streamingDecodeEnabled: Boolean = true,
+    val streamingDecodeEnabled: Boolean = false,
     val irodoriStreamChunkFrames: Int = 25,
     val irodoriCfgScale: Float = 2.0f,
     // Google TTS + Seed-VC

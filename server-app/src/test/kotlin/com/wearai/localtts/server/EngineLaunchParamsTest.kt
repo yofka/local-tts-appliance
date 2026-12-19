@@ -55,6 +55,7 @@ class EngineLaunchParamsTest {
             irodoriVariantId = "v5-pdd-2step",
             irodoriSteps = 2,
             irodoriCfgScale = 2.0f,
+            streamingDecodeEnabled = true,
             irodoriStreamChunkFrames = 20,
         ).compactTag()
         assertTrue(irodoriTag.contains("v5-pdd-2step"))

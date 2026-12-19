@@ -7,7 +7,10 @@ import com.wearai.localtts.server.engine.EngineSynthesisRequest
 import com.wearai.localtts.server.engine.HuggingFaceUnigramTokenizer
 import com.wearai.localtts.server.engine.IrodoriExecutionMode
 import com.wearai.localtts.server.engine.IrodoriInferenceBackend
+import com.wearai.localtts.server.engine.IrodoriRichContextKv
 import com.wearai.localtts.server.engine.IrodoriSamplerType
+import com.wearai.localtts.server.engine.IrodoriSpeakerEncoding
+import com.wearai.localtts.server.engine.IrodoriTextEncoding
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.JapaneseTextNormalizer
 import com.wearai.localtts.server.engine.ResolvedIrodoriModelFiles
@@ -406,5 +409,102 @@ class IrodoriTtsOnnxEngineTest {
         assertTrue(resolved.manifest.textAddBos)
         assertNotNull(resolved.tokenizerFile)
         assertEquals("tokenizer.json", resolved.tokenizerFile?.name)
+    }
+
+    @Test
+    fun trimsTrailingSilenceWhilePreservingShortTailMargin() {
+        val sr = 48_000
+        // 1.0s tone followed by 1.5s silence
+        val audio = FloatArray((sr * 2.5).toInt()) { i ->
+            if (i < sr) (0.25 * sin(2.0 * PI * 220.0 * i / sr)).toFloat() else 0.0f
+        }
+        val trimmed = IrodoriTtsOnnxEngine.trimTrailingSilence(audio, sr)
+        // Expected length: ~1.0s + 0.12s margin = ~1.12s (far shorter than 2.5s)
+        assertTrue("Expected trimmed < 1.3s, got ${trimmed.size / sr.toDouble()}s", trimmed.size < (sr * 1.3).toInt())
+        assertTrue("Expected trimmed >= 1.0s, got ${trimmed.size / sr.toDouble()}s", trimmed.size >= sr)
+    }
+
+    @Test
+    fun autoLocksSpeakerAcrossSegmentsAndEnforcesFourStepsForMeanFlowConfig() = runTest {
+        val modelDir = createDummyModelDir(includeQdq = false)
+        File(modelDir, "config.json").writeText(
+            """
+            {
+              "model": { "flow_parameterization": "meanflow", "latent_dim": 32, "num_layers": 12 },
+              "export": { "sample_rate": 48000, "hop_length": 1920, "default_num_steps": 4, "flow_parameterization": "meanflow" }
+            }
+            """.trimIndent(),
+        )
+
+        var speakerExtractCalls = 0
+        val seenSpeakers = mutableListOf<IrodoriSpeakerEncoding?>()
+        var ditStepsInLastSeg = 0
+        val backend = object : IrodoriInferenceBackend {
+            override val activeMode = IrodoriExecutionMode.CPU_INT8
+            override val diagnostics = "FakeAutoSpeaker"
+            override fun load(files: ResolvedIrodoriModelFiles, requestedBackend: EngineBackend, cpuThreads: Int, qnnCacheDir: File?) = Unit
+            override fun encodeSpeakerReference(pcmFloat48k: FloatArray) = floatArrayOf()
+            override fun encodeSpeakerFromLatents(latents: FloatArray, frames: Int, latentDim: Int): IrodoriSpeakerEncoding {
+                speakerExtractCalls++
+                return IrodoriSpeakerEncoding(
+                    speakerState = FloatArray(4 * 768) { 0.5f },
+                    speakerMask = FloatArray(4) { 1.0f },
+                    frameCount = 4,
+                    hiddenDim = 768,
+                )
+            }
+            override fun encodeText(tokenIds: LongArray, attentionMask: LongArray) = FloatArray(tokenIds.size * 512) { 0.1f }
+            override fun predictLatentFrames(textHidden: FloatArray, tokenCount: Int, maxFrames: Int) = 24
+            override fun buildContextKv(textHidden: FloatArray, speakerLatent: FloatArray?) = floatArrayOf(1f)
+            override fun buildContextKvRich(
+                textEncoding: IrodoriTextEncoding,
+                captionEncoding: IrodoriTextEncoding?,
+                speakerLatent: FloatArray?,
+                speakerEncoding: IrodoriSpeakerEncoding?,
+            ): IrodoriRichContextKv {
+                seenSpeakers.add(speakerEncoding)
+                ditStepsInLastSeg = 0
+                return super.buildContextKvRich(textEncoding, captionEncoding, speakerLatent, speakerEncoding)
+            }
+            override fun runDitStep(latents: FloatArray, frames: Int, latentDim: Int, tStart: Float, tEnd: Float, contextKv: FloatArray): FloatArray {
+                ditStepsInLastSeg++
+                return FloatArray(frames * latentDim) { 0.02f }
+            }
+            override fun decodeWaveform(latents: FloatArray, frames: Int, latentDim: Int): FloatArray {
+                return FloatArray(24_000) { i -> (0.2 * sin(2.0 * PI * 220.0 * i / 48_000.0)).toFloat() }
+            }
+            override fun close() = Unit
+        }
+
+        val engine = IrodoriTtsOnnxEngine(backend = backend)
+        // Initialize with default PDD 2-step UI settings against MeanFlow 4-step config.json
+        engine.initialize(
+            modelDir = modelDir,
+            config = EngineRuntimeConfig(
+                preferredBackend = EngineBackend.CPU,
+                irodoriVariantId = "v5-pdd-2step",
+                irodoriSteps = 2,
+                enableStreamingDecode = false,
+            ),
+        )
+
+        // Segment 0: no speaker locked yet; should run 4 steps and then lock speaker via speaker_encoder
+        engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "utt-multi", segIndex = 0, text = "一文目です。"),
+            AtomicBoolean(false),
+        ).toList()
+        assertEquals(4, ditStepsInLastSeg)
+        assertEquals(1, speakerExtractCalls)
+        assertEquals(null, seenSpeakers[0])
+
+        // Segment 1: reuses locked speaker automatically
+        engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "utt-multi", segIndex = 1, text = "二文目です。"),
+            AtomicBoolean(false),
+        ).toList()
+        assertEquals(4, ditStepsInLastSeg)
+        assertEquals(1, speakerExtractCalls) // Reused without re-encoding
+        assertNotNull(seenSpeakers[1])
+        engine.release()
     }
 }
