@@ -81,6 +81,7 @@ data class ModelManagerUiState(
     val modelsRootPath: String = "",
     val totalStorageBytes: Long = 0L,
     val models: List<ManagedModelInfo> = emptyList(),
+    val savedHfToken: String = "",
 )
 
 @Serializable
@@ -112,6 +113,8 @@ class ModelStorageManager(
         .followSslRedirects(true)
         .build(),
     private val hfApiBaseUrl: String = "https://huggingface.co",
+    private val loadPersistedHfToken: () -> String = { "" },
+    private val persistHfToken: (String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
@@ -119,8 +122,15 @@ class ModelStorageManager(
     private val activeDownloads = ConcurrentHashMap<String, Job>()
     private val progressByEngine = ConcurrentHashMap<String, ModelDownloadProgress>()
     private val messageByEngine = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var savedHfToken: String = loadPersistedHfToken().trim()
 
-    private val _state = MutableStateFlow(ModelManagerUiState(modelsRootPath = modelsRootDir.absolutePath))
+    private val _state = MutableStateFlow(
+        ModelManagerUiState(
+            modelsRootPath = modelsRootDir.absolutePath,
+            savedHfToken = savedHfToken,
+        ),
+    )
     val state: StateFlow<ModelManagerUiState> = _state.asStateFlow()
 
     init {
@@ -129,6 +139,13 @@ class ModelStorageManager(
 
     fun modelDirFor(engineId: String): File = File(modelsRootDir, engineId)
 
+    fun updateHfToken(token: String) {
+        val cleaned = token.trim()
+        savedHfToken = cleaned
+        persistHfToken(cleaned)
+        _state.value = _state.value.copy(savedHfToken = cleaned)
+    }
+
     fun refreshAll() {
         val infos = CATALOG.map { spec -> inspectModel(spec) }
         val totalBytes = infos.sumOf { it.totalSizeBytes }
@@ -136,6 +153,7 @@ class ModelStorageManager(
             modelsRootPath = modelsRootDir.absolutePath,
             totalStorageBytes = totalBytes,
             models = infos,
+            savedHfToken = savedHfToken,
         )
     }
 
@@ -163,13 +181,14 @@ class ModelStorageManager(
                     ),
                 )
 
+                val effectiveToken = hfToken?.trim()?.ifEmpty { null } ?: savedHfToken.ifEmpty { null }
                 val hfRepo = parseHuggingFaceRepo(trimmedSource)
                 if (hfRepo != null) {
-                    downloadFromHuggingFaceRepo(engineId, hfRepo, targetDir, hfToken?.trim()?.ifEmpty { null })
+                    downloadFromHuggingFaceRepo(engineId, hfRepo, targetDir, effectiveToken)
                 } else if (trimmedSource.lowercase().substringBefore("?").endsWith(".zip")) {
-                    downloadAndExtractZip(engineId, trimmedSource, targetDir, hfToken?.trim()?.ifEmpty { null })
+                    downloadAndExtractZip(engineId, trimmedSource, targetDir, effectiveToken)
                 } else if (trimmedSource.startsWith("http://") || trimmedSource.startsWith("https://")) {
-                    downloadSingleUrl(engineId, trimmedSource, targetDir, hfToken?.trim()?.ifEmpty { null })
+                    downloadSingleUrl(engineId, trimmedSource, targetDir, effectiveToken)
                 } else {
                     error("未対応の形式です。Hugging Faceリポジトリ (例: gradium/phonon-40m-ja) または http(s) URL を指定してください。")
                 }
@@ -242,7 +261,12 @@ class ModelStorageManager(
         }
         val nodes: List<HfTreeNode> = okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                error("Hugging Face API エラー (HTTP ${resp.code}): $repoId")
+                val hint = when (resp.code) {
+                    401, 404 -> "（リポジトリが存在しないか非公開です。リポジトリIDまたはHFトークンを確認してください）"
+                    403 -> "（アクセス拒否：Gatedモデルの場合はHFサイトで承諾し、HFトークンを設定してください）"
+                    else -> ""
+                }
+                error("Hugging Face API エラー (HTTP ${resp.code}): $repoId$hint")
             }
             val bodyStr = resp.body?.string() ?: error("空のレスポンスです")
             json.decodeFromString(bodyStr)
@@ -263,6 +287,22 @@ class ModelStorageManager(
             val fileUrl = "${hfApiBaseUrl.trimEnd('/')}/$repoId/resolve/main/${node.path}"
             val destFile = safeChildFile(targetDir, node.path)
             destFile.parentFile?.mkdirs()
+
+            if (destFile.isFile && node.effectiveSize > 0L && destFile.length() == node.effectiveSize) {
+                downloadedSoFar += destFile.length()
+                updateProgress(
+                    ModelDownloadProgress(
+                        engineId = engineId,
+                        currentFile = "${node.path} (取得済み)",
+                        completedFiles = idx + 1,
+                        totalFiles = candidates.size,
+                        bytesDownloaded = downloadedSoFar,
+                        totalBytes = totalBytes,
+                        isIndeterminate = false,
+                    ),
+                )
+                return@forEachIndexed
+            }
 
             downloadUrlToFile(
                 url = fileUrl,
@@ -404,7 +444,11 @@ class ModelStorageManager(
         try {
             okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    error("ダウンロード失敗 (HTTP ${resp.code}): $url")
+                    val hint = when (resp.code) {
+                        401, 403 -> "（Gatedモデルまたは非公開リポジトリです。Hugging Faceサイトで利用規約に同意し、HFトークンを設定してください）"
+                        else -> ""
+                    }
+                    error("ダウンロード失敗 (HTTP ${resp.code}): $url$hint")
                 }
                 val body = resp.body ?: error("レスポンスが空です: $url")
                 val contentLength = body.contentLength()
@@ -548,8 +592,8 @@ class ModelStorageManager(
             ModelCatalogSpec(
                 engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
                 displayName = "Irodori-TTS (ONNX)",
-                defaultSourceUrl = "Aratako/Irodori-TTS-500M-v5",
-                sourceHint = "変換済み ONNX パックの HF リポジトリ ID または .zip URL を指定（公式 PyTorch リポのみの場合は export_irodori_onnx.py で変換したパックURLを指定）",
+                defaultSourceUrl = "Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8",
+                sourceHint = "変換済み ONNX パックの HF リポジトリ ID（既定: Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8）または .zip URL を指定",
                 requiredExtensions = setOf(".onnx", ".json"),
             ),
             ModelCatalogSpec(
@@ -604,7 +648,13 @@ class ModelStorageManager(
             val filtered = files.filter { node ->
                 val lower = node.path.lowercase()
                 val baseName = lower.substringAfterLast('/')
-                if (baseName.startsWith(".") || baseName == "readme.md" || baseName == "license" || baseName.endsWith(".md")) {
+                if (
+                    baseName.startsWith(".") ||
+                    baseName == "readme.md" ||
+                    baseName == "license" ||
+                    baseName.endsWith(".md") ||
+                    lower.startsWith("licenses/")
+                ) {
                     return@filter false
                 }
                 DOWNLOADABLE_EXTENSIONS.any { lower.endsWith(it) }
@@ -614,6 +664,16 @@ class ModelStorageManager(
                 val hasQ8Gguf = filtered.any { it.path.lowercase().endsWith(".gguf") }
                 if (hasQ8Gguf) {
                     return filtered.filterNot { it.path.lowercase().endsWith(".safetensors") && !it.path.lowercase().contains("voice") }
+                }
+            }
+            // For Irodori ONNX, skip redundant alternate decoders and non-ONNX voice_decoder blobs when primary dacvae_decode.onnx exists
+            if (engineId == IrodoriTtsOnnxEngine.ENGINE_ID) {
+                val hasPrimaryDacvae = filtered.any { it.path.lowercase().substringAfterLast('/') == "dacvae_decode.onnx" }
+                val hasOnnx = filtered.any { it.path.lowercase().endsWith(".onnx") }
+                return filtered.filterNot { node ->
+                    val baseName = node.path.lowercase().substringAfterLast('/')
+                    (hasPrimaryDacvae && (baseName == "dacvae_decode_int8.onnx" || baseName.startsWith("dacvae_decode_qnn"))) ||
+                        (hasOnnx && baseName.startsWith("voice_decoder_") && baseName.endsWith(".bin"))
                 }
             }
             return filtered

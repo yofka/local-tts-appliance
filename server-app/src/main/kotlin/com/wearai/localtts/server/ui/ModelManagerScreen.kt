@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.wearai.localtts.server.model.ManagedModelInfo
 import com.wearai.localtts.server.model.ModelManagerUiState
@@ -54,11 +57,19 @@ fun ModelManagerScreen(
     onDeleteFile: (engineId: String, relativePath: String) -> Unit,
     onDeleteAllFiles: (engineId: String) -> Unit,
     onCopyPath: (path: String) -> Unit,
+    onUpdateHfToken: (token: String) -> Unit = {},
     pathCopyNotice: String = "",
     modifier: Modifier = Modifier,
 ) {
-    var hfTokenInput by remember { mutableStateOf("") }
+    var hfTokenInput by remember { mutableStateOf(state.savedHfToken) }
     var showTokenField by remember { mutableStateOf(false) }
+    var revealTokenText by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.savedHfToken) {
+        if (hfTokenInput.trim() != state.savedHfToken) {
+            hfTokenInput = state.savedHfToken
+        }
+    }
 
     Column(
         modifier = modifier
@@ -110,17 +121,40 @@ fun ModelManagerScreen(
                     FilterChip(
                         selected = showTokenField || hfTokenInput.isNotBlank(),
                         onClick = { showTokenField = !showTokenField },
-                        label = { Text(if (hfTokenInput.isNotBlank()) "HFトークン設定済み" else "HFトークン設定 (任意)") },
+                        label = { Text(if (hfTokenInput.isNotBlank()) "HFトークン保存済み" else "HFトークン設定 (任意)") },
                     )
                 }
                 if (showTokenField) {
                     OutlinedTextField(
                         value = hfTokenInput,
-                        onValueChange = { hfTokenInput = it },
-                        label = { Text("Hugging Face Access Token (非公開リポ用・任意)") },
+                        onValueChange = {
+                            hfTokenInput = it
+                            onUpdateHfToken(it)
+                        },
+                        label = { Text("Hugging Face Access Token (端末内に自動保存)") },
+                        placeholder = { Text("hf_...") },
                         singleLine = true,
+                        visualTransformation = if (revealTokenText) VisualTransformation.None else PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(onClick = { revealTokenText = !revealTokenText }) {
+                            Text(if (revealTokenText) "トークンを隠す" else "トークンを表示")
+                        }
+                        if (hfTokenInput.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    hfTokenInput = ""
+                                    onUpdateHfToken("")
+                                },
+                            ) {
+                                Text("トークン削除", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
                 if (pathCopyNotice.isNotEmpty()) {
                     Text(

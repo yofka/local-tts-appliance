@@ -45,7 +45,16 @@ class MainActivity : ComponentActivity() {
         loopbackTester = LoopbackTtsTester(historyStore = historyStore)
         val modelsRoot = getExternalFilesDir(null)?.let { File(it, "models") } ?: File(filesDir, "models")
         modelsRoot.mkdirs()
-        modelStorageManager = ModelStorageManager(modelsRootDir = modelsRoot)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        modelStorageManager = ModelStorageManager(
+            modelsRootDir = modelsRoot,
+            loadPersistedHfToken = { prefs.getString(KEY_HF_TOKEN, "").orEmpty() },
+            persistHfToken = { token ->
+                prefs.edit().apply {
+                    if (token.isEmpty()) remove(KEY_HF_TOKEN) else putString(KEY_HF_TOKEN, token)
+                }.apply()
+            },
+        )
 
         setContent {
             MaterialTheme {
@@ -138,6 +147,9 @@ class MainActivity : ComponentActivity() {
                         val cm = getSystemService(android.content.ClipboardManager::class.java)
                         cm?.setPrimaryClip(android.content.ClipData.newPlainText("Model Path", path))
                         modelCopyNotice = "パスをコピーしました: $path"
+                    },
+                    onUpdateHfToken = { token ->
+                        modelStorageManager.updateHfToken(token)
                     },
                     modelCopyNotice = modelCopyNotice,
                     onRequestBatteryExemption = {
@@ -263,5 +275,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "local_tts_server_prefs"
+        private const val KEY_HF_TOKEN = "hf_access_token"
     }
 }

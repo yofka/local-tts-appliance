@@ -55,8 +55,8 @@ class ModelStorageManagerTest {
     fun parsesHuggingFaceRepoIdsAndFormatsSizes() {
         assertEquals("gradium/phonon-40m-ja", ModelStorageManager.parseHuggingFaceRepo("gradium/phonon-40m-ja"))
         assertEquals(
-            "Aratako/Irodori-TTS-500M-v5",
-            ModelStorageManager.parseHuggingFaceRepo("https://huggingface.co/Aratako/Irodori-TTS-500M-v5"),
+            "Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8",
+            ModelStorageManager.parseHuggingFaceRepo("https://huggingface.co/Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8"),
         )
         assertNull(ModelStorageManager.parseHuggingFaceRepo("https://example.com/irodori_pack.zip"))
         assertNull(ModelStorageManager.parseHuggingFaceRepo("https://huggingface.co/a/b/resolve/main/model.onnx"))
@@ -151,6 +151,165 @@ class ModelStorageManagerTest {
             assertEquals(384L, info.totalSizeBytes)
         } finally {
             manager.release()
+        }
+    }
+
+    @Test
+    fun filtersRedundantIrodoriOnnxFilesAndSkipsCompletedFilesOnRetry() = runBlocking {
+        val textPayload = ByteArray(128) { 1 }
+        val ditPayload = ByteArray(256) { 2 }
+        val dacvaePayload = ByteArray(512) { 3 }
+        val tokPayload = """{"version":"1.0"}""".toByteArray()
+        val treeJson = """
+            [
+              {"type":"file","path":"LICENSES/MIT.txt","size":100},
+              {"type":"file","path":"text_encoder_int8.onnx","size":${textPayload.size}},
+              {"type":"file","path":"dit_step_int8.onnx","size":${ditPayload.size}},
+              {"type":"file","path":"dacvae_decode.onnx","size":${dacvaePayload.size}},
+              {"type":"file","path":"dacvae_decode_int8.onnx","size":999},
+              {"type":"file","path":"dacvae_decode_qnn_fp16_f64.onnx","size":999},
+              {"type":"file","path":"voice_decoder_a.bin","size":999},
+              {"type":"file","path":"tokenizer/tokenizer.json","size":${tokPayload.size}}
+            ]
+        """.trimIndent().toByteArray()
+
+        var downloadHits = 0
+        val routes = mapOf(
+            "/api/models/Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8/tree/main" to treeJson,
+            "/Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8/resolve/main/text_encoder_int8.onnx" to textPayload,
+            "/Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8/resolve/main/dit_step_int8.onnx" to ditPayload,
+            "/Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8/resolve/main/dacvae_decode.onnx" to dacvaePayload,
+            "/Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8/resolve/main/tokenizer/tokenizer.json" to tokPayload,
+        )
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                if (path.contains("/resolve/")) downloadHits++
+                val bodyBytes = routes[path]
+                if (bodyBytes != null) {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(bodyBytes.toResponseBody("application/octet-stream".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("Not Found: $path".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val modelsRoot = tempFolder.newFolder("models_irodori")
+        val manager = ModelStorageManager(
+            modelsRootDir = modelsRoot,
+            okHttpClient = client,
+            hfApiBaseUrl = "https://mock.huggingface.local",
+        )
+        try {
+            val defaultSpec = ModelStorageManager.CATALOG.first { it.engineId == IrodoriTtsOnnxEngine.ENGINE_ID }
+            assertEquals("Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8", defaultSpec.defaultSourceUrl)
+
+            manager.startDownload(IrodoriTtsOnnxEngine.ENGINE_ID, defaultSpec.defaultSourceUrl).join()
+            val info = manager.state.value.models.first { it.engineId == IrodoriTtsOnnxEngine.ENGINE_ID }
+            assertEquals(ModelReadiness.READY, info.readiness)
+            assertEquals(
+                listOf("dacvae_decode.onnx", "dit_step_int8.onnx", "text_encoder_int8.onnx", "tokenizer/tokenizer.json"),
+                info.files.map { it.relativePath },
+            )
+            assertEquals(4, downloadHits)
+
+            // Re-running skips already-completed files of matching size
+            manager.startDownload(IrodoriTtsOnnxEngine.ENGINE_ID, defaultSpec.defaultSourceUrl).join()
+            assertEquals(4, downloadHits)
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun persistsAndRestoresHfTokenAndSendsBearerHeaderOnDownload() = runBlocking {
+        var persistedToken = ""
+        val ggufPayload = ByteArray(1024) { 0x11 }
+        val treeJson = """[{"type":"file","path":"model.q8.gguf","size":${ggufPayload.size}}]""".toByteArray()
+        val seenAuthHeaders = mutableListOf<String?>()
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val auth = req.header("Authorization")
+                seenAuthHeaders += auth
+                val path = req.url.encodedPath
+                if (path == "/api/models/gradium/phonon-40m-ja/tree/main") {
+                    Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(treeJson.toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else if (path == "/gradium/phonon-40m-ja/resolve/main/model.q8.gguf") {
+                    if (auth == "Bearer hf_test_secret_123") {
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(ggufPayload.toResponseBody("application/octet-stream".toMediaType()))
+                            .build()
+                    } else {
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_1_1).code(401).message("Unauthorized")
+                            .body("Unauthorized".toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    }
+                } else {
+                    Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
+                        .body("Not Found".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val modelsRoot = tempFolder.newFolder("models_token")
+        val firstManager = ModelStorageManager(
+            modelsRootDir = modelsRoot,
+            okHttpClient = client,
+            hfApiBaseUrl = "https://mock.huggingface.local",
+            loadPersistedHfToken = { persistedToken },
+            persistHfToken = { persistedToken = it },
+        )
+        try {
+            firstManager.updateHfToken("  hf_test_secret_123  ")
+            assertEquals("hf_test_secret_123", persistedToken)
+            assertEquals("hf_test_secret_123", firstManager.state.value.savedHfToken)
+        } finally {
+            firstManager.release()
+        }
+
+        // Simulate app restart with a fresh ModelStorageManager instance
+        val restoredManager = ModelStorageManager(
+            modelsRootDir = modelsRoot,
+            okHttpClient = client,
+            hfApiBaseUrl = "https://mock.huggingface.local",
+            loadPersistedHfToken = { persistedToken },
+            persistHfToken = { persistedToken = it },
+        )
+        try {
+            assertEquals("hf_test_secret_123", restoredManager.state.value.savedHfToken)
+            // Even when hfToken arg is omitted, persisted token is sent automatically
+            restoredManager.startDownload(PhononTtsEngine.ENGINE_ID, "gradium/phonon-40m-ja").join()
+            val info = restoredManager.state.value.models.first { it.engineId == PhononTtsEngine.ENGINE_ID }
+            assertEquals(ModelReadiness.READY, info.readiness)
+            assertTrue(seenAuthHeaders.isNotEmpty() && seenAuthHeaders.all { it == "Bearer hf_test_secret_123" })
+
+            restoredManager.updateHfToken("")
+            assertEquals("", persistedToken)
+            assertEquals("", restoredManager.state.value.savedHfToken)
+        } finally {
+            restoredManager.release()
         }
     }
 }

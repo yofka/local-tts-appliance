@@ -3,6 +3,7 @@ package com.wearai.localtts.server.engine
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -194,7 +195,33 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
             append(files.effectiveSampleRate)
             append("Hz) | version=")
             append(files.manifest.modelVersion)
+            append("\nIO: ")
+            append(describeSession("text", textEncoderSession))
+            append(" ; ")
+            append(describeSession("dur", durationSession))
+            append(" ; ")
+            append(describeSession("ctx", contextKvSession))
+            append(" ; ")
+            append(describeSession("dit", ditSession))
+            append(" ; ")
+            append(describeSession("spk", speakerEncoderSession))
+            append(" ; ")
+            append(describeSession("dec", decoderSession))
         }
+    }
+
+    private fun describeSession(label: String, session: OrtSession?): String {
+        if (session == null) return "$label=null"
+        fun formatMap(map: Map<String, ai.onnxruntime.NodeInfo>): String =
+            map.entries.joinToString(",") { (name, info) ->
+                val ti = info.info as? TensorInfo
+                if (ti != null) {
+                    "$name:${ti.type}${ti.shape.contentToString()}"
+                } else {
+                    "$name:${info.info}"
+                }
+            }
+        return "$label(in=[${formatMap(session.inputInfo)}] -> out=[${formatMap(session.outputInfo)}])"
     }
 
     private fun createCpuSessionOptions(cpuThreads: Int): OrtSession.SessionOptions {
@@ -290,6 +317,8 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
             session.run(feed).use { result ->
                 extractFlatFloatArray(result[0].value)
             }
+        } catch (t: Throwable) {
+            throw IllegalStateException("encodeText failed: ${t.message} | ${describeSession("text", session)}", t)
         } finally {
             idTensor.close()
             maskTensor.close()
@@ -301,16 +330,20 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         val session = checkNotNull(durationSession)
         val hiddenDim = (textHidden.size / tokenCount.coerceAtLeast(1)).coerceAtLeast(1)
         val inputName = session.inputNames.first()
-        return OnnxTensor.createTensor(
-            ortEnv,
-            FloatBuffer.wrap(textHidden),
-            longArrayOf(1L, tokenCount.toLong(), hiddenDim.toLong()),
-        ).use { tensor ->
-            session.run(mapOf(inputName to tensor)).use { result ->
-                val raw = extractFlatFloatArray(result[0].value)
-                val predicted = raw.firstOrNull()?.roundToInt() ?: (tokenCount * 3)
-                predicted.coerceIn(16, maxFrames.coerceAtLeast(32))
+        return try {
+            OnnxTensor.createTensor(
+                ortEnv,
+                FloatBuffer.wrap(textHidden),
+                longArrayOf(1L, tokenCount.toLong(), hiddenDim.toLong()),
+            ).use { tensor ->
+                session.run(mapOf(inputName to tensor)).use { result ->
+                    val raw = extractFlatFloatArray(result[0].value)
+                    val predicted = raw.firstOrNull()?.roundToInt() ?: (tokenCount * 3)
+                    predicted.coerceIn(16, maxFrames.coerceAtLeast(32))
+                }
             }
+        } catch (t: Throwable) {
+            throw IllegalStateException("predictLatentFrames failed: ${t.message} | ${describeSession("dur", session)}", t)
         }
     }
 
@@ -331,6 +364,8 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
             session.run(feed).use { result ->
                 extractFlatFloatArray(result[0].value)
             }
+        } catch (t: Throwable) {
+            throw IllegalStateException("buildContextKv failed: ${t.message} | ${describeSession("ctx", session)}", t)
         } finally {
             textTensor.close()
             spkTensor.close()
@@ -362,6 +397,8 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
             session.run(feed).use { result ->
                 extractFlatFloatArray(result[0].value)
             }
+        } catch (t: Throwable) {
+            throw IllegalStateException("runDitStep failed: ${t.message} | ${describeSession("dit", session)}", t)
         } finally {
             xTensor.close()
             tTensor.close()
@@ -374,14 +411,18 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         val ortEnv = checkNotNull(env)
         val session = checkNotNull(decoderSession)
         val inputName = session.inputNames.first()
-        return OnnxTensor.createTensor(
-            ortEnv,
-            FloatBuffer.wrap(latents),
-            longArrayOf(1L, latentDim.toLong(), frames.toLong()),
-        ).use { tensor ->
-            session.run(mapOf(inputName to tensor)).use { result ->
-                extractFlatFloatArray(result[0].value)
+        return try {
+            OnnxTensor.createTensor(
+                ortEnv,
+                FloatBuffer.wrap(latents),
+                longArrayOf(1L, latentDim.toLong(), frames.toLong()),
+            ).use { tensor ->
+                session.run(mapOf(inputName to tensor)).use { result ->
+                    extractFlatFloatArray(result[0].value)
+                }
             }
+        } catch (t: Throwable) {
+            throw IllegalStateException("decodeWaveform failed: ${t.message} | ${describeSession("dec", session)}", t)
         }
     }
 

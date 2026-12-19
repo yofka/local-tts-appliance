@@ -297,10 +297,11 @@ class LocalTtsClient(
             }
             is ErrorMessage -> {
                 scope.launch { _errors.emit(msg) }
+                val err = IllegalStateException("${msg.code}: ${msg.message}")
                 msg.uttId?.let { uId ->
                     segmentCompletions.entries
                         .filter { it.key.startsWith("$uId:") }
-                        .forEach { it.value.complete(false) }
+                        .forEach { it.value.completeExceptionally(err) }
                 }
             }
             is PongMessage -> Unit
