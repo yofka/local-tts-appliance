@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -7,15 +8,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +97,7 @@ fun ServerDashboardScreen(
     exportNotice: String = "",
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
+    onCopyDiagnosticLogs: () -> Unit = {},
     selfTestLog: String,
 ) {
     var layoutMode by remember { mutableStateOf(FoldableLayoutMode.AUTO) }
@@ -109,6 +115,15 @@ fun ServerDashboardScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useTwoPane = shouldUseFoldableTwoPane(maxWidth.value, layoutMode)
+
+        // Intercept Android system back gesture/button so sub-screens return to the main screen
+        // instead of sending the app to the background.
+        BackHandler(enabled = !useTwoPane && activeTab != DashboardTab.DASHBOARD) {
+            activeTab = DashboardTab.DASHBOARD
+        }
+        BackHandler(enabled = useTwoPane && rightPaneTab != RightPaneTab.AUDIO_LIST) {
+            rightPaneTab = RightPaneTab.AUDIO_LIST
+        }
 
         val openTimelineForRun: (Long?) -> Unit = { runId ->
             timelineTargetRunId = runId
@@ -131,9 +146,15 @@ fun ServerDashboardScreen(
         }
 
         Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 if (useTwoPane) {
-                    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding(),
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -163,43 +184,50 @@ fun ServerDashboardScreen(
                         }
                     }
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding(),
                     ) {
-                        TabRow(
-                            selectedTabIndex = activeTab.ordinal,
-                            modifier = Modifier.weight(1f),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Tab(
-                                selected = activeTab == DashboardTab.DASHBOARD,
-                                onClick = { activeTab = DashboardTab.DASHBOARD },
-                                text = { Text("生成・設定") },
-                            )
-                            Tab(
-                                selected = activeTab == DashboardTab.AUDIO_LIST,
-                                onClick = { activeTab = DashboardTab.AUDIO_LIST },
-                                text = {
-                                    Text(
-                                        if (audioCount > 0) "音声 ($audioCount)" else "音声リスト",
-                                    )
-                                },
-                            )
-                            Tab(
-                                selected = activeTab == DashboardTab.TIMELINE,
-                                onClick = {
-                                    timelineTargetRunId = null
-                                    activeTab = DashboardTab.TIMELINE
-                                },
-                                text = {
-                                    Text(
-                                        if (timelineCount > 0) "計測 ($timelineCount)" else "タイムライン",
-                                    )
-                                },
-                            )
-                        }
-                        TextButton(onClick = cycleLayoutMode) {
-                            Text(layoutMode.label)
+                            TabRow(
+                                selectedTabIndex = activeTab.ordinal,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Tab(
+                                    selected = activeTab == DashboardTab.DASHBOARD,
+                                    onClick = { activeTab = DashboardTab.DASHBOARD },
+                                    text = { Text("生成・設定") },
+                                )
+                                Tab(
+                                    selected = activeTab == DashboardTab.AUDIO_LIST,
+                                    onClick = { activeTab = DashboardTab.AUDIO_LIST },
+                                    text = {
+                                        Text(
+                                            if (audioCount > 0) "音声 ($audioCount)" else "音声リスト",
+                                        )
+                                    },
+                                )
+                                Tab(
+                                    selected = activeTab == DashboardTab.TIMELINE,
+                                    onClick = {
+                                        timelineTargetRunId = null
+                                        activeTab = DashboardTab.TIMELINE
+                                    },
+                                    text = {
+                                        Text(
+                                            if (timelineCount > 0) "計測 ($timelineCount)" else "タイムライン",
+                                        )
+                                    },
+                                )
+                            }
+                            TextButton(onClick = cycleLayoutMode) {
+                                Text(layoutMode.label)
+                            }
                         }
                     }
                 }
@@ -236,6 +264,7 @@ fun ServerDashboardScreen(
                         onOpenTimeline = openTimelineForRun,
                         onRequestBatteryExemption = onRequestBatteryExemption,
                         onRunLocalSelfTest = onRunLocalSelfTest,
+                        onCopyDiagnosticLogs = onCopyDiagnosticLogs,
                         selfTestLog = selfTestLog,
                         showCompactHistory = false,
                         modifier = Modifier
@@ -375,6 +404,7 @@ fun ServerDashboardScreen(
                 onOpenTimeline = openTimelineForRun,
                 onRequestBatteryExemption = onRequestBatteryExemption,
                 onRunLocalSelfTest = onRunLocalSelfTest,
+                onCopyDiagnosticLogs = onCopyDiagnosticLogs,
                 selfTestLog = selfTestLog,
                 showCompactHistory = true,
                 modifier = Modifier
@@ -411,6 +441,7 @@ private fun DashboardGeneratorPane(
     onOpenTimeline: (runId: Long?) -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
+    onCopyDiagnosticLogs: () -> Unit,
     selfTestLog: String,
     showCompactHistory: Boolean,
     modifier: Modifier = Modifier,
@@ -429,6 +460,21 @@ private fun DashboardGeneratorPane(
             text = "状態: ${state.statusMessage} | 接続クライアント: ${state.connectionCount}",
             style = MaterialTheme.typography.bodyMedium,
         )
+        if (state.statusMessage.startsWith("エラー")) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = state.statusMessage,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -696,7 +742,10 @@ private fun DashboardGeneratorPane(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("端末設定・セルフテスト", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     OutlinedButton(
                         onClick = onRequestBatteryExemption,
                         enabled = !batteryOptIgnored,
@@ -705,6 +754,9 @@ private fun DashboardGeneratorPane(
                     }
                     Button(onClick = onRunLocalSelfTest) {
                         Text("ローカル音声セルフテスト")
+                    }
+                    OutlinedButton(onClick = onCopyDiagnosticLogs) {
+                        Text("診断ログをコピー (logcat)")
                     }
                 }
                 if (selfTestLog.isNotEmpty()) {

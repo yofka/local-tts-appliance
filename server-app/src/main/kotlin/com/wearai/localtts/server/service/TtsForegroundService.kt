@@ -174,11 +174,21 @@ class TtsForegroundService : Service() {
 
             try {
                 val engine = engineRegistry.create(normalizedParams.engineId)
-                val modelDir = File(filesDir, "models/${normalizedParams.engineId}")
+                val internalModelDir = File(filesDir, "models/${normalizedParams.engineId}")
+                val externalModelDir = getExternalFilesDir(null)?.let {
+                    File(it, "models/${normalizedParams.engineId}")
+                }
+                val resolvedModelDir = when {
+                    internalModelDir.isDirectory && (internalModelDir.list()?.isNotEmpty() == true) -> internalModelDir
+                    externalModelDir != null && externalModelDir.isDirectory && (externalModelDir.list()?.isNotEmpty() == true) -> externalModelDir
+                    internalModelDir.isDirectory -> internalModelDir
+                    externalModelDir != null && externalModelDir.isDirectory -> externalModelDir
+                    else -> null
+                }
                 val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
 
                 engine.initialize(
-                    modelDir = if (modelDir.isDirectory) modelDir else null,
+                    modelDir = resolvedModelDir,
                     config = normalizedParams.toRuntimeConfig(gpuCacheDir = cacheDir),
                 )
                 voiceStore.scanDirectory()
@@ -235,11 +245,23 @@ class TtsForegroundService : Service() {
                     }
                 }
             } catch (t: Throwable) {
+                val extHint = getExternalFilesDir(null)?.let {
+                    File(it, "models/${normalizedParams.engineId}").absolutePath
+                } ?: File(filesDir, "models/${normalizedParams.engineId}").absolutePath
+                val rawMsg = t.message ?: t::class.simpleName.orEmpty()
+                val friendly = when {
+                    rawMsg.contains("modelDir is required", ignoreCase = true) ->
+                        "モデル未配置: $extHint にモデルファイルを配置してください"
+                    rawMsg.contains("is not packaged", ignoreCase = true) || rawMsg.contains("JNI", ignoreCase = true) ->
+                        "ネイティブライブラリ未同梱: このAPKは純Kotlin/ONNX版です ($rawMsg)"
+                    else -> rawMsg
+                }
                 _state.value = _state.value.copy(
                     isRunning = false,
-                    statusMessage = "エラー: ${t.message}",
+                    statusMessage = "エラー: $friendly",
                 )
-                updateNotification("エラー: ${t.message}")
+                stopApplianceInternal()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             }
         }
     }

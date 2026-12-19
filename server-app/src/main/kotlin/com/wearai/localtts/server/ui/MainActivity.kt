@@ -121,8 +121,36 @@ class MainActivity : ComponentActivity() {
                         startActivity(intent)
                     },
                     onRunLocalSelfTest = { runLocalPlaybackSelfTest() },
+                    onCopyDiagnosticLogs = { copyDiagnosticLogsToClipboard() },
                     selfTestLog = selfTestLog,
                 )
+            }
+        }
+    }
+
+    private fun copyDiagnosticLogsToClipboard() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val pid = android.os.Process.myPid()
+                val proc = ProcessBuilder("logcat", "-d", "-t", "250", "--pid=$pid")
+                    .redirectErrorStream(true)
+                    .start()
+                val text = proc.inputStream.bufferedReader().use { it.readText() }
+                proc.waitFor()
+                val header = buildString {
+                    appendLine("=== Local TTS Diagnostics ===")
+                    appendLine("Status: ${TtsForegroundService.state.value.statusMessage}")
+                    appendLine("ActiveEngine: ${TtsForegroundService.state.value.activeEngineId}")
+                    appendLine("ExternalModelsDir: ${getExternalFilesDir(null)?.let { File(it, "models").absolutePath }}")
+                    appendLine("=============================")
+                }
+                header + text
+            }
+            val payload = result.getOrElse { "ログ取得エラー: ${it.message}" }
+            runOnUiThread {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("LocalTTS Logcat", payload))
+                selfTestLog = "診断ログ (${payload.lines().size}行) をクリップボードにコピーしました。チャットへそのまま貼り付けできます。"
             }
         }
     }

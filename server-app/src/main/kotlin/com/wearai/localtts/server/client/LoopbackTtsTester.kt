@@ -250,7 +250,7 @@ class LoopbackTtsTester(
                 latestRun = persisted.firstOrNull(),
             )
         }
-        scope.launch {
+        scope.launch(Dispatchers.Unconfined) {
             recordedPlayer.state.collect { pState ->
                 _state.value = _state.value.copy(
                     playerState = pState,
