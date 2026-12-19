@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
             val engine = liveEngine ?: MockPcmTtsEngine().also {
                 it.initialize(null, EngineRuntimeConfig())
             }
-            selfTestLog = "Synthesizing local self-test via ${engine.id}..."
+            selfTestLog = "ローカル音声セルフテスト生成中 (${engine.id})..."
 
             var track: AudioTrack? = null
             var activeSr = -1
@@ -194,9 +194,9 @@ class MainActivity : ComponentActivity() {
                     chunks++
                 }
                 val totalMs = (System.nanoTime() - t0) / 1_000_000L
-                selfTestLog = "Self-test OK [${engine.id}]: TTFA=${ttfa}ms, total=${totalMs}ms, chunks=$chunks (${activeSr}Hz, ${totalBytes}B)"
+                selfTestLog = "セルフテスト完了 [${engine.id}]: 初回遅延=${ttfa}ms / 合計=${totalMs}ms / チャンク=${chunks} (${activeSr}Hz, ${totalBytes}B)"
             } catch (t: Throwable) {
-                selfTestLog = "Self-test error [${engine.id}]: ${t.message}"
+                selfTestLog = "セルフテストエラー [${engine.id}]: ${t.message}"
             } finally {
                 runCatching { track?.stop() }
                 runCatching { track?.release() }

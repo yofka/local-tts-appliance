@@ -22,8 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 enum class PlaybackDeliveryMode(val shortLabel: String, val label: String) {
-    STREAMING("Streaming", "Streaming (逐次生成＆再生)"),
-    BATCH("Batch", "Batch (一括生成→再生)"),
+    STREAMING("逐次", "逐次ストリーミング（生成しながら再生）"),
+    BATCH("一括", "一括再生（生成完了後に再生）"),
 }
 
 data class TtsPresetUtterance(
@@ -67,7 +67,7 @@ data class LoopbackTesterUiState(
     val playingRunId: Long? = null,
     val playerState: ReplayPlayerState = ReplayPlayerState(),
     val connectedEngine: String? = null,
-    val statusMessage: String = "Idle",
+    val statusMessage: String = "待機中",
     val latestRun: TtsTestRunRecord? = null,
     val history: List<TtsTestRunRecord> = emptyList(),
 )
@@ -304,7 +304,7 @@ class LoopbackTtsTester(
             wsUrl = trimmedUrl,
             deliveryMode = deliveryMode,
             isBusy = true,
-            statusMessage = "Connecting to $trimmedUrl (${deliveryMode.shortLabel})...",
+            statusMessage = "接続中: $trimmedUrl (${deliveryMode.shortLabel})...",
         )
 
         var engineLabel = "unknown"
@@ -332,7 +332,7 @@ class LoopbackTtsTester(
 
             _state.value = _state.value.copy(
                 connectedEngine = hello.activeEngine,
-                statusMessage = "Synthesizing [${deliveryMode.shortLabel}] via $engineLabel...",
+                statusMessage = "音声生成中 [${deliveryMode.shortLabel}] ($engineLabel)...",
             )
 
             val uttId = "loopback-${UUID.randomUUID()}"
@@ -393,7 +393,7 @@ class LoopbackTtsTester(
             )
             recordResult(
                 record = record,
-                status = if (wasCancelled) "Cancelled" else "Done [${deliveryMode.shortLabel}] (再生開始 ${playStart ?: "-"}ms / 生成完了 ${genCompleteMs}ms)",
+                status = if (wasCancelled) "キャンセル済み" else "完了 [${deliveryMode.shortLabel}] (再生開始 ${playStart ?: "-"}ms / 生成完了 ${genCompleteMs}ms)",
             )
         } catch (t: Throwable) {
             val elapsedMs = ((System.nanoTime() - t0Ns) / 1_000_000L).coerceAtLeast(0L)
@@ -433,7 +433,7 @@ class LoopbackTtsTester(
             )
             recordResult(
                 record = record,
-                status = if (wasCancelled) "Cancelled" else "Error: ${record.error}",
+                status = if (wasCancelled) "キャンセル済み" else "エラー: ${record.error}",
             )
         } finally {
             metricsCollector?.cancel()
@@ -572,7 +572,7 @@ class LoopbackTtsTester(
             timingSink.interrupt()
             _state.value = _state.value.copy(
                 isBusy = false,
-                statusMessage = "Cancelled",
+                statusMessage = "キャンセル済み",
             )
         }
     }

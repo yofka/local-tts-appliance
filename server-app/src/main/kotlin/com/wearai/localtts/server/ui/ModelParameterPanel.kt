@@ -73,7 +73,7 @@ fun ModelParameterPanel(
         }
 
         Text(
-            text = "Active Tag: ${params.compactTag()}",
+            text = "適用タグ: ${params.compactTag()}",
             fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.bodySmall,
         )
@@ -86,7 +86,7 @@ private fun IrodoriParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
 ) {
-    Text("Irodori Model Variant", style = MaterialTheme.typography.labelMedium)
+    Text("Irodori モデル種別", style = MaterialTheme.typography.labelMedium)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -107,7 +107,7 @@ private fun IrodoriParamsSection(
         }
     }
 
-    Text("Decoder & Streaming", style = MaterialTheme.typography.labelMedium)
+    Text("デコーダ・ストリーミング設定", style = MaterialTheme.typography.labelMedium)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -115,17 +115,17 @@ private fun IrodoriParamsSection(
         FilterChip(
             selected = params.preferDistilledDecoder,
             onClick = { onChange(params.copy(preferDistilledDecoder = true)) },
-            label = { Text("Distilled 24k (DeNA)") },
+            label = { Text("蒸留デコーダ 24kHz (DeNA)") },
         )
         FilterChip(
             selected = !params.preferDistilledDecoder,
             onClick = { onChange(params.copy(preferDistilledDecoder = false)) },
-            label = { Text("Original 48k") },
+            label = { Text("標準デコーダ 48kHz") },
         )
         FilterChip(
             selected = params.streamingDecodeEnabled,
             onClick = { onChange(params.copy(streamingDecodeEnabled = !params.streamingDecodeEnabled)) },
-            label = { Text(if (params.streamingDecodeEnabled) "Stream Decode: ON" else "Stream Decode: OFF") },
+            label = { Text(if (params.streamingDecodeEnabled) "逐次デコード: ON" else "逐次デコード: OFF") },
         )
         FilterChip(
             selected = params.enableJapaneseNormalization,
@@ -135,8 +135,8 @@ private fun IrodoriParamsSection(
     }
 
     ParameterSliderRow(
-        label = "DiT Diffusion Steps",
-        valueText = "${params.irodoriSteps} steps",
+        label = "拡散ステップ数 (DiT Steps)",
+        valueText = "${params.irodoriSteps} ステップ",
         value = params.irodoriSteps.toFloat(),
         valueRange = 1f..20f,
         steps = 18,
@@ -144,7 +144,7 @@ private fun IrodoriParamsSection(
     )
 
     ParameterSliderRow(
-        label = "CFG Guidance Scale",
+        label = "ガイダンス強度 (CFG Scale)",
         valueText = "%.1f".format(params.irodoriCfgScale),
         value = params.irodoriCfgScale,
         valueRange = 1.0f..5.0f,
@@ -157,8 +157,8 @@ private fun IrodoriParamsSection(
 
     if (params.streamingDecodeEnabled) {
         ParameterSliderRow(
-            label = "Stream Decode Window",
-            valueText = "${params.irodoriStreamChunkFrames} frames (~${"%.1f".format(params.irodoriStreamChunkFrames / 25f)}s)",
+            label = "逐次デコード窓",
+            valueText = "${params.irodoriStreamChunkFrames} フレーム (約${"%.1f".format(params.irodoriStreamChunkFrames / 25f)}秒)",
             value = params.irodoriStreamChunkFrames.toFloat(),
             valueRange = 10f..60f,
             steps = 9,
@@ -181,7 +181,7 @@ private fun GoogleSeedVcParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
 ) {
-    Text("Google TTS + Seed-VC Filter", style = MaterialTheme.typography.labelMedium)
+    Text("Google音声 + Seed-VC 変換フィルタ", style = MaterialTheme.typography.labelMedium)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -189,12 +189,12 @@ private fun GoogleSeedVcParamsSection(
         FilterChip(
             selected = params.vcFilterEnabled,
             onClick = { onChange(params.copy(vcFilterEnabled = true)) },
-            label = { Text("Seed-VC ON") },
+            label = { Text("Seed-VC 変換 ON") },
         )
         FilterChip(
             selected = !params.vcFilterEnabled,
             onClick = { onChange(params.copy(vcFilterEnabled = false)) },
-            label = { Text("Passthrough (Raw TTS)") },
+            label = { Text("パススルー (生Google音声)") },
         )
         FilterChip(
             selected = params.enableJapaneseNormalization,
@@ -211,17 +211,17 @@ private fun GoogleSeedVcParamsSection(
             FilterChip(
                 selected = !params.vcPreserveF0,
                 onClick = { onChange(params.copy(vcPreserveF0 = false)) },
-                label = { Text("Prosody Regen (F0 OFF)") },
+                label = { Text("抑揚を再生成 (F0 OFF)") },
             )
             FilterChip(
                 selected = params.vcPreserveF0,
                 onClick = { onChange(params.copy(vcPreserveF0 = true)) },
-                label = { Text("Keep F0 (F0 ON)") },
+                label = { Text("元ピッチを維持 (F0 ON)") },
             )
         }
         ParameterSliderRow(
-            label = "Seed-VC Diffusion Steps",
-            valueText = "${params.vcSteps} steps",
+            label = "Seed-VC 拡散ステップ数",
+            valueText = "${params.vcSteps} ステップ",
             value = params.vcSteps.toFloat(),
             valueRange = 4f..25f,
             steps = 20,
@@ -230,7 +230,7 @@ private fun GoogleSeedVcParamsSection(
     }
 
     ParameterSliderRow(
-        label = "Google TTS 話速 (Rate)",
+        label = "Google音声 話速",
         valueText = "%.2fx".format(params.vcSpeechRate),
         value = params.vcSpeechRate,
         valueRange = 0.7f..1.4f,
@@ -242,7 +242,7 @@ private fun GoogleSeedVcParamsSection(
     )
 
     ParameterSliderRow(
-        label = "Google TTS ピッチ (Pitch)",
+        label = "Google音声 ピッチ",
         valueText = "%.2fx".format(params.vcPitch),
         value = params.vcPitch,
         valueRange = 0.8f..1.2f,
@@ -265,11 +265,11 @@ private fun PhononParamsSection(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        listOf("ja", "en", "fr", "de", "es").forEach { lang ->
+        listOf("ja" to "日本語", "en" to "英語", "fr" to "仏語", "de" to "独語", "es" to "西語").forEach { (lang, label) ->
             FilterChip(
                 selected = params.phononLanguage == lang,
                 onClick = { onChange(params.copy(phononLanguage = lang)) },
-                label = { Text(lang.uppercase()) },
+                label = { Text(label) },
             )
         }
         FilterChip(
@@ -280,7 +280,7 @@ private fun PhononParamsSection(
     }
 
     ParameterSliderRow(
-        label = "Temperature",
+        label = "温度 (Temperature)",
         valueText = "%.2f".format(params.phononTemperature),
         value = params.phononTemperature,
         valueRange = 0.2f..1.2f,
@@ -292,7 +292,7 @@ private fun PhononParamsSection(
     )
 
     ParameterSliderRow(
-        label = "話速 (Speed)",
+        label = "話速 (速度倍率)",
         valueText = "%.2fx".format(params.phononSpeed),
         value = params.phononSpeed,
         valueRange = 0.7f..1.4f,
@@ -312,7 +312,7 @@ private fun AutoregressiveLlmParamsSection(
 ) {
     val s: SamplingConfig = params.sampling
     ParameterSliderRow(
-        label = "Temperature",
+        label = "温度 (Temperature)",
         valueText = "%.2f".format(s.temperature),
         value = s.temperature,
         valueRange = 0.1f..1.5f,
@@ -324,7 +324,7 @@ private fun AutoregressiveLlmParamsSection(
     )
 
     ParameterSliderRow(
-        label = "Top-K",
+        label = "Top-K (候補数)",
         valueText = "${s.topK}",
         value = s.topK.toFloat(),
         valueRange = 10f..100f,
@@ -336,7 +336,7 @@ private fun AutoregressiveLlmParamsSection(
     )
 
     ParameterSliderRow(
-        label = "Top-P",
+        label = "Top-P (累積確率)",
         valueText = "%.2f".format(s.topP),
         value = s.topP,
         valueRange = 0.5f..1.0f,
@@ -348,7 +348,7 @@ private fun AutoregressiveLlmParamsSection(
     )
 
     ParameterSliderRow(
-        label = "Repetition Penalty",
+        label = "繰り返しペナルティ",
         valueText = "%.2f".format(s.repetitionPenalty),
         value = s.repetitionPenalty,
         valueRange = 1.0f..1.5f,
@@ -366,7 +366,7 @@ private fun AutoregressiveLlmParamsSection(
         FilterChip(
             selected = params.useMmap,
             onClick = { onChange(params.copy(useMmap = !params.useMmap)) },
-            label = { Text(if (params.useMmap) "mmap: ON" else "mmap: OFF") },
+            label = { Text(if (params.useMmap) "メモリマップ読込: ON" else "メモリマップ読込: OFF") },
         )
         FilterChip(
             selected = params.enableJapaneseNormalization,
@@ -444,7 +444,7 @@ private fun CpuThreadsRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("CPU Threads", style = MaterialTheme.typography.labelMedium)
+        Text("CPU スレッド数", style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(2, 4, 6, 8).forEach { count ->
                 FilterChip(

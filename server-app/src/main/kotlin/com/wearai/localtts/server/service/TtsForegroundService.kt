@@ -66,7 +66,7 @@ data class ServerUiState(
     val telemetry: DeviceTelemetrySnapshot = DeviceTelemetrySnapshot(),
     val lastMetrics: SynthesisMetrics? = null,
     val runtimeDiagnostics: String = "",
-    val statusMessage: String = "Stopped",
+    val statusMessage: String = "停止中",
 )
 
 /**
@@ -132,7 +132,7 @@ class TtsForegroundService : Service() {
                 }
                 val port = intent?.getIntExtra(EXTRA_PORT, TtsProtocolConstants.DEFAULT_PORT)
                     ?: TtsProtocolConstants.DEFAULT_PORT
-                startForegroundWithNotification("Starting Local TTS (${launchParams.engineId} / ${launchParams.backend.name})...")
+                startForegroundWithNotification("ローカルTTSサーバー起動中 (${launchParams.engineId} / ${launchParams.backend.name})...")
                 startAppliance(launchParams = launchParams, port = port)
                 return START_STICKY
             }
@@ -169,7 +169,7 @@ class TtsForegroundService : Service() {
                 launchParams = normalizedParams,
                 port = port,
                 runtimeDiagnostics = "",
-                statusMessage = "Initializing ${normalizedParams.engineId} (${normalizedParams.backend.name})...",
+                statusMessage = "初期化中: ${normalizedParams.engineId} (${normalizedParams.backend.name})...",
             )
 
             try {
@@ -219,7 +219,7 @@ class TtsForegroundService : Service() {
                     activeVoiceId = voiceStore.activeVoiceId,
                     telemetry = snap,
                     runtimeDiagnostics = diagnostics,
-                    statusMessage = "Listening on :$port (${normalizedParams.compactTag()})",
+                    statusMessage = "稼働中 :$port (${normalizedParams.compactTag()})",
                 )
                 updateNotification(buildEndpointSummary(snap.localAddresses, port))
 
@@ -237,9 +237,9 @@ class TtsForegroundService : Service() {
             } catch (t: Throwable) {
                 _state.value = _state.value.copy(
                     isRunning = false,
-                    statusMessage = "Error: ${t.message}",
+                    statusMessage = "エラー: ${t.message}",
                 )
-                updateNotification("Error: ${t.message}")
+                updateNotification("エラー: ${t.message}")
             }
         }
     }
@@ -250,7 +250,7 @@ class TtsForegroundService : Service() {
             _state.value = _state.value.copy(
                 isRunning = false,
                 connectionCount = 0,
-                statusMessage = "Stopped",
+                statusMessage = "停止中",
             )
         }
     }
@@ -286,17 +286,17 @@ class TtsForegroundService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Local TTS Appliance",
+            "ローカルTTSサーバー",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Keeps Galaxy S26 Ultra TTS server warm for USB/Wi-Fi streaming"
+            description = "USB / Wi-Fi 経由の低遅延音声合成サーバーを常駐稼働させます"
         }
         nm.createNotificationChannel(channel)
     }
 
     private fun buildNotification(content: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Local TTS Appliance")
+            .setContentTitle("ローカルTTSサーバー")
             .setContentText(content)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)

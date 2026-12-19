@@ -105,11 +105,11 @@ fun TimelineProfilerScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "TTS Pipeline Timeline 検証",
+            text = "TTS タイムライン検証",
             style = MaterialTheme.typography.headlineSmall,
         )
         Text(
-            text = "Prefill / 生成 / ストリーム送信 / パケット受信 / 再生のチャンクごとの階段タイムラインと、任意の2点間タイムラグ計測",
+            text = "前処理 / 生成 / ストリーム送信 / パケット受信 / 再生のチャンクごとの階段タイムラインと、任意の2点間タイムラグ計測",
             style = MaterialTheme.typography.bodySmall,
         )
 
@@ -124,11 +124,11 @@ fun TimelineProfilerScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Dashboard タブの「In-App TTS Client & Latency Test」で Generate & Play を実行すると、チャンクごとの処理タイミングが自動記録されます。",
+                        text = "「生成・設定」画面で「生成して再生」を実行すると、チャンクごとの処理タイミングが自動記録されます。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Button(onClick = onJumpToDashboard) {
-                        Text("Dashboard へ戻る")
+                        Text("生成・設定へ戻る")
                     }
                 }
             }
@@ -160,7 +160,7 @@ fun TimelineProfilerScreen(
                     }
                 }
                 Text(
-                    text = "Text: ${activeRun.text}",
+                    text = "原稿: ${activeRun.text}",
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                 )
@@ -303,7 +303,7 @@ fun TimelineProfilerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "階段タイムライン (Gantt)",
+                        text = "階段タイムライン（ガントチャート）",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -368,7 +368,7 @@ fun TimelineProfilerScreen(
                 )
 
                 Text(
-                    text = "ヒント: チャート上をタップすると ${if (activeSlot == MarkerSlot.A) "Marker A (赤)" else "Marker B (青)"} を配置します（横スクロール・ズーム対応）。",
+                    text = "ヒント: チャート上をタップすると ${if (activeSlot == MarkerSlot.A) "マーカーA (赤)" else "マーカーB (青)"} を配置します（横スクロール・ズーム対応）。",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -553,7 +553,7 @@ private fun StaircaseGanttChart(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = "Stage/Row",
+                    text = "処理行",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                 )

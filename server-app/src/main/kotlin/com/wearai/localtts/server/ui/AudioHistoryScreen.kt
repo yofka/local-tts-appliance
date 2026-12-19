@@ -220,11 +220,11 @@ fun AudioHistoryScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "Dashboard タブの「Generate & Play」を実行すると、原稿・WAV音声・波形が端末内に自動保存され、検索・評価・波形シーク・A/B聴き比べができます。",
+                            text = "「生成・設定」画面の「生成して再生」を実行すると、原稿・WAV音声・波形が端末内に自動保存され、検索・評価・波形シーク・A/B聴き比べができます。",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Button(onClick = onJumpToDashboard) {
-                            Text("Dashboard へ戻る")
+                            Text("生成・設定へ戻る")
                         }
                     }
                 }
@@ -570,12 +570,12 @@ private fun AudioHistoryItemCard(
 
             if (record.error != null) {
                 Text(
-                    text = "Error: ${record.error}",
+                    text = "エラー: ${record.error}",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
-                val statusTag = if (record.cancelled) "CANCELLED | " else ""
+                val statusTag = if (record.cancelled) "キャンセル | " else ""
                 Text(
                     text = "${statusTag}音声: ${record.totalAudioMs} ms (${srKhz} kHz) | 再生開始: ${record.playbackStartMs ?: "-"} ms | 完了: ${record.generationCompleteMs} ms | RTF: ${"%.2f".format(record.rtf)}",
                     fontFamily = FontFamily.Monospace,
@@ -683,7 +683,7 @@ private fun AudioHistoryItemCard(
                 }
                 if (record.timeline != null) {
                     OutlinedButton(onClick = onOpenTimeline) {
-                        Text("Timeline")
+                        Text("タイムライン")
                     }
                 }
                 TextButton(onClick = onReuseScript) {

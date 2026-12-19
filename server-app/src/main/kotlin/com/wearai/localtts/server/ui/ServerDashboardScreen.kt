@@ -142,7 +142,7 @@ fun ServerDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Local TTS Appliance (折りたたみ 2画面)",
+                                text = "ローカルTTS（折りたたみ2画面）",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -174,7 +174,7 @@ fun ServerDashboardScreen(
                             Tab(
                                 selected = activeTab == DashboardTab.DASHBOARD,
                                 onClick = { activeTab = DashboardTab.DASHBOARD },
-                                text = { Text("Dashboard") },
+                                text = { Text("生成・設定") },
                             )
                             Tab(
                                 selected = activeTab == DashboardTab.AUDIO_LIST,
@@ -193,7 +193,7 @@ fun ServerDashboardScreen(
                                 },
                                 text = {
                                     Text(
-                                        if (timelineCount > 0) "Timeline ($timelineCount)" else "Timeline",
+                                        if (timelineCount > 0) "計測 ($timelineCount)" else "タイムライン",
                                     )
                                 },
                             )
@@ -269,7 +269,7 @@ fun ServerDashboardScreen(
                                 },
                                 text = {
                                     Text(
-                                        if (timelineCount > 0) "Timeline 検証 ($timelineCount)" else "Timeline 検証",
+                                        if (timelineCount > 0) "タイムライン検証 ($timelineCount)" else "タイムライン検証",
                                     )
                                 },
                             )
@@ -422,300 +422,311 @@ private fun DashboardGeneratorPane(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "Local TTS Appliance (Terminal B)",
+            text = "ローカルTTSサーバー",
             style = MaterialTheme.typography.headlineSmall,
         )
-            Text(
-                text = "Status: ${state.statusMessage} | Clients: ${state.connectionCount}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+        Text(
+            text = "状態: ${state.statusMessage} | 接続クライアント: ${state.connectionCount}",
+            style = MaterialTheme.typography.bodyMedium,
+        )
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TTS Engine & Model Switcher", style = MaterialTheme.typography.titleMedium)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        state.availableEngines.take(5).forEach { id ->
-                            FilterChip(
-                                selected = draftParams.engineId == id,
-                                onClick = { onDraftParamsChange(draftParams.copy(engineId = id)) },
-                                label = { Text(id) },
-                            )
-                        }
-                    }
-
-                    Text("Compute Mode (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("TTSエンジン・モデル切替", style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    state.availableEngines.take(5).forEach { id ->
                         FilterChip(
-                            selected = draftParams.backend == EngineBackend.QNN_HTP,
-                            onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.QNN_HTP)) },
-                            label = { Text("NPU Max (QNN HTP)") },
-                        )
-                        FilterChip(
-                            selected = draftParams.backend == EngineBackend.CPU,
-                            onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.CPU)) },
-                            label = { Text("CPU Only (INT8)") },
+                            selected = draftParams.engineId == id,
+                            onClick = { onDraftParamsChange(draftParams.copy(engineId = id)) },
+                            label = { Text(engineDisplayName(id)) },
                         )
                     }
+                }
 
-                    ModelParameterPanel(
-                        params = draftParams,
-                        onChange = onDraftParamsChange,
+                Text("演算バックエンド (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = draftParams.backend == EngineBackend.QNN_HTP,
+                        onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.QNN_HTP)) },
+                        label = { Text("NPU優先 (QNN HTP)") },
                     )
+                    FilterChip(
+                        selected = draftParams.backend == EngineBackend.CPU,
+                        onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.CPU)) },
+                        label = { Text("CPUのみ (INT8)") },
+                    )
+                }
 
-                    if (state.runtimeDiagnostics.isNotEmpty()) {
+                ModelParameterPanel(
+                    params = draftParams,
+                    onChange = onDraftParamsChange,
+                )
+
+                if (state.runtimeDiagnostics.isNotEmpty()) {
+                    Text(
+                        text = state.runtimeDiagnostics,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onStartServer(draftParams) },
+                        enabled = !state.isRunning || configChanged,
+                    ) { Text(if (configChanged) "設定を反映して再起動" else "サーバー起動") }
+                    OutlinedButton(
+                        onClick = onStopServer,
+                        enabled = state.isRunning,
+                    ) { Text("停止") }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("アプリ内 TTS生成・再生テスト", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "状態: ${testerState.statusMessage}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+
+                OutlinedTextField(
+                    value = wsUrlInput,
+                    onValueChange = onWsUrlChange,
+                    label = { Text("接続先 WebSocket URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("再生モード", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PlaybackDeliveryMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = deliveryMode == mode,
+                            onClick = { onDeliveryModeChange(mode) },
+                            label = { Text(mode.label) },
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LoopbackTtsTester.PRESET_UTTERANCES.forEach { preset ->
+                        FilterChip(
+                            selected = testTextInput == preset.text,
+                            onClick = { onTestTextChange(preset.text) },
+                            label = { Text(preset.label) },
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = testTextInput,
+                    onValueChange = onTestTextChange,
+                    label = { Text("読み上げ原稿") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onRunLoopbackTest(wsUrlInput, testTextInput, deliveryMode) },
+                        enabled = !testerState.isBusy && wsUrlInput.isNotBlank() && testTextInput.isNotBlank(),
+                    ) { Text(if (testerState.isBusy) "生成中..." else "生成して再生") }
+                    OutlinedButton(
+                        onClick = onCancelLoopbackTest,
+                        enabled = testerState.isBusy,
+                    ) { Text("停止 / キャンセル") }
+                }
+
+                val latest = testerState.latestRun
+                if (latest != null) {
+                    HorizontalDivider()
+                    Text(
+                        text = "最新の結果 [${latest.engineLabel} / ${latest.deliveryMode.shortLabel}]",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (latest.error != null) {
                         Text(
-                            text = state.runtimeDiagnostics,
+                            text = "エラー: ${latest.error}",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        val playStartLabel = latest.playbackStartMs?.let { "$it ms" } ?: "-"
+                        val firstRxLabel = latest.firstAudioRxMs?.let { "$it ms" } ?: "-"
+                        Text(
+                            text = "再生開始まで: $playStartLabel  |  生成完了まで: ${latest.generationCompleteMs} ms",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = "初回PCM受信 (TTFA): $firstRxLabel | 音声長: ${latest.totalAudioMs} ms | RTF: ${"%.3f".format(latest.rtf)}",
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onStartServer(draftParams) },
-                            enabled = !state.isRunning || configChanged,
-                        ) { Text(if (configChanged) "Switch & Restart" else "Start Server") }
-                        OutlinedButton(
-                            onClick = onStopServer,
-                            enabled = state.isRunning,
-                        ) { Text("Stop") }
-                    }
-                }
-            }
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("In-App TTS Client & Latency Test", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Status: ${testerState.statusMessage}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-
-                    OutlinedTextField(
-                        value = wsUrlInput,
-                        onValueChange = onWsUrlChange,
-                        label = { Text("Server WebSocket URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Text("Playback Mode", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        PlaybackDeliveryMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = deliveryMode == mode,
-                                onClick = { onDeliveryModeChange(mode) },
-                                label = { Text(mode.label) },
-                            )
-                        }
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        LoopbackTtsTester.PRESET_UTTERANCES.forEach { preset ->
-                            FilterChip(
-                                selected = testTextInput == preset.text,
-                                onClick = { onTestTextChange(preset.text) },
-                                label = { Text(preset.label) },
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = testTextInput,
-                        onValueChange = onTestTextChange,
-                        label = { Text("Test Utterance") },
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onRunLoopbackTest(wsUrlInput, testTextInput, deliveryMode) },
-                            enabled = !testerState.isBusy && wsUrlInput.isNotBlank() && testTextInput.isNotBlank(),
-                        ) { Text(if (testerState.isBusy) "Running..." else "Generate & Play") }
-                        OutlinedButton(
-                            onClick = onCancelLoopbackTest,
-                            enabled = testerState.isBusy,
-                        ) { Text("Stop / Cancel") }
-                    }
-
-                    val latest = testerState.latestRun
-                    if (latest != null) {
-                        HorizontalDivider()
-                        Text(
-                            text = "Latest [${latest.engineLabel} / ${latest.deliveryMode.shortLabel}]",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (latest.error != null) {
-                            Text(
-                                text = "Error: ${latest.error}",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        } else {
-                            val playStartLabel = latest.playbackStartMs?.let { "$it ms" } ?: "-"
-                            val firstRxLabel = latest.firstAudioRxMs?.let { "$it ms" } ?: "-"
-                            Text(
-                                text = "再生開始まで: $playStartLabel  |  生成完了まで: ${latest.generationCompleteMs} ms",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = "初回PCM受信 (TTFA): $firstRxLabel | 音声長: ${latest.totalAudioMs} ms | RTF: ${"%.3f".format(latest.rtf)}",
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (latest.hasAudio) {
-                                    val isPlayingLatest = testerState.playingRunId == latest.runId
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (isPlayingLatest) onStopReplay() else onReplayRun(latest.runId)
-                                        },
-                                        enabled = !testerState.isBusy || isPlayingLatest,
-                                    ) {
-                                        Text(if (isPlayingLatest) "⏹ 停止" else "▶ 再再生")
-                                    }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (latest.hasAudio) {
+                                val isPlayingLatest = testerState.playingRunId == latest.runId
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isPlayingLatest) onStopReplay() else onReplayRun(latest.runId)
+                                    },
+                                    enabled = !testerState.isBusy || isPlayingLatest,
+                                ) {
+                                    Text(if (isPlayingLatest) "⏹ 停止" else "▶ 再再生")
                                 }
-                                if (latest.timeline != null) {
-                                    OutlinedButton(
-                                        onClick = { onOpenTimeline(latest.runId) },
-                                    ) {
-                                        Text("Timeline 検証 (${latest.timeline.rows.size} rows)")
-                                    }
+                            }
+                            if (latest.timeline != null) {
+                                OutlinedButton(
+                                    onClick = { onOpenTimeline(latest.runId) },
+                                ) {
+                                    Text("タイムライン検証 (${latest.timeline.rows.size}行)")
                                 }
                             }
                         }
                     }
+                }
 
-                    if (showCompactHistory && testerState.history.isNotEmpty()) {
-                        HorizontalDivider()
+                if (showCompactHistory && testerState.history.isNotEmpty()) {
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "最近の履歴 (${testerState.history.size}/${LoopbackTtsTester.MAX_HISTORY_SIZE})",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = onOpenAudioList) {
+                                Text("音声リストを開く")
+                            }
+                            TextButton(onClick = { onClearLoopbackHistory(true) }) {
+                                Text("履歴クリア")
+                            }
+                        }
+                    }
+                    testerState.history.forEach { rec ->
+                        val preview = if (rec.text.length > 18) rec.text.take(18) + "…" else rec.text
+                        val tag = "${rec.engineLabel}/${rec.deliveryMode.shortLabel}"
+                        val summary = if (rec.error != null) {
+                            "#${rec.runId} [$tag] エラー: ${rec.error}"
+                        } else if (rec.cancelled) {
+                            "#${rec.runId} [$tag] キャンセル (${rec.generationCompleteMs}ms) — $preview"
+                        } else {
+                            "#${rec.runId} [$tag] 再生 ${rec.playbackStartMs ?: "-"}ms / 完了 ${rec.generationCompleteMs}ms (RTF ${"%.2f".format(rec.rtf)}) — $preview"
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "Recent History (${testerState.history.size}/${LoopbackTtsTester.MAX_HISTORY_SIZE})",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = onOpenAudioList) {
-                                    Text("音声リストを開く")
-                                }
-                                TextButton(onClick = { onClearLoopbackHistory(true) }) {
-                                    Text("Clear")
-                                }
-                            }
-                        }
-                        testerState.history.forEach { rec ->
-                            val preview = if (rec.text.length > 18) rec.text.take(18) + "…" else rec.text
-                            val tag = "${rec.engineLabel}/${rec.deliveryMode.shortLabel}"
-                            val summary = if (rec.error != null) {
-                                "#${rec.runId} [$tag] ERR: ${rec.error}"
-                            } else if (rec.cancelled) {
-                                "#${rec.runId} [$tag] CANCELLED (${rec.generationCompleteMs}ms) — $preview"
-                            } else {
-                                "#${rec.runId} [$tag] 再生 ${rec.playbackStartMs ?: "-"}ms / 完了 ${rec.generationCompleteMs}ms (RTF ${"%.2f".format(rec.rtf)}) — $preview"
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = summary,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (rec.hasAudio) {
-                                    val isPlaying = testerState.playingRunId == rec.runId
-                                    TextButton(
-                                        onClick = { if (isPlaying) onStopReplay() else onReplayRun(rec.runId) },
-                                        enabled = !testerState.isBusy || isPlaying,
-                                    ) {
-                                        Text(if (isPlaying) "⏹" else "▶")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("USB / Wi-Fi Endpoints", style = MaterialTheme.typography.titleMedium)
-                    if (state.telemetry.localAddresses.isEmpty()) {
-                        Text("No active USB/Wi-Fi IPv4 interface detected.")
-                    } else {
-                        state.telemetry.localAddresses.forEach { entry ->
-                            val ip = entry.substringAfter(":")
-                            val iface = entry.substringBefore(":")
-                            Text(
-                                text = "[$iface] ws://$ip:${state.port}${TtsProtocolConstants.WS_STREAM_PATH}",
+                                text = summary,
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
                             )
+                            if (rec.hasAudio) {
+                                val isPlaying = testerState.playingRunId == rec.runId
+                                TextButton(
+                                    onClick = { if (isPlaying) onStopReplay() else onReplayRun(rec.runId) },
+                                    enabled = !testerState.isBusy || isPlaying,
+                                ) {
+                                    Text(if (isPlaying) "⏹" else "▶")
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Telemetry & Last Synthesis", style = MaterialTheme.typography.titleMedium)
-                    Text("Thermal: ${state.telemetry.thermalState} | RAM PSS: ${state.telemetry.memoryPssMb} MB")
-                    val m = state.lastMetrics
-                    if (m != null) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("USB / Wi-Fi 接続先一覧", style = MaterialTheme.typography.titleMedium)
+                if (state.telemetry.localAddresses.isEmpty()) {
+                    Text("有効な USB / Wi-Fi IPv4 アドレスが検出されません。")
+                } else {
+                    state.telemetry.localAddresses.forEach { entry ->
+                        val ip = entry.substringAfter(":")
+                        val iface = entry.substringBefore(":")
                         Text(
-                            text = "TTFA: ${m.ttfaMs} ms | RTF: ${"%.3f".format(m.rtf)} | Audio: ${m.totalAudioMs} ms (${m.chunkCount} chunks)",
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        Text("No utterances synthesized yet.")
-                    }
-                }
-            }
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Appliance Operations", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onRequestBatteryExemption,
-                            enabled = !batteryOptIgnored,
-                        ) {
-                            Text(if (batteryOptIgnored) "Doze Exempted" else "Exempt Doze")
-                        }
-                        Button(onClick = onRunLocalSelfTest) {
-                            Text("Local Audio Self-Test")
-                        }
-                    }
-                    if (selfTestLog.isNotEmpty()) {
-                        Text(
-                            text = selfTestLog,
+                            text = "[$iface] ws://$ip:${state.port}${TtsProtocolConstants.WS_STREAM_PATH}",
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("端末状態・直近の合成結果", style = MaterialTheme.typography.titleMedium)
+                Text("発熱状態: ${state.telemetry.thermalState} | メモリ使用量: ${state.telemetry.memoryPssMb} MB")
+                val m = state.lastMetrics
+                if (m != null) {
+                    Text(
+                        text = "初回遅延: ${m.ttfaMs} ms | RTF: ${"%.3f".format(m.rtf)} | 音声長: ${m.totalAudioMs} ms (${m.chunkCount} チャンク)",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text("まだ音声合成は実行されていません。")
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("端末設定・セルフテスト", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onRequestBatteryExemption,
+                        enabled = !batteryOptIgnored,
+                    ) {
+                        Text(if (batteryOptIgnored) "省電力対象外済み" else "省電力対象外にする")
+                    }
+                    Button(onClick = onRunLocalSelfTest) {
+                        Text("ローカル音声セルフテスト")
+                    }
+                }
+                if (selfTestLog.isNotEmpty()) {
+                    Text(
+                        text = selfTestLog,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
     }
+}
+
+private fun engineDisplayName(engineId: String): String = when (engineId) {
+    "mock-pcm" -> "テスト音源 (Mock)"
+    "google-tts-vc" -> "Google音声 + Seed-VC"
+    "irodori-tts-onnx" -> "Irodori-TTS"
+    "phonon-40m-ja" -> "Phonon 40M (日本語)"
+    "qwen3-tts-mnn" -> "Qwen3-TTS"
+    "zonos3-mini-ggml" -> "Zonos3-Mini"
+    "cosyvoice3-mnn" -> "CosyVoice3"
+    else -> engineId
 }
