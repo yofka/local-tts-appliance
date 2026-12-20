@@ -6,9 +6,11 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.SamplingConfig
+import com.wearai.localtts.server.service.ServerPendingAction
 import com.wearai.localtts.server.service.TtsForegroundService
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,5 +100,32 @@ class EngineLaunchParamsTest {
         assertEquals(true, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(673f, com.wearai.localtts.server.ui.FoldableLayoutMode.AUTO))
         assertEquals(true, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(360f, com.wearai.localtts.server.ui.FoldableLayoutMode.TWO_PANE))
         assertEquals(false, com.wearai.localtts.server.ui.shouldUseFoldableTwoPane(840f, com.wearai.localtts.server.ui.FoldableLayoutMode.SINGLE_PANE))
+    }
+
+    @Test
+    fun pendingActionGuardPreventsConcurrentStartAndStopTaps() {
+        TtsForegroundService.resetStateForTests()
+        try {
+            assertFalse(TtsForegroundService.state.value.isBusy)
+
+            // First start tap succeeds and locks out repeated start/stop taps
+            assertTrue(TtsForegroundService.tryBeginStarting(IrodoriTtsOnnxEngine.ENGINE_ID, EngineBackend.QNN_HTP))
+            assertTrue(TtsForegroundService.state.value.isStarting)
+            assertTrue(TtsForegroundService.state.value.isBusy)
+            assertFalse(TtsForegroundService.tryBeginStarting(IrodoriTtsOnnxEngine.ENGINE_ID, EngineBackend.QNN_HTP))
+            assertFalse(TtsForegroundService.tryBeginStopping())
+
+            // Clearing pending restores idle state and allows stop transition
+            TtsForegroundService.clearPendingOnLaunchError("エラー: テスト")
+            assertEquals(ServerPendingAction.NONE, TtsForegroundService.state.value.pendingAction)
+            assertFalse(TtsForegroundService.state.value.isBusy)
+
+            assertTrue(TtsForegroundService.tryBeginStopping())
+            assertTrue(TtsForegroundService.state.value.isStopping)
+            assertFalse(TtsForegroundService.tryBeginStopping())
+            assertFalse(TtsForegroundService.tryBeginStarting("mock-pcm", EngineBackend.CPU))
+        } finally {
+            TtsForegroundService.resetStateForTests()
+        }
     }
 }

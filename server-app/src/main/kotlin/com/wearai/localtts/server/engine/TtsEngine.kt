@@ -49,6 +49,7 @@ data class EngineRuntimeConfig(
     val vcSteps: Int = 6,
     val vcCfgMode: SeedVcCfgMode = SeedVcCfgMode.BALANCED_SINGLE,
     val vcMaxPromptSec: Float = 2.0f,
+    val vcPreferFp16Vocoder: Boolean = true,
     val vcSpeechRate: Float = 1.0f,
     val vcPitch: Float = 1.0f,
     // Gradium Phonon specific
@@ -81,6 +82,7 @@ data class EngineLaunchParams(
     val vcSteps: Int = 6,
     val vcCfgMode: SeedVcCfgMode = SeedVcCfgMode.BALANCED_SINGLE,
     val vcMaxPromptSec: Float = 2.0f,
+    val vcPreferFp16Vocoder: Boolean = true,
     val vcSpeechRate: Float = 1.0f,
     val vcPitch: Float = 1.0f,
     // Phonon TTS
@@ -108,6 +110,7 @@ data class EngineLaunchParams(
         vcSteps = vcSteps.coerceIn(2, 30),
         vcCfgMode = vcCfgMode,
         vcMaxPromptSec = vcMaxPromptSec.coerceIn(1.0f, 10.0f),
+        vcPreferFp16Vocoder = vcPreferFp16Vocoder,
         vcSpeechRate = vcSpeechRate.coerceIn(0.5f, 1.8f),
         vcPitch = vcPitch.coerceIn(0.6f, 1.5f),
         phononLanguage = phononLanguage,
@@ -133,6 +136,7 @@ data class EngineLaunchParams(
                 if (vcFilterEnabled) {
                     append("/VC/s").append(vcSteps)
                     append("/").append(vcCfgMode.tag)
+                    append(if (vcPreferFp16Vocoder) "/vFP16" else "/vINT8")
                     append(if (vcPreserveF0) "/F0on" else "/F0off")
                     if (cpuThreads != 4) append("/T").append(cpuThreads)
                 } else {

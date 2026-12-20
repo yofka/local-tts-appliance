@@ -15,14 +15,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -563,11 +567,19 @@ private fun DashboardGeneratorPane(
                 }
 
                 Text("演算バックエンド (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     FilterChip(
                         selected = draftParams.backend == EngineBackend.QNN_HTP,
                         onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.QNN_HTP)) },
                         label = { Text("NPU優先 (QNN HTP)") },
+                    )
+                    FilterChip(
+                        selected = draftParams.backend == EngineBackend.OPENCL,
+                        onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.OPENCL)) },
+                        label = { Text("GPU (QNN GPU)") },
                     )
                     FilterChip(
                         selected = draftParams.backend == EngineBackend.CPU,
@@ -589,15 +601,44 @@ private fun DashboardGeneratorPane(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.isBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Button(
                         onClick = { onStartServer(draftParams) },
-                        enabled = !state.isRunning || configChanged,
-                    ) { Text(if (configChanged) "設定を反映して再起動" else "サーバー起動") }
+                        enabled = !state.isBusy && (!state.isRunning || configChanged),
+                    ) {
+                        if (state.isStarting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (state.isRunning || configChanged) "再起動中..." else "起動中...")
+                        } else {
+                            Text(if (configChanged) "設定を反映して再起動" else "サーバー起動")
+                        }
+                    }
                     OutlinedButton(
                         onClick = onStopServer,
-                        enabled = state.isRunning,
-                    ) { Text("停止") }
+                        enabled = !state.isBusy && state.isRunning,
+                    ) {
+                        if (state.isStopping) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("停止中...")
+                        } else {
+                            Text("停止")
+                        }
+                    }
                 }
             }
         }

@@ -67,20 +67,30 @@ class MainActivity : ComponentActivity() {
                     modelManagerState = modelManagerState,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
                     onStartServer = { launchParams ->
-                        val intent = Intent(this, TtsForegroundService::class.java).apply {
-                            action = TtsForegroundService.ACTION_START
-                            putExtra(
-                                TtsForegroundService.EXTRA_LAUNCH_PARAMS_JSON,
-                                TtsForegroundService.encodeLaunchParams(launchParams),
-                            )
+                        if (TtsForegroundService.tryBeginStarting(launchParams.engineId, launchParams.backend)) {
+                            val intent = Intent(this, TtsForegroundService::class.java).apply {
+                                action = TtsForegroundService.ACTION_START
+                                putExtra(
+                                    TtsForegroundService.EXTRA_LAUNCH_PARAMS_JSON,
+                                    TtsForegroundService.encodeLaunchParams(launchParams),
+                                )
+                            }
+                            runCatching { startForegroundService(intent) }
+                                .onFailure { err ->
+                                    TtsForegroundService.clearPendingOnLaunchError("エラー: サーバー起動失敗 (${err.message})")
+                                }
                         }
-                        startForegroundService(intent)
                     },
                     onStopServer = {
-                        val intent = Intent(this, TtsForegroundService::class.java).apply {
-                            action = TtsForegroundService.ACTION_STOP
+                        if (TtsForegroundService.tryBeginStopping()) {
+                            val intent = Intent(this, TtsForegroundService::class.java).apply {
+                                action = TtsForegroundService.ACTION_STOP
+                            }
+                            runCatching { startService(intent) }
+                                .onFailure { err ->
+                                    TtsForegroundService.clearPendingOnLaunchError("エラー: サーバー停止失敗 (${err.message})")
+                                }
                         }
-                        startService(intent)
                     },
                     onRunLoopbackTest = { wsUrl, text, deliveryMode ->
                         loopbackTester.generateAndPlayAsync(

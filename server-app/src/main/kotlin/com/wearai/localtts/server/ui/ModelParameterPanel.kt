@@ -236,6 +236,16 @@ private fun GoogleSeedVcParamsSection(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             FilterChip(
+                selected = params.vcPreferFp16Vocoder,
+                onClick = { onChange(params.copy(vcPreferFp16Vocoder = true)) },
+                label = { Text("Vocoder: FP16優先") },
+            )
+            FilterChip(
+                selected = !params.vcPreferFp16Vocoder,
+                onClick = { onChange(params.copy(vcPreferFp16Vocoder = false)) },
+                label = { Text("Vocoder: INT8") },
+            )
+            FilterChip(
                 selected = !params.vcPreserveF0,
                 onClick = { onChange(params.copy(vcPreserveF0 = false)) },
                 label = { Text("抑揚を再生成 (F0 OFF)") },

@@ -166,10 +166,12 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
     private var f0Session: OrtSession? = null
     private var vocoderSession: OrtSession? = null
 
+    private var loadedContentFile: File? = null
     private var loadedDitFile: File? = null
     private var loadedVocoderFile: File? = null
     private var loadedCpuThreads: Int = 4
 
+    private var contentProviderLabel: String = "CPU"
     private var ditProviderLabel: String = "CPU"
     private var vocoderProviderLabel: String = "CPU"
     private var loadedModelVersion: String = ""
@@ -181,7 +183,7 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
     override val diagnostics: String get() = _diagnostics
 
     private fun refreshDiagnostics() {
-        _diagnostics = "VC=$ditProviderLabel,Voc=$vocoderProviderLabel | model=$loadedModelVersion"
+        _diagnostics = "VC=$ditProviderLabel,Voc=$vocoderProviderLabel,Cnt=$contentProviderLabel | model=$loadedModelVersion"
     }
 
     override fun load(
@@ -193,16 +195,29 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         close()
         val ortEnv = OrtEnvironment.getEnvironment()
         env = ortEnv
+        loadedContentFile = files.contentEncoder
         loadedDitFile = files.vcDit
         loadedVocoderFile = files.vocoder
         loadedCpuThreads = cpuThreads.coerceAtLeast(1)
         loadedModelVersion = files.manifest.modelVersion
 
         val cpuOpts = createCpuOptions(loadedCpuThreads)
-        contentSession = ortEnv.createSession(files.contentEncoder.absolutePath, cpuOpts)
         speakerSession = files.speakerEncoder?.let { ortEnv.createSession(it.absolutePath, cpuOpts) }
         regulatorSession = files.regulator?.let { ortEnv.createSession(it.absolutePath, cpuOpts) }
         f0Session = files.f0Extractor?.let { ortEnv.createSession(it.absolutePath, cpuOpts) }
+        if (requestedBackend == EngineBackend.OPENCL) {
+            val gpuContent = tryCreateQnnGpuSession(ortEnv, files.contentEncoder, loadedCpuThreads)
+            if (gpuContent.isSuccess) {
+                contentSession = gpuContent.getOrThrow()
+                contentProviderLabel = "QNN_GPU"
+            } else {
+                contentSession = ortEnv.createSession(files.contentEncoder.absolutePath, cpuOpts)
+                contentProviderLabel = "CPU(${loadedCpuThreads}T,gpu-fb:${gpuContent.exceptionOrNull()?.message?.take(24)})"
+            }
+        } else {
+            contentSession = ortEnv.createSession(files.contentEncoder.absolutePath, cpuOpts)
+            contentProviderLabel = "CPU(${loadedCpuThreads}T)"
+        }
         cpuOpts.close()
 
         val (ditSess, mode, ditDiag) = createAcceleratedSession(
@@ -295,6 +310,14 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
             if (gpuAttempt.isSuccess) {
                 return Triple(gpuAttempt.getOrThrow(), SeedVcExecutionMode.NPU_QNN_HTP, "QNN_GPU")
             }
+            val fallbackOpts = createCpuOptions(cpuThreads)
+            val cpuSession = ortEnv.createSession(modelFile.absolutePath, fallbackOpts)
+            fallbackOpts.close()
+            return Triple(
+                cpuSession,
+                SeedVcExecutionMode.CPU_INT8,
+                "CPU(${cpuThreads}T,gpu-fb:${gpuAttempt.exceptionOrNull()?.message?.take(28)})",
+            )
         }
 
         val cpuOpts = createCpuOptions(cpuThreads)
@@ -337,6 +360,17 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         refreshDiagnostics()
     }
 
+    private fun fallbackContentToCpu(reason: String) {
+        val ortEnv = checkNotNull(env)
+        val contentFile = checkNotNull(loadedContentFile)
+        runCatching { contentSession?.close() }
+        val cpuOpts = createCpuOptions(loadedCpuThreads)
+        contentSession = ortEnv.createSession(contentFile.absolutePath, cpuOpts)
+        cpuOpts.close()
+        contentProviderLabel = "CPU(${loadedCpuThreads}T,rt-fb:${reason.take(24)})"
+        refreshDiagnostics()
+    }
+
     private fun fallbackVocoderToCpu(reason: String) {
         val ortEnv = checkNotNull(env)
         val vocFile = checkNotNull(loadedVocoderFile)
@@ -361,14 +395,28 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         val overlapTokens = 50 * 5
 
         fun runWindow(chunk: FloatArray): LongArray {
-            val norm = SeedVcAudioFeatures.normalizeWave(chunk)
-            return OnnxTensor.createTensor(
-                ortEnv,
-                FloatBuffer.wrap(norm),
-                longArrayOf(1L, norm.size.toLong()),
-            ).use { tensor ->
-                session.run(mapOf(inputName to tensor)).use { res ->
-                    flattenLong(res[0].value)
+            fun exec(): LongArray {
+                val activeSess = checkNotNull(contentSession) { "content.onnx is not loaded" }
+                val activeInput = if (activeSess.inputNames.contains("wave")) "wave" else activeSess.inputNames.first()
+                val norm = SeedVcAudioFeatures.normalizeWave(chunk)
+                return OnnxTensor.createTensor(
+                    ortEnv,
+                    FloatBuffer.wrap(norm),
+                    longArrayOf(1L, norm.size.toLong()),
+                ).use { tensor ->
+                    activeSess.run(mapOf(activeInput to tensor)).use { res ->
+                        flattenLong(res[0].value)
+                    }
+                }
+            }
+            return try {
+                exec()
+            } catch (err: Throwable) {
+                if (contentProviderLabel.startsWith("QNN")) {
+                    fallbackContentToCpu(err.message ?: err::class.simpleName.orEmpty())
+                    exec()
+                } else {
+                    throw err
                 }
             }
         }
@@ -663,6 +711,7 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         ditSession = null
         f0Session = null
         vocoderSession = null
+        loadedContentFile = null
         loadedDitFile = null
         loadedVocoderFile = null
         _activeMode = SeedVcExecutionMode.PASSTHROUGH
@@ -786,7 +835,11 @@ class GoogleTtsSeedVcEngine(
             vcBackend.close()
             "VC=PASSTHROUGH(no model pack in models/$ENGINE_ID)"
         } else {
-            val files = tryResolveModelFiles(modelDir, config.preferredBackend)
+            val files = tryResolveModelFiles(
+                modelDir = modelDir,
+                preferredBackend = config.preferredBackend,
+                preferFp16Vocoder = config.vcPreferFp16Vocoder,
+            )
             if (files == null) {
                 vcBackend.close()
                 "VC=PASSTHROUGH(incomplete ONNX files in ${modelDir.name})"
@@ -1291,6 +1344,7 @@ class GoogleTtsSeedVcEngine(
         fun tryResolveModelFiles(
             modelDir: File,
             preferredBackend: EngineBackend,
+            preferFp16Vocoder: Boolean = true,
         ): ResolvedSeedVcModelFiles? {
             // 1. Prefer public `moonbox-dev/Seed-VC-v2-ONNX` layout (`int8/`, root, or `fp16/`)
             val v2CandidateDirs = listOf(
@@ -1304,14 +1358,26 @@ class GoogleTtsSeedVcEngine(
                 val campplus = File(dir, "campplus.onnx")
                 val regulator = File(dir, "regulator.onnx")
                 val estimator = File(dir, "estimator.onnx")
-                val vocoder = File(dir, "vocoder.onnx")
+                val baseVocoder = File(dir, "vocoder.onnx")
+                val fp16Vocoder = if (preferFp16Vocoder) {
+                    File(modelDir, "fp16/vocoder.onnx").takeIf { it.isFile }
+                        ?: File(dir, "vocoder_fp16.onnx").takeIf { it.isFile }
+                } else {
+                    null
+                }
+                val vocoder = fp16Vocoder ?: baseVocoder
                 if (content.isFile && campplus.isFile && regulator.isFile && estimator.isFile && vocoder.isFile) {
                     val melBasis = File(dir, "mel_basis.npy").takeIf { it.isFile }
                         ?: File(modelDir, "mel_basis.npy").takeIf { it.isFile }
-                    val precisionTag = when (dir.name.lowercase()) {
+                    val baseTag = when (dir.name.lowercase()) {
                         "int8" -> "seed-vc-v2-onnx-int8"
                         "fp16" -> "seed-vc-v2-onnx-fp16"
                         else -> "seed-vc-v2-onnx"
+                    }
+                    val precisionTag = if (fp16Vocoder != null && dir.name.lowercase() != "fp16") {
+                        "$baseTag+vocFP16"
+                    } else {
+                        baseTag
                     }
                     return ResolvedSeedVcModelFiles(
                         manifest = SeedVcModelPackManifest(

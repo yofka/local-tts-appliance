@@ -45,8 +45,15 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
+enum class ServerPendingAction {
+    NONE,
+    STARTING,
+    STOPPING,
+}
+
 data class ServerUiState(
     val isRunning: Boolean = false,
+    val pendingAction: ServerPendingAction = ServerPendingAction.NONE,
     val port: Int = TtsProtocolConstants.DEFAULT_PORT,
     val activeEngineId: String = "mock-pcm",
     val activeBackend: EngineBackend = EngineBackend.QNN_HTP,
@@ -71,7 +78,11 @@ data class ServerUiState(
     val lastMetrics: SynthesisMetrics? = null,
     val runtimeDiagnostics: String = "",
     val statusMessage: String = "停止中",
-)
+) {
+    val isBusy: Boolean get() = pendingAction != ServerPendingAction.NONE
+    val isStarting: Boolean get() = pendingAction == ServerPendingAction.STARTING
+    val isStopping: Boolean get() = pendingAction == ServerPendingAction.STOPPING
+}
 
 /**
  * Dedicated Foreground Service keeping Galaxy S26 Ultra (Terminal B) awake as an
@@ -105,8 +116,7 @@ class TtsForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopAppliance()
-                stopSelf()
+                stopAppliance(stopSelfWhenDone = true)
                 return START_NOT_STICKY
             }
             else -> {
@@ -146,13 +156,23 @@ class TtsForegroundService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopAppliance()
-        stopSelf(startId)
+        stopAppliance(stopSelfWhenDone = true)
     }
 
     override fun onDestroy() {
         lifecycleJob?.cancel()
-        stopAppliance()
+        telemetryJob?.cancel()
+        telemetryJob = null
+        runCatching { webSocketServer?.stop() }
+        webSocketServer = null
+        liveEngineRef = null
+        activeEngine = null
+        releaseWakeLock()
+        _state.value = _state.value.copy(
+            isRunning = false,
+            pendingAction = ServerPendingAction.NONE,
+            connectionCount = 0,
+        )
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -163,6 +183,10 @@ class TtsForegroundService : Service() {
         launchParams: EngineLaunchParams,
         port: Int,
     ) {
+        _state.value = _state.value.copy(
+            pendingAction = ServerPendingAction.STARTING,
+            statusMessage = "初期化中: ${launchParams.engineId} (${launchParams.backend.name})...",
+        )
         lifecycleJob?.cancel()
         lifecycleJob = serviceScope.launch {
             lifecycleMutex.withLock {
@@ -174,6 +198,7 @@ class TtsForegroundService : Service() {
                 val normalizedParams = launchParams.copy(irodoriVariantId = variantEnum.id)
                 _state.value = _state.value.copy(
                     isRunning = false,
+                    pendingAction = ServerPendingAction.STARTING,
                     activeEngineId = normalizedParams.engineId,
                     activeBackend = normalizedParams.backend,
                     irodoriVariantId = variantEnum.id,
@@ -238,6 +263,7 @@ class TtsForegroundService : Service() {
                     val snap = watchdog.snapshot()
                     _state.value = _state.value.copy(
                         isRunning = true,
+                        pendingAction = ServerPendingAction.NONE,
                         activeEngineId = engine.id,
                         activeBackend = normalizedParams.backend,
                         irodoriVariantId = variantEnum.id,
@@ -289,6 +315,7 @@ class TtsForegroundService : Service() {
                     }
                     _state.value = _state.value.copy(
                         isRunning = false,
+                        pendingAction = ServerPendingAction.NONE,
                         statusMessage = "エラー: $friendly",
                     )
                     stopApplianceInternal()
@@ -298,16 +325,25 @@ class TtsForegroundService : Service() {
         }
     }
 
-    private fun stopAppliance() {
+    private fun stopAppliance(stopSelfWhenDone: Boolean = false) {
+        _state.value = _state.value.copy(
+            pendingAction = ServerPendingAction.STOPPING,
+            statusMessage = "停止処理中...",
+        )
         lifecycleJob?.cancel()
         lifecycleJob = serviceScope.launch {
             lifecycleMutex.withLock {
                 stopApplianceInternal()
                 _state.value = _state.value.copy(
                     isRunning = false,
+                    pendingAction = ServerPendingAction.NONE,
                     connectionCount = 0,
                     statusMessage = "停止中",
                 )
+                if (stopSelfWhenDone) {
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
+                }
             }
         }
     }
@@ -404,6 +440,49 @@ class TtsForegroundService : Service() {
 
         private val _state = MutableStateFlow(ServerUiState())
         val state: StateFlow<ServerUiState> = _state.asStateFlow()
+
+        /**
+         * Atomically transitions state from [ServerPendingAction.NONE] to [ServerPendingAction.STARTING].
+         * Returns `false` if a start or stop transition is already in flight, preventing double-taps.
+         */
+        fun tryBeginStarting(engineId: String, backend: EngineBackend): Boolean {
+            while (true) {
+                val cur = _state.value
+                if (cur.pendingAction != ServerPendingAction.NONE) return false
+                val next = cur.copy(
+                    pendingAction = ServerPendingAction.STARTING,
+                    statusMessage = "初期化中: $engineId (${backend.name})...",
+                )
+                if (_state.compareAndSet(cur, next)) return true
+            }
+        }
+
+        /**
+         * Atomically transitions state from [ServerPendingAction.NONE] to [ServerPendingAction.STOPPING].
+         * Returns `false` if a start or stop transition is already in flight, preventing double-taps.
+         */
+        fun tryBeginStopping(): Boolean {
+            while (true) {
+                val cur = _state.value
+                if (cur.pendingAction != ServerPendingAction.NONE) return false
+                val next = cur.copy(
+                    pendingAction = ServerPendingAction.STOPPING,
+                    statusMessage = "停止処理中...",
+                )
+                if (_state.compareAndSet(cur, next)) return true
+            }
+        }
+
+        fun clearPendingOnLaunchError(errorMessage: String) {
+            _state.value = _state.value.copy(
+                pendingAction = ServerPendingAction.NONE,
+                statusMessage = errorMessage,
+            )
+        }
+
+        internal fun resetStateForTests() {
+            _state.value = ServerUiState()
+        }
 
         fun buildEndpointSummary(addresses: List<String>, port: Int): String {
             val primary = addresses.firstOrNull()?.substringAfter(":") ?: "0.0.0.0"
