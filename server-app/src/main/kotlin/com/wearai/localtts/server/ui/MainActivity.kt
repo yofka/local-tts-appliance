@@ -6,9 +6,11 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,14 +20,22 @@ import androidx.lifecycle.lifecycleScope
 import com.wearai.localtts.server.client.AudioHistoryStore
 import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.client.PlaybackDeliveryMode
+import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.model.ModelStorageManager
 import com.wearai.localtts.server.service.ThermalMemoryWatchdog
 import com.wearai.localtts.server.service.TtsForegroundService
+import com.wearai.localtts.server.voice.EngineVoiceCatalog
+import com.wearai.localtts.server.voice.VoiceCatalogManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,18 +44,31 @@ class MainActivity : ComponentActivity() {
     private lateinit var watchdog: ThermalMemoryWatchdog
     private lateinit var loopbackTester: LoopbackTtsTester
     private lateinit var modelStorageManager: ModelStorageManager
+    private lateinit var voiceCatalogManager: VoiceCatalogManager
     private var selfTestLog by mutableStateOf("")
     private var exportNotice by mutableStateOf("")
     private var modelCopyNotice by mutableStateOf("")
+
+    private val importWavLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            importReferenceWavFromUri(uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         watchdog = ThermalMemoryWatchdog(this)
         val historyStore = AudioHistoryStore(File(filesDir, "tts_history"))
         loopbackTester = LoopbackTtsTester(historyStore = historyStore)
-        val modelsRoot = getExternalFilesDir(null)?.let { File(it, "models") } ?: File(filesDir, "models")
-        modelsRoot.mkdirs()
+        val internalModelsRoot = File(filesDir, "models").apply { mkdirs() }
+        val externalModelsRoot = getExternalFilesDir(null)?.let { File(it, "models").apply { mkdirs() } }
+        val modelsRoot = externalModelsRoot ?: internalModelsRoot
+        val internalVoicesDir = File(filesDir, "voices").apply { mkdirs() }
+        val externalVoicesDir = getExternalFilesDir(null)?.let { File(it, "voices").apply { mkdirs() } }
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val prefsJson = Json { ignoreUnknownKeys = true }
         modelStorageManager = ModelStorageManager(
             modelsRootDir = modelsRoot,
             loadPersistedHfToken = { prefs.getString(KEY_HF_TOKEN, "").orEmpty() },
@@ -55,24 +78,58 @@ class MainActivity : ComponentActivity() {
                 }.apply()
             },
         )
+        voiceCatalogManager = VoiceCatalogManager(
+            modelsRootDirs = listOfNotNull(externalModelsRoot, internalModelsRoot).distinctBy { it.absolutePath },
+            voiceDirs = listOfNotNull(internalVoicesDir, externalVoicesDir).distinctBy { it.absolutePath },
+            primaryVoicesDir = internalVoicesDir,
+            loadPersistedSelections = {
+                val raw = prefs.getString(KEY_SELECTED_VOICES_JSON, "").orEmpty()
+                if (raw.isBlank()) {
+                    emptyMap()
+                } else {
+                    runCatching { prefsJson.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+                }
+            },
+            persistSelections = { map ->
+                prefs.edit().putString(KEY_SELECTED_VOICES_JSON, prefsJson.encodeToString(map)).apply()
+            },
+            loadPersistedIrodoriCaption = { prefs.getString(KEY_IRODORI_CAPTION, "").orEmpty() },
+            persistIrodoriCaption = { caption ->
+                prefs.edit().putString(KEY_IRODORI_CAPTION, caption).apply()
+            },
+            loadPersistedSeedVcRef = { prefs.getString(KEY_SEED_VC_REF_VOICE, "").orEmpty() },
+            persistSeedVcRef = { refId ->
+                prefs.edit().putString(KEY_SEED_VC_REF_VOICE, refId).apply()
+            },
+            hfTokenProvider = { modelStorageManager.state.value.savedHfToken },
+        )
+        refreshSystemTtsVoicesAsync()
 
         setContent {
             MaterialTheme {
                 val state by TtsForegroundService.state.collectAsState()
                 val testerState by loopbackTester.state.collectAsState()
                 val modelManagerState by modelStorageManager.state.collectAsState()
+                val voiceCatalogState by voiceCatalogManager.state.collectAsState()
                 ServerDashboardScreen(
                     state = state,
                     testerState = testerState,
                     modelManagerState = modelManagerState,
+                    voiceCatalogState = voiceCatalogState,
                     batteryOptIgnored = watchdog.isIgnoringBatteryOptimizations(),
                     onStartServer = { launchParams ->
-                        if (TtsForegroundService.tryBeginStarting(launchParams.engineId, launchParams.backend)) {
+                        val resolvedVoice = voiceCatalogManager.state.value.resolveSelection(launchParams.engineId)
+                        val enrichedParams = launchParams.copy(
+                            selectedVoiceId = resolvedVoice.voiceId,
+                            customVoicePrompt = voiceCatalogManager.state.value.irodoriCustomCaption,
+                            vcReferenceVoiceId = resolvedVoice.vcReferenceVoiceId,
+                        )
+                        if (TtsForegroundService.tryBeginStarting(enrichedParams.engineId, enrichedParams.backend)) {
                             val intent = Intent(this, TtsForegroundService::class.java).apply {
                                 action = TtsForegroundService.ACTION_START
                                 putExtra(
                                     TtsForegroundService.EXTRA_LAUNCH_PARAMS_JSON,
-                                    TtsForegroundService.encodeLaunchParams(launchParams),
+                                    TtsForegroundService.encodeLaunchParams(enrichedParams),
                                 )
                             }
                             runCatching { startForegroundService(intent) }
@@ -92,13 +149,85 @@ class MainActivity : ComponentActivity() {
                                 }
                         }
                     },
+                    onSelectVoice = { engineId, option ->
+                        if (engineId == PhononTtsEngine.ENGINE_ID && !option.isInstalled) {
+                            voiceCatalogManager.downloadPhononVoiceAsync(
+                                voice = option,
+                                selectOnSuccess = true,
+                            ) { installed ->
+                                TtsForegroundService.applyLiveVoice(
+                                    engineId = engineId,
+                                    voiceId = installed.id,
+                                    voiceFilePath = installed.filePath,
+                                )
+                            }
+                        } else {
+                            voiceCatalogManager.selectVoice(engineId, option.id)
+                            val resolved = voiceCatalogManager.state.value.resolveSelection(engineId)
+                            TtsForegroundService.applyLiveVoice(
+                                engineId = engineId,
+                                voiceId = resolved.voiceId,
+                                styleInstruct = resolved.styleInstruct,
+                                vcReferenceVoiceId = if (engineId == GoogleTtsSeedVcEngine.ENGINE_ID) {
+                                    resolved.vcReferenceVoiceId
+                                } else {
+                                    null
+                                },
+                                voiceFilePath = option.filePath,
+                            )
+                        }
+                    },
+                    onUpdateIrodoriCustomCaption = { caption ->
+                        voiceCatalogManager.updateIrodoriCustomCaption(caption)
+                        TtsForegroundService.applyLiveVoice(
+                            engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
+                            voiceId = EngineVoiceCatalog.IRODORI_CUSTOM_VOICE_ID,
+                            styleInstruct = caption,
+                        )
+                    },
+                    onSelectSeedVcRefVoice = { refId ->
+                        voiceCatalogManager.selectSeedVcReferenceVoice(refId)
+                        val guideVoiceId = voiceCatalogManager.state.value.selectedVoiceIdFor(
+                            GoogleTtsSeedVcEngine.ENGINE_ID,
+                        )
+                        TtsForegroundService.applyLiveVoice(
+                            engineId = GoogleTtsSeedVcEngine.ENGINE_ID,
+                            voiceId = guideVoiceId,
+                            vcReferenceVoiceId = refId,
+                        )
+                    },
+                    onDownloadAllJaPhononVoices = {
+                        voiceCatalogManager.downloadAllJapanesePhononVoicesAsync()
+                    },
+                    onFetchFullPhononCatalog = {
+                        voiceCatalogManager.fetchFullPhononCatalogAsync()
+                    },
+                    onImportReferenceWav = {
+                        importWavLauncher.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*"))
+                    },
+                    onRefreshVoices = {
+                        voiceCatalogManager.refreshAll()
+                        refreshSystemTtsVoicesAsync()
+                    },
                     onRunLoopbackTest = { wsUrl, text, deliveryMode ->
+                        val activeEngine = state.activeEngineId
+                        val resolvedVoice = voiceCatalogManager.state.value.resolveSelection(activeEngine)
+                        val voiceTag = resolvedVoice.displayLabel.take(24)
+                        val modeHint = buildString {
+                            append(state.launchParams.compactTag())
+                            if (voiceTag.isNotBlank()) {
+                                append("/")
+                                append(voiceTag)
+                            }
+                        }
                         loopbackTester.generateAndPlayAsync(
                             wsUrl = wsUrl,
                             text = text,
                             language = "ja",
-                            modeHint = state.launchParams.compactTag(),
+                            modeHint = modeHint,
                             deliveryMode = deliveryMode,
+                            voiceId = resolvedVoice.voiceId,
+                            styleInstruct = resolvedVoice.styleInstruct,
                         )
                     },
                     onCancelLoopbackTest = { loopbackTester.cancelPlaybackAsync() },
@@ -140,7 +269,10 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     exportNotice = exportNotice,
-                    onRefreshModels = { modelStorageManager.refreshAll() },
+                    onRefreshModels = {
+                        modelStorageManager.refreshAll()
+                        voiceCatalogManager.refreshAll()
+                    },
                     onStartModelDownload = { engineId, sourceUrl, hfToken ->
                         modelStorageManager.startDownload(engineId, sourceUrl, hfToken)
                     },
@@ -215,6 +347,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::voiceCatalogManager.isInitialized) {
+            voiceCatalogManager.release()
+        }
         if (::modelStorageManager.isInitialized) {
             modelStorageManager.release()
         }
@@ -222,6 +357,46 @@ class MainActivity : ComponentActivity() {
             loopbackTester.release()
         }
         super.onDestroy()
+    }
+
+    private fun refreshSystemTtsVoicesAsync() {
+        lifecycleScope.launch {
+            val voices = AndroidSystemTtsSource.enumerateSystemVoices(applicationContext)
+            if (::voiceCatalogManager.isInitialized) {
+                voiceCatalogManager.updateSystemTtsVoices(voices)
+            }
+        }
+    }
+
+    private fun importReferenceWavFromUri(uri: Uri) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val displayName = runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment ?: "reference_voice.wav"
+            val bytes = runCatching {
+                contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes == null) {
+                voiceCatalogManager.refreshAll(statusNotice = "エラー: WAVファイルを読み込めませんでした")
+                return@launch
+            }
+            voiceCatalogManager.importReferenceWav(displayName, bytes).onSuccess { imported ->
+                val activeId = TtsForegroundService.state.value.activeEngineId
+                if (activeId == GoogleTtsSeedVcEngine.ENGINE_ID) {
+                    voiceCatalogManager.selectSeedVcReferenceVoice(imported.id)
+                    val guideVoiceId = voiceCatalogManager.state.value.selectedVoiceIdFor(activeId)
+                    TtsForegroundService.applyLiveVoice(
+                        engineId = activeId,
+                        voiceId = guideVoiceId,
+                        vcReferenceVoiceId = imported.id,
+                    )
+                }
+            }.onFailure { err ->
+                voiceCatalogManager.refreshAll(statusNotice = "エラー: 参照WAVの追加失敗 (${err.message})")
+            }
+        }
     }
 
     private fun runLocalPlaybackSelfTest() {
@@ -241,12 +416,19 @@ class MainActivity : ComponentActivity() {
             var ttfa = -1L
 
             try {
+                val resolvedVoice = if (::voiceCatalogManager.isInitialized) {
+                    voiceCatalogManager.state.value.resolveSelection(engine.id)
+                } else {
+                    null
+                }
                 engine.synthesizeStream(
                     EngineSynthesisRequest(
                         uttId = "self-test-${System.currentTimeMillis()}",
                         segIndex = 0,
                         text = "今日は一月一日です。Galaxy S26 Ultra のローカル音声合成をテストしています。",
                         language = "ja",
+                        voiceId = resolvedVoice?.voiceId ?: "default",
+                        styleInstruct = resolvedVoice?.styleInstruct,
                     ),
                     AtomicBoolean(false),
                 ).collect { chunk ->
@@ -300,5 +482,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val PREFS_NAME = "local_tts_server_prefs"
         private const val KEY_HF_TOKEN = "hf_access_token"
+        private const val KEY_SELECTED_VOICES_JSON = "selected_voices_by_engine"
+        private const val KEY_IRODORI_CAPTION = "irodori_custom_caption"
+        private const val KEY_SEED_VC_REF_VOICE = "seed_vc_reference_voice_id"
     }
 }

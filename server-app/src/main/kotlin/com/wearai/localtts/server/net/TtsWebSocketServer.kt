@@ -14,6 +14,7 @@ import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.SynthesizeRequest
 import com.wearai.localtts.protocol.TtsJson
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.protocol.VoicesResponse
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.voice.VoiceProfileStore
@@ -67,6 +68,8 @@ class TtsWebSocketServer(
     private val engineProvider: () -> TtsEngine,
     private val voiceStore: VoiceProfileStore,
     private val telemetryProvider: () -> DeviceTelemetrySnapshot = { DeviceTelemetrySnapshot() },
+    private val voicesProvider: () -> List<VoiceInfo> = { voiceStore.listVoiceInfos() },
+    private val activeVoiceIdProvider: () -> String = { voiceStore.activeVoiceId },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeConnections = AtomicInteger(0)
@@ -147,7 +150,7 @@ class TtsWebSocketServer(
                     HealthResponse(
                         status = if (engine.isReady) "ok" else "initializing",
                         activeEngine = engine.id,
-                        activeVoiceId = voiceStore.activeVoiceId,
+                        activeVoiceId = activeVoiceIdProvider(),
                         sampleRate = engine.capabilities.nativeSampleRate,
                         thermalState = snap.thermalState,
                         memoryPssMb = snap.memoryPssMb,
@@ -160,8 +163,8 @@ class TtsWebSocketServer(
             get(TtsProtocolConstants.VOICES_PATH) {
                 call.respond(
                     VoicesResponse(
-                        activeVoiceId = voiceStore.activeVoiceId,
-                        voices = voiceStore.listVoiceInfos(),
+                        activeVoiceId = activeVoiceIdProvider(),
+                        voices = voicesProvider(),
                     ),
                 )
             }
@@ -189,7 +192,7 @@ class TtsWebSocketServer(
                     sendServerMessage(
                         ServerHello(
                             activeEngine = engine.id,
-                            availableVoices = voiceStore.listVoiceInfos(),
+                            availableVoices = voicesProvider(),
                             sampleRate = engine.capabilities.nativeSampleRate,
                             thermalState = snap.thermalState,
                         ),

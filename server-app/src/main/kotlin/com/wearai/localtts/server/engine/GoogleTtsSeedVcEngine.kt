@@ -3,6 +3,9 @@ package com.wearai.localtts.server.engine
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.wearai.localtts.server.voice.EngineVoiceCatalog
+import com.wearai.localtts.server.voice.EngineVoiceOption
+import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -794,6 +797,12 @@ class GoogleTtsSeedVcEngine(
     private var cachedV2Reference: CachedV2Reference? = null
 
     @Volatile
+    private var activeGuideVoiceName: String? = null
+
+    @Volatile
+    private var lastSelfRefGuideVoice: String? = null
+
+    @Volatile
     private var vcActive: Boolean = false
 
     @Volatile
@@ -807,6 +816,19 @@ class GoogleTtsSeedVcEngine(
 
     val runtimeDiagnostics: String
         get() = _runtimeDiagnostics
+
+    fun availableGuideVoices(): List<EngineVoiceOption> = guideTts.listAvailableVoices()
+
+    fun setGuideVoice(voiceName: String?) {
+        val normalized = normalizeGuideVoiceId(voiceName)
+        if (activeGuideVoiceName != normalized) {
+            activeGuideVoiceName = normalized
+            if (cachedV2Reference?.sourceLabel == "self-cached") {
+                cachedV2Reference = null
+                lastSelfRefGuideVoice = null
+            }
+        }
+    }
 
     override val capabilities: EngineCapabilities
         get() = EngineCapabilities(
@@ -823,6 +845,8 @@ class GoogleTtsSeedVcEngine(
     override suspend fun initialize(modelDir: File?, config: EngineRuntimeConfig) = withContext(Dispatchers.IO) {
         guideTts.initialize()
         runtimeConfig = config
+        activeGuideVoiceName = normalizeGuideVoiceId(config.defaultVoiceId)
+        lastSelfRefGuideVoice = null
         vcActive = false
         resolvedFiles = null
         melBasis = null
@@ -912,6 +936,11 @@ class GoogleTtsSeedVcEngine(
 
         val utteranceKey = "${request.uttId}_${request.segIndex}"
         val files = resolvedFiles
+        val effectiveGuideVoice = normalizeGuideVoiceId(request.voiceId) ?: activeGuideVoiceName
+        if (cachedV2Reference?.sourceLabel == "self-cached" && lastSelfRefGuideVoice != effectiveGuideVoice) {
+            cachedV2Reference = null
+            lastSelfRefGuideVoice = null
+        }
 
         if (!vcActive || files == null) {
             // Zero-disk-I/O immediate streaming passthrough from Android TTS onAudioAvailable()
@@ -920,7 +949,15 @@ class GoogleTtsSeedVcEngine(
             var activeSampleRate = DEFAULT_GUIDE_SAMPLE_RATE
             var chunkTargetBytes = (activeSampleRate * CHUNK_DURATION_MS / 1000) * 2
 
-            guideTts.synthesizeChunks(utteranceKey, request.text, request.language, cancelFlag)
+            guideTts.synthesizeChunks(
+                utteranceId = utteranceKey,
+                text = request.text,
+                languageTag = request.language,
+                cancelFlag = cancelFlag,
+                voiceName = effectiveGuideVoice,
+                speechRate = runtimeConfig.vcSpeechRate,
+                pitch = runtimeConfig.vcPitch,
+            )
                 .collect { guideChunk ->
                     if (cancelFlag.get()) return@collect
                     activeSampleRate = guideChunk.sampleRate
@@ -963,7 +1000,15 @@ class GoogleTtsSeedVcEngine(
         val guideStartNs = System.nanoTime()
         val guideBuffer = ByteArrayOutputStream()
         var guideSampleRate = DEFAULT_GUIDE_SAMPLE_RATE
-        guideTts.synthesizeChunks(utteranceKey, request.text, request.language, cancelFlag)
+        guideTts.synthesizeChunks(
+            utteranceId = utteranceKey,
+            text = request.text,
+            languageTag = request.language,
+            cancelFlag = cancelFlag,
+            voiceName = effectiveGuideVoice,
+            speechRate = runtimeConfig.vcSpeechRate,
+            pitch = runtimeConfig.vcPitch,
+        )
             .collect { guideChunk ->
                 if (cancelFlag.get()) return@collect
                 guideSampleRate = guideChunk.sampleRate
@@ -985,6 +1030,7 @@ class GoogleTtsSeedVcEngine(
                 guideMs = guideMs,
                 files = files,
                 segIndex = request.segIndex,
+                guideVoiceKey = effectiveGuideVoice,
                 cancelFlag = cancelFlag,
             )
             outSr = SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE
@@ -1080,6 +1126,7 @@ class GoogleTtsSeedVcEngine(
         guideMs: Long,
         files: ResolvedSeedVcModelFiles,
         segIndex: Int,
+        guideVoiceKey: String?,
         cancelFlag: AtomicBoolean,
     ): FloatArray {
         val basis = melBasis ?: SeedVcAudioFeatures.loadMelBasisOrDefault(files.melBasisNpy).also { melBasis = it }
@@ -1110,7 +1157,10 @@ class GoogleTtsSeedVcEngine(
             srcTokens = st,
             src16 = src16,
             maxPromptSec = runtimeConfig.vcMaxPromptSec.coerceIn(1.0f, 5.0f),
-        ).also { cachedV2Reference = it }
+        ).also {
+            cachedV2Reference = it
+            lastSelfRefGuideVoice = guideVoiceKey
+        }
         val refMs = (System.nanoTime() - tRef0) / 1_000_000L
         if (cancelFlag.get()) return FloatArray(0)
 
@@ -1323,11 +1373,26 @@ class GoogleTtsSeedVcEngine(
         vcActive = false
         cachedSpeakerEmbedding = null
         cachedV2Reference = null
+        activeGuideVoiceName = null
+        lastSelfRefGuideVoice = null
         resolvedFiles = null
         melBasis = null
         vcBackend.close()
         guideTts.release()
         _runtimeDiagnostics = "Released"
+    }
+
+    private fun normalizeGuideVoiceId(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (
+            trimmed.isEmpty() ||
+            trimmed.equals("default", ignoreCase = true) ||
+            trimmed.equals(EngineVoiceCatalog.AUTO_VOICE_ID, ignoreCase = true) ||
+            trimmed.equals(VoiceProfileStore.DEFAULT_MOCK_VOICE_ID, ignoreCase = true)
+        ) {
+            return null
+        }
+        return trimmed
     }
 
     companion object {

@@ -56,6 +56,10 @@ data class EngineRuntimeConfig(
     val phononLanguage: String = "ja",
     val phononTemperature: Float = 0.7f,
     val phononSpeed: Float = 1.0f,
+    // Voice / speaker selection (applied live without restart when supported)
+    val defaultVoiceId: String = "",
+    val defaultStyleInstruct: String = "",
+    val vcReferenceVoiceId: String = "",
 )
 
 /**
@@ -91,7 +95,21 @@ data class EngineLaunchParams(
     val phononSpeed: Float = 1.0f,
     // Qwen3 / Autoregressive LLM-TTS sampling
     val sampling: SamplingConfig = SamplingConfig(),
+    // Initial voice / speaker selection
+    val selectedVoiceId: String = "",
+    val customVoicePrompt: String = "",
+    val vcReferenceVoiceId: String = "",
 ) {
+    /**
+     * Returns a copy stripping live-switchable voice fields so changing a voice does not
+     * force a full neural model reload / server restart.
+     */
+    fun withoutVoiceSelection(): EngineLaunchParams = copy(
+        selectedVoiceId = "",
+        customVoicePrompt = "",
+        vcReferenceVoiceId = "",
+    )
+
     fun toRuntimeConfig(gpuCacheDir: File? = null): EngineRuntimeConfig = EngineRuntimeConfig(
         preferredBackend = backend,
         cpuThreads = cpuThreads.coerceIn(1, 12),
@@ -116,6 +134,9 @@ data class EngineLaunchParams(
         phononLanguage = phononLanguage,
         phononTemperature = phononTemperature.coerceIn(0.1f, 1.5f),
         phononSpeed = phononSpeed.coerceIn(0.5f, 1.8f),
+        defaultVoiceId = selectedVoiceId,
+        defaultStyleInstruct = customVoicePrompt,
+        vcReferenceVoiceId = vcReferenceVoiceId,
     )
 
     /**

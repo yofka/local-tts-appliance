@@ -1,6 +1,7 @@
 package com.wearai.localtts.server.engine
 
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -38,14 +39,23 @@ class MockPcmTtsEngine(
         private set
 
     @Volatile
-    private var activeVoiceId: String = "mock-baritone"
+    private var activeVoiceId: String = "mock_baritone"
 
     override suspend fun initialize(modelDir: File?, config: EngineRuntimeConfig) {
+        if (config.defaultVoiceId.isNotBlank()) {
+            activeVoiceId = config.defaultVoiceId
+        }
         isReady = true
     }
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) {
         activeVoiceId = profile.id
+    }
+
+    fun setActiveVoice(voiceId: String) {
+        if (voiceId.isNotBlank()) {
+            activeVoiceId = voiceId
+        }
     }
 
     override fun synthesizeStream(
@@ -64,9 +74,18 @@ class MockPcmTtsEngine(
         val totalAudioMs = (request.text.length * 90).coerceIn(320, 4_000)
         val totalChunks = ((totalAudioMs + chunkDurationMs - 1) / chunkDurationMs).coerceAtLeast(1)
         val samplesPerChunk = (sampleRate * chunkDurationMs) / 1000
-        val baseFreqHz = when {
-            request.language.equals("en", ignoreCase = true) -> 175.0
-            else -> 145.0
+        val effectiveVoice = request.voiceId
+            .takeIf { it.isNotBlank() && it != "default" && it != VoiceProfileStore.DEFAULT_MOCK_VOICE_ID }
+            ?: activeVoiceId
+        val baseFreqHz = when (effectiveVoice.lowercase()) {
+            "mock_alto" -> 220.0
+            "mock_soprano" -> 290.0
+            "mock_bass" -> 105.0
+            "mock_baritone" -> 145.0
+            else -> when {
+                request.language.equals("en", ignoreCase = true) -> 175.0
+                else -> 145.0
+            }
         }
 
         var sampleCursor = 0L

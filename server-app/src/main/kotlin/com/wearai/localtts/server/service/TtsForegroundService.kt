@@ -13,6 +13,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
@@ -20,11 +21,14 @@ import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.MockPcmTtsEngine
 import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.TtsEngine
+import com.wearai.localtts.server.engine.VoiceProfile
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
 import com.wearai.localtts.server.net.TtsWebSocketServer
+import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -108,8 +112,14 @@ class TtsForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeServiceRef = this
         watchdog = ThermalMemoryWatchdog(this)
-        voiceStore = VoiceProfileStore(File(filesDir, "voices").apply { mkdirs() })
+        val internalVoices = File(filesDir, "voices").apply { mkdirs() }
+        val externalVoices = getExternalFilesDir(null)?.let { File(it, "voices").apply { mkdirs() } }
+        voiceStore = VoiceProfileStore(
+            voicesDir = internalVoices,
+            extraVoicesDirs = listOfNotNull(externalVoices),
+        )
         engineRegistry = EngineRegistry(
             guideTtsFactory = { AndroidSystemTtsSource(applicationContext) },
             phononBackendFactory = { NativePhononRuntimeBackend(applicationContext) },
@@ -164,6 +174,9 @@ class TtsForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeServiceRef === this) {
+            activeServiceRef = null
+        }
         lifecycleJob?.cancel()
         telemetryJob?.cancel()
         telemetryJob = null
@@ -241,17 +254,20 @@ class TtsForegroundService : Service() {
                     ensureActive()
                     appendStartupLog("エンジン初期化完了: ${engine.id}")
                     voiceStore.scanDirectory()
-                    val voiceProfile = voiceStore.get("default")
-                    if (!engine.capabilities.requiresReferenceAudio || voiceProfile.referenceWavPath != null) {
-                        engine.loadVoiceProfile(voiceProfile)
-                    }
+                    applyInitialVoiceToEngine(engine, normalizedParams)
                     ensureActive()
+
+                    val resolvedActiveVoiceId = normalizedParams.selectedVoiceId
+                        .ifBlank { EngineVoiceCatalog.defaultVoiceIdFor(engine.id) }
+                        .ifBlank { voiceStore.activeVoiceId }
 
                     val server = TtsWebSocketServer(
                         port = port,
                         engineProvider = { engine },
                         voiceStore = voiceStore,
                         telemetryProvider = { watchdog.snapshot() },
+                        voicesProvider = { buildLiveVoiceInfos(engine, resolvedModelDir) },
+                        activeVoiceIdProvider = { _state.value.activeVoiceId },
                     )
                     server.start(wait = false)
 
@@ -282,7 +298,7 @@ class TtsForegroundService : Service() {
                         vcFilterEnabled = normalizedParams.vcFilterEnabled,
                         vcPreserveF0 = normalizedParams.vcPreserveF0,
                         launchParams = normalizedParams.copy(engineId = engine.id),
-                        activeVoiceId = voiceStore.activeVoiceId,
+                        activeVoiceId = resolvedActiveVoiceId,
                         telemetry = snap,
                         runtimeDiagnostics = diagnostics,
                         statusMessage = "稼働中 :$port (${normalizedParams.compactTag()})",
@@ -360,6 +376,123 @@ class TtsForegroundService : Service() {
                     runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                 }
+            }
+        }
+    }
+
+    private suspend fun applyInitialVoiceToEngine(
+        engine: TtsEngine,
+        params: EngineLaunchParams,
+    ) {
+        when (engine) {
+            is GoogleTtsSeedVcEngine -> {
+                engine.setGuideVoice(params.selectedVoiceId)
+                val refId = params.vcReferenceVoiceId.trim()
+                val refProfile = if (refId.isNotEmpty()) voiceStore.findOrNull(refId) else null
+                if (refProfile != null) {
+                    engine.loadVoiceProfile(refProfile)
+                }
+            }
+            is PhononTtsEngine -> {
+                if (params.selectedVoiceId.isNotBlank()) {
+                    engine.setActiveVoice(params.selectedVoiceId)
+                }
+            }
+            is IrodoriTtsOnnxEngine -> {
+                val caption = EngineVoiceCatalog.resolveIrodoriCaption(
+                    params.selectedVoiceId,
+                    params.customVoicePrompt,
+                )
+                engine.setActiveVoiceAndStyle(params.selectedVoiceId, caption)
+            }
+            is MockPcmTtsEngine -> {
+                if (params.selectedVoiceId.isNotBlank()) {
+                    engine.setActiveVoice(params.selectedVoiceId)
+                }
+            }
+            else -> {
+                val voiceProfile = params.selectedVoiceId.takeIf { it.isNotBlank() }
+                    ?.let { voiceStore.findOrNull(it) }
+                    ?: voiceStore.get("default")
+                if (!engine.capabilities.requiresReferenceAudio || voiceProfile.referenceWavPath != null) {
+                    engine.loadVoiceProfile(voiceProfile)
+                }
+            }
+        }
+    }
+
+    private fun buildLiveVoiceInfos(engine: TtsEngine, modelDir: File?): List<VoiceInfo> {
+        return when (engine) {
+            is GoogleTtsSeedVcEngine ->
+                EngineVoiceCatalog.buildGoogleTtsVoices(engine.availableGuideVoices()).map { it.toVoiceInfo() }
+            is PhononTtsEngine ->
+                EngineVoiceCatalog.buildPhononVoices(modelDir).map { it.toVoiceInfo() }
+            is IrodoriTtsOnnxEngine ->
+                EngineVoiceCatalog.IRODORI_CAPTION_VOICES.map { it.toVoiceInfo() }
+            is MockPcmTtsEngine ->
+                EngineVoiceCatalog.MOCK_VOICES.map { it.toVoiceInfo() }
+            else -> voiceStore.listVoiceInfos()
+        }
+    }
+
+    private fun applyLiveVoiceInternal(
+        engineId: String,
+        voiceId: String,
+        styleInstruct: String?,
+        vcReferenceVoiceId: String?,
+        voiceFilePath: String?,
+    ) {
+        serviceScope.launch {
+            val engine = activeEngine ?: return@launch
+            if (!engine.isReady || engine.id != engineId) return@launch
+            runCatching {
+                voiceStore.scanDirectory()
+                when (engine) {
+                    is GoogleTtsSeedVcEngine -> {
+                        engine.setGuideVoice(voiceId)
+                        if (vcReferenceVoiceId != null) {
+                            val refProfile = if (vcReferenceVoiceId.isBlank()) {
+                                VoiceProfile(
+                                    id = "self",
+                                    displayName = "Self",
+                                    language = "ja",
+                                    referenceWavPath = null,
+                                )
+                            } else {
+                                voiceStore.findOrNull(vcReferenceVoiceId)
+                            }
+                            if (refProfile != null) {
+                                engine.loadVoiceProfile(refProfile)
+                            }
+                        }
+                    }
+                    is PhononTtsEngine -> {
+                        val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
+                        engine.setActiveVoice(voiceId, file)
+                    }
+                    is IrodoriTtsOnnxEngine -> {
+                        engine.setActiveVoiceAndStyle(voiceId, styleInstruct)
+                    }
+                    is MockPcmTtsEngine -> {
+                        engine.setActiveVoice(voiceId)
+                    }
+                    else -> {
+                        val profile = voiceStore.findOrNull(voiceId)
+                        if (profile != null) {
+                            engine.loadVoiceProfile(profile)
+                        }
+                    }
+                }
+                val latestDiag = when (engine) {
+                    is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                    is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+                    is PhononTtsEngine -> engine.runtimeDiagnostics
+                    else -> _state.value.runtimeDiagnostics
+                }
+                _state.value = _state.value.copy(
+                    activeVoiceId = voiceId.ifBlank { EngineVoiceCatalog.defaultVoiceIdFor(engine.id) },
+                    runtimeDiagnostics = latestDiag,
+                )
             }
         }
     }
@@ -452,7 +585,29 @@ class TtsForegroundService : Service() {
         @Volatile
         private var liveEngineRef: TtsEngine? = null
 
+        @Volatile
+        private var activeServiceRef: TtsForegroundService? = null
+
         fun currentLiveEngine(): TtsEngine? = liveEngineRef
+
+        /**
+         * Updates the active voice on a currently running engine without restarting the server.
+         */
+        fun applyLiveVoice(
+            engineId: String,
+            voiceId: String,
+            styleInstruct: String? = null,
+            vcReferenceVoiceId: String? = null,
+            voiceFilePath: String? = null,
+        ) {
+            activeServiceRef?.applyLiveVoiceInternal(
+                engineId = engineId,
+                voiceId = voiceId,
+                styleInstruct = styleInstruct,
+                vcReferenceVoiceId = vcReferenceVoiceId,
+                voiceFilePath = voiceFilePath,
+            )
+        }
 
         private val _state = MutableStateFlow(ServerUiState())
         val state: StateFlow<ServerUiState> = _state.asStateFlow()

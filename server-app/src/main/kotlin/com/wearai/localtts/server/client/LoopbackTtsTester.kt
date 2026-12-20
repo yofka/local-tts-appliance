@@ -274,6 +274,8 @@ class LoopbackTtsTester(
         language: String = "ja",
         modeHint: String = "",
         deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
+        voiceId: String = "default",
+        styleInstruct: String? = null,
     ): Job {
         recordedPlayer.stop()
         activeJob?.cancel()
@@ -284,6 +286,8 @@ class LoopbackTtsTester(
                 language = language,
                 modeHint = modeHint,
                 deliveryMode = deliveryMode,
+                voiceId = voiceId,
+                styleInstruct = styleInstruct,
             )
         }
         activeJob = job
@@ -296,6 +300,8 @@ class LoopbackTtsTester(
         language: String = "ja",
         modeHint: String = "",
         deliveryMode: PlaybackDeliveryMode = PlaybackDeliveryMode.STREAMING,
+        voiceId: String = "default",
+        styleInstruct: String? = null,
     ): TtsTestRunRecord {
         val trimmedUrl = wsUrl.trim()
         val trimmedText = text.trim()
@@ -360,6 +366,8 @@ class LoopbackTtsTester(
                 text = trimmedText,
                 uttId = uttId,
                 language = language,
+                voiceId = voiceId,
+                styleInstruct = styleInstruct,
             )
             val genCompleteMs = ((System.nanoTime() - t0Ns) / 1_000_000L).coerceAtLeast(0L)
             val firstRx = timingSink.firstAudioRxTimeNs().takeIf { it >= 0L }?.let {

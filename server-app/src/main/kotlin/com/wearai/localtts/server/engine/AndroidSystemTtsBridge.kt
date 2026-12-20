@@ -6,6 +6,10 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import com.wearai.localtts.server.voice.EngineVoiceCatalog
+import com.wearai.localtts.server.voice.EngineVoiceOption
+import com.wearai.localtts.server.voice.VoiceSourceKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -32,12 +36,24 @@ data class GuideAudioChunk(
 interface GuideTtsSource {
     val engineInfo: String
     suspend fun initialize()
+    fun listAvailableVoices(): List<EngineVoiceOption> = emptyList()
+
     fun synthesizeChunks(
         utteranceId: String,
         text: String,
         languageTag: String,
         cancelFlag: AtomicBoolean,
     ): Flow<GuideAudioChunk>
+
+    fun synthesizeChunks(
+        utteranceId: String,
+        text: String,
+        languageTag: String,
+        cancelFlag: AtomicBoolean,
+        voiceName: String?,
+        speechRate: Float = 1.0f,
+        pitch: Float = 1.0f,
+    ): Flow<GuideAudioChunk> = synthesizeChunks(utteranceId, text, languageTag, cancelFlag)
 
     suspend fun release()
 }
@@ -156,11 +172,34 @@ class AndroidSystemTtsSource(
         }
     }
 
+    override fun listAvailableVoices(): List<EngineVoiceOption> {
+        val instance = tts ?: return emptyList()
+        return extractVoiceOptions(instance)
+    }
+
     override fun synthesizeChunks(
         utteranceId: String,
         text: String,
         languageTag: String,
         cancelFlag: AtomicBoolean,
+    ): Flow<GuideAudioChunk> = synthesizeChunks(
+        utteranceId = utteranceId,
+        text = text,
+        languageTag = languageTag,
+        cancelFlag = cancelFlag,
+        voiceName = null,
+        speechRate = 1.0f,
+        pitch = 1.0f,
+    )
+
+    override fun synthesizeChunks(
+        utteranceId: String,
+        text: String,
+        languageTag: String,
+        cancelFlag: AtomicBoolean,
+        voiceName: String?,
+        speechRate: Float,
+        pitch: Float,
     ): Flow<GuideAudioChunk> = callbackFlow {
         val instance = checkNotNull(tts) { "AndroidSystemTtsSource is not initialized" }
         if (cancelFlag.get()) {
@@ -195,12 +234,17 @@ class AndroidSystemTtsSource(
                     close()
                     return@withLock
                 }
-                selectOfflineLocaleVoice(instance, languageTag)
+                instance.setSpeechRate(speechRate.coerceIn(0.5f, 2.0f))
+                instance.setPitch(pitch.coerceIn(0.5f, 2.0f))
+                val useNetworkVoice = selectVoice(instance, languageTag, voiceName)
                 captures[utteranceId] = capture
 
                 val params = Bundle().apply {
                     putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
-                    putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false")
+                    putString(
+                        TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS,
+                        if (useNetworkVoice) "true" else "false",
+                    )
                 }
 
                 val rc = if (devNullPfd != null) {
@@ -240,12 +284,28 @@ class AndroidSystemTtsSource(
         }
     }
 
-    private fun selectOfflineLocaleVoice(instance: TextToSpeech, languageTag: String) {
+    private fun selectVoice(
+        instance: TextToSpeech,
+        languageTag: String,
+        preferredVoiceName: String?,
+    ): Boolean {
+        val voices = runCatching { instance.voices }.getOrNull().orEmpty()
+        val trimmedVoice = preferredVoiceName?.trim().orEmpty()
+        if (
+            trimmedVoice.isNotEmpty() &&
+            !trimmedVoice.equals("default", ignoreCase = true) &&
+            !trimmedVoice.equals(EngineVoiceCatalog.AUTO_VOICE_ID, ignoreCase = true)
+        ) {
+            val matched = voices.firstOrNull { it.name.equals(trimmedVoice, ignoreCase = true) }
+            if (matched != null) {
+                instance.voice = matched
+                return matched.isNetworkConnectionRequired
+            }
+        }
         val locale = when (languageTag.lowercase(Locale.ROOT)) {
             "en", "en-us", "english" -> Locale.US
             else -> Locale.JAPAN
         }
-        val voices = runCatching { instance.voices }.getOrNull().orEmpty()
         val offlineVoice = voices
             .filter { v ->
                 v.locale?.language.equals(locale.language, ignoreCase = true) && !v.isNetworkConnectionRequired
@@ -256,6 +316,7 @@ class AndroidSystemTtsSource(
         } else {
             instance.language = locale
         }
+        return false
     }
 
     override suspend fun release() = withContext(Dispatchers.Main.immediate) {
@@ -267,5 +328,62 @@ class AndroidSystemTtsSource(
             runCatching { instance.shutdown() }
         }
         _engineInfo = "AndroidDefaultTTS(released)"
+    }
+
+    companion object {
+        internal fun toEngineVoiceOption(voice: Voice): EngineVoiceOption {
+            val localeTag = voice.locale?.toLanguageTag().orEmpty()
+            val lang = voice.locale?.language?.lowercase(Locale.ROOT).orEmpty().ifBlank { "ja" }
+            val isNetwork = voice.isNetworkConnectionRequired
+            val qualityLabel = when {
+                voice.quality >= Voice.QUALITY_VERY_HIGH -> "最高音質"
+                voice.quality >= Voice.QUALITY_HIGH -> "高音質"
+                voice.quality >= Voice.QUALITY_NORMAL -> "標準"
+                else -> "軽量"
+            }
+            return EngineVoiceOption(
+                id = voice.name,
+                displayName = EngineVoiceCatalog.formatAndroidVoiceDisplayName(
+                    voiceName = voice.name,
+                    localeTag = localeTag,
+                    isNetwork = isNetwork,
+                ),
+                language = lang,
+                locale = localeTag,
+                description = "${voice.name} ($localeTag / $qualityLabel / ${if (isNetwork) "ネットワーク" else "オフライン"})",
+                kind = VoiceSourceKind.SYSTEM_TTS,
+                isInstalled = true,
+                isOffline = !isNetwork,
+            )
+        }
+
+        internal fun extractVoiceOptions(instance: TextToSpeech): List<EngineVoiceOption> {
+            val voices = runCatching { instance.voices }.getOrNull().orEmpty()
+            return voices
+                .filter { v -> v.name.isNotBlank() && !v.features.orEmpty().contains("notInstalled") }
+                .map { toEngineVoiceOption(it) }
+        }
+
+        /**
+         * Enumerates all installed voices from Android's default TextToSpeech engine
+         * so the UI can display every Google/system voice before starting the server.
+         */
+        suspend fun enumerateSystemVoices(context: Context): List<EngineVoiceOption> =
+            withContext(Dispatchers.Main.immediate) {
+                val ready = CompletableDeferred<Int>()
+                lateinit var instance: TextToSpeech
+                instance = TextToSpeech(context.applicationContext) { status ->
+                    ready.complete(status)
+                }
+                try {
+                    val status = ready.await()
+                    if (status != TextToSpeech.SUCCESS) return@withContext emptyList()
+                    extractVoiceOptions(instance)
+                } catch (_: Throwable) {
+                    emptyList()
+                } finally {
+                    runCatching { instance.shutdown() }
+                }
+            }
     }
 }

@@ -4,6 +4,8 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import com.wearai.localtts.server.voice.EngineVoiceCatalog
+import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -943,6 +945,15 @@ class IrodoriTtsOnnxEngine(
     private var autoSessionSpeaker: IrodoriSpeakerEncoding? = null
 
     @Volatile
+    private var autoSessionSpeakerKey: String? = null
+
+    @Volatile
+    private var activeVoicePresetId: String = EngineVoiceCatalog.IRODORI_AUTO_VOICE_ID
+
+    @Volatile
+    private var activeStyleCaption: String? = null
+
+    @Volatile
     private var cachedVoiceId: String? = null
 
     @Volatile
@@ -953,6 +964,21 @@ class IrodoriTtsOnnxEngine(
 
     val runtimeDiagnostics: String
         get() = backend.diagnostics
+
+    fun setActiveVoiceAndStyle(voiceId: String?, styleInstruct: String?) {
+        val nextVoice = voiceId?.trim()?.takeIf {
+            it.isNotEmpty() && it != "default" && it != VoiceProfileStore.DEFAULT_MOCK_VOICE_ID
+        } ?: EngineVoiceCatalog.IRODORI_AUTO_VOICE_ID
+        val nextCaption = styleInstruct?.trim()?.takeIf { it.isNotEmpty() }
+            ?: EngineVoiceCatalog.resolveIrodoriCaption(nextVoice, "")
+        val nextKey = "$nextVoice|${nextCaption.orEmpty()}"
+        if (autoSessionSpeakerKey != nextKey) {
+            autoSessionSpeaker = null
+            autoSessionSpeakerKey = nextKey
+        }
+        activeVoicePresetId = nextVoice
+        activeStyleCaption = nextCaption
+    }
 
     override val capabilities: EngineCapabilities
         get() = EngineCapabilities(
@@ -990,14 +1016,17 @@ class IrodoriTtsOnnxEngine(
             HuggingFaceUnigramTokenizer.fromFile(tokFile)
         }
         autoSessionSpeaker = null
+        autoSessionSpeakerKey = null
         resolvedFiles = files
         runtimeConfig = config
+        setActiveVoiceAndStyle(config.defaultVoiceId, config.defaultStyleInstruct)
         initialized = true
     }
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
         check(initialized) { "$ENGINE_ID must be initialized before loading a voice profile" }
         autoSessionSpeaker = null
+        autoSessionSpeakerKey = null
         val refWav = profile.referenceWavPath
         if (refWav == null || !refWav.isFile) {
             cachedSpeakerLatent = null
@@ -1020,9 +1049,23 @@ class IrodoriTtsOnnxEngine(
 
         if (cancelFlag.get()) return@flow
 
+        val effectiveVoiceId = request.voiceId.trim().takeIf {
+            it.isNotEmpty() && it != "default" && it != VoiceProfileStore.DEFAULT_MOCK_VOICE_ID
+        } ?: activeVoicePresetId
+        val styleCaption = request.styleInstruct?.trim()?.takeIf { it.isNotEmpty() }
+            ?: EngineVoiceCatalog.resolveIrodoriCaption(effectiveVoiceId, activeStyleCaption.orEmpty())
+            ?: activeStyleCaption?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ""
+
+        val speakerKey = "$effectiveVoiceId|$styleCaption"
+        if (autoSessionSpeakerKey != speakerKey) {
+            autoSessionSpeaker = null
+            autoSessionSpeakerKey = speakerKey
+        }
+
         val preparedText = prepareInputText(
             rawText = request.text,
-            styleInstruct = request.styleInstruct,
+            styleInstruct = styleCaption.ifEmpty { null },
             enableNormalization = runtimeConfig.enableJapaneseNormalization,
             supportsV5Tags = manifest.modelVersion.contains("v5", ignoreCase = true),
         )
@@ -1037,7 +1080,6 @@ class IrodoriTtsOnnxEngine(
         val textEncoding = backend.encodeTextRich(tokenIds, attentionMask)
         if (cancelFlag.get()) return@flow
 
-        val styleCaption = request.styleInstruct?.trim().orEmpty()
         val captionEncoding = if (
             manifest.hasCaption &&
             styleCaption.isNotEmpty() &&
@@ -1077,7 +1119,14 @@ class IrodoriTtsOnnxEngine(
 
         val latentDim = manifest.latentDim
         val latentSize = frames * latentDim
-        val latents = sampleGaussian(latentSize, randomSeed + request.segIndex)
+        val voiceSeedOffset = if (
+            effectiveVoiceId == EngineVoiceCatalog.IRODORI_AUTO_VOICE_ID && styleCaption.isEmpty()
+        ) {
+            0L
+        } else {
+            (speakerKey.hashCode().toLong() and 0x7FFF_FFFFL) * 31L
+        }
+        val latents = sampleGaussian(latentSize, randomSeed + voiceSeedOffset + request.segIndex)
 
         if (files.samplerType == IrodoriSamplerType.PDD) {
             // DeNA Parallel Decoding Distillation (PDD): cosine time grid + per-step multi-head velocity
@@ -1256,6 +1305,9 @@ class IrodoriTtsOnnxEngine(
         initialized = false
         cachedSpeakerLatent = null
         autoSessionSpeaker = null
+        autoSessionSpeakerKey = null
+        activeVoicePresetId = EngineVoiceCatalog.IRODORI_AUTO_VOICE_ID
+        activeStyleCaption = null
         cachedVoiceId = null
         resolvedFiles = null
         tokenizer = null

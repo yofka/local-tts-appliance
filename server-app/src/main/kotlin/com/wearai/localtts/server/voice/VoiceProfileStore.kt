@@ -10,6 +10,7 @@ import java.io.File
  */
 class VoiceProfileStore(
     private val voicesDir: File,
+    private val extraVoicesDirs: List<File> = emptyList(),
 ) {
     private val profiles = linkedMapOf<String, VoiceProfile>()
 
@@ -28,38 +29,68 @@ class VoiceProfileStore(
     }
 
     fun scanDirectory() {
-        if (!voicesDir.exists()) return
-        voicesDir.listFiles { f -> f.isFile && f.extension.equals("wav", ignoreCase = true) }
-            ?.sortedBy { it.name }
-            ?.forEach { wav ->
-                val id = wav.nameWithoutExtension
-                val transcriptFile = File(voicesDir, "$id.txt")
-                profiles[id] = VoiceProfile(
-                    id = id,
-                    displayName = id.replace('_', ' ').replaceFirstChar { it.uppercase() },
-                    language = "multilingual",
-                    referenceWavPath = wav,
-                    referenceTranscript = if (transcriptFile.isFile) transcriptFile.readText().trim() else null,
-                )
+        val dirs = buildList {
+            add(voicesDir)
+            extraVoicesDirs.forEach { d ->
+                if (d.absolutePath != voicesDir.absolutePath) add(d)
             }
+        }
+        val discovered = linkedMapOf<String, VoiceProfile>()
+        discovered[DEFAULT_MOCK_VOICE_ID] = VoiceProfile(
+            id = DEFAULT_MOCK_VOICE_ID,
+            displayName = "Default Warm Baritone (Built-in)",
+            language = "multilingual",
+            referenceWavPath = null,
+        )
+        dirs.forEach { dir ->
+            if (!dir.exists()) return@forEach
+            dir.listFiles { f -> f.isFile && f.extension.equals("wav", ignoreCase = true) }
+                ?.sortedBy { it.name }
+                ?.forEach { wav ->
+                    val id = wav.nameWithoutExtension
+                    if (!discovered.containsKey(id)) {
+                        val transcriptFile = File(dir, "$id.txt")
+                        discovered[id] = VoiceProfile(
+                            id = id,
+                            displayName = id.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                            language = "multilingual",
+                            referenceWavPath = wav,
+                            referenceTranscript = if (transcriptFile.isFile) transcriptFile.readText().trim() else null,
+                        )
+                    }
+                }
+        }
+        synchronized(profiles) {
+            profiles.clear()
+            profiles.putAll(discovered)
+            if (!profiles.containsKey(activeVoiceId)) {
+                activeVoiceId = DEFAULT_MOCK_VOICE_ID
+            }
+        }
     }
 
-    fun listProfiles(): List<VoiceProfile> = profiles.values.toList()
+    fun listProfiles(): List<VoiceProfile> = synchronized(profiles) { profiles.values.toList() }
 
-    fun listVoiceInfos(): List<VoiceInfo> = profiles.values.map { it.toVoiceInfo(ready = true) }
+    fun listVoiceInfos(): List<VoiceInfo> = synchronized(profiles) {
+        profiles.values.map { it.toVoiceInfo(ready = true) }
+    }
 
-    fun get(voiceId: String): VoiceProfile {
+    fun get(voiceId: String): VoiceProfile = synchronized(profiles) {
         if (voiceId == "default") {
             return profiles[activeVoiceId] ?: profiles.values.first()
         }
-        return profiles[voiceId] ?: profiles[activeVoiceId] ?: profiles.values.first()
+        profiles[voiceId] ?: profiles[activeVoiceId] ?: profiles.values.first()
     }
 
-    fun setActive(voiceId: String): VoiceProfile {
+    fun findOrNull(voiceId: String): VoiceProfile? = synchronized(profiles) {
+        profiles[voiceId]
+    }
+
+    fun setActive(voiceId: String): VoiceProfile = synchronized(profiles) {
         val profile = profiles[voiceId]
             ?: throw IllegalArgumentException("Unknown voice profile '$voiceId'")
         activeVoiceId = profile.id
-        return profile
+        profile
     }
 
     companion object {

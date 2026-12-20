@@ -1,6 +1,7 @@
 package com.wearai.localtts.server.engine
 
 import android.content.Context
+import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -68,6 +69,7 @@ interface PhononRuntimeBackend {
 
     fun configure(cpuThreads: Int, temperature: Float) {}
     fun load(modelDir: File, language: String, preferredBackend: EngineBackend)
+    fun listVoices(): List<String> = emptyList()
     fun registerVoice(voiceId: String, voiceFile: File)
     fun speakStream(text: String, language: String, voiceId: String?, onFloatChunk: (FloatArray) -> Boolean)
     fun close()
@@ -176,6 +178,16 @@ class NativePhononRuntimeBackend(
         _diagnostics = "Phonon=CPU_Q8(ptts_ffi,t=$configuredCpuThreads)$fallbackNote | ${_sampleRate}Hz$voiceInfo | dir=${modelDir.name}"
     }
 
+    override fun listVoices(): List<String> {
+        val handle = nativeHandle
+        if (handle == 0L || !PhononNativeBridge.isNativeLoaded) return emptyList()
+        return runCatching { PhononNativeBridge.nativeVoices(handle) }
+            .getOrDefault("")
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
     override fun registerVoice(voiceId: String, voiceFile: File) {
         val handle = nativeHandle
         if (handle != 0L && voiceFile.isFile) {
@@ -252,13 +264,33 @@ class PhononTtsEngine(
     private var activeVoiceName: String? = null
 
     @Volatile
+    private var loadedModelDir: File? = null
+
+    @Volatile
     private var runtimeConfig: EngineRuntimeConfig = EngineRuntimeConfig()
 
     val activeExecutionMode: PhononExecutionMode
         get() = backend.activeMode
 
     val runtimeDiagnostics: String
-        get() = "${backend.diagnostics} | lang=${runtimeConfig.phononLanguage} | temp=${"%.2f".format(runtimeConfig.phononTemperature)} | speed=${"%.2fx".format(runtimeConfig.phononSpeed)}"
+        get() = "${backend.diagnostics} | voice=${activeVoiceName ?: "default"} | lang=${runtimeConfig.phononLanguage} | temp=${"%.2f".format(runtimeConfig.phononTemperature)} | speed=${"%.2fx".format(runtimeConfig.phononSpeed)}"
+
+    fun availableVoices(): List<String> = backend.listVoices()
+
+    fun setActiveVoice(voiceId: String?, voiceFile: File? = null) {
+        val normalized = normalizeVoiceId(voiceId)
+        if (normalized == null) {
+            activeVoiceName = if ("default" in backend.listVoices()) "default" else null
+            return
+        }
+        if (voiceFile != null && voiceFile.isFile && voiceFile.extension.equals("safetensors", ignoreCase = true)) {
+            backend.registerVoice(normalized, voiceFile)
+            activeVoiceName = normalized
+            return
+        }
+        ensureVoiceRegistered(normalized)
+        activeVoiceName = normalized
+    }
 
     override val capabilities: EngineCapabilities
         get() = EngineCapabilities(
@@ -280,6 +312,7 @@ class PhononTtsEngine(
         validateModelDir(dir)
 
         runtimeConfig = config
+        loadedModelDir = dir
         backend.configure(
             cpuThreads = config.cpuThreads,
             temperature = config.phononTemperature,
@@ -290,6 +323,9 @@ class PhononTtsEngine(
             preferredBackend = config.preferredBackend,
         )
         initialized = true
+        if (config.defaultVoiceId.isNotBlank()) {
+            setActiveVoice(config.defaultVoiceId)
+        }
     }
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
@@ -300,7 +336,16 @@ class PhononTtsEngine(
             backend.registerVoice(profile.id, voiceFile)
             activeVoiceName = profile.id
         } else {
-            activeVoiceName = null
+            val normalized = normalizeVoiceId(profile.id)
+            if (normalized != null) {
+                if (ensureVoiceRegistered(normalized) || normalized in backend.listVoices()) {
+                    activeVoiceName = normalized
+                } else {
+                    activeVoiceName = null
+                }
+            } else {
+                activeVoiceName = null
+            }
         }
     }
 
@@ -327,13 +372,21 @@ class PhononTtsEngine(
         val sr = backend.sampleRate
         var seqNo = 0
         var anyNonSilent = false
+        val requestedVoice = normalizeVoiceId(request.voiceId)
+        val effectiveVoice = when {
+            requestedVoice != null -> {
+                ensureVoiceRegistered(requestedVoice)
+                requestedVoice
+            }
+            else -> activeVoiceName
+        }
 
         withContext(Dispatchers.Default) {
             try {
                 backend.speakStream(
                     text = textToSpeak,
                     language = lang,
-                    voiceId = activeVoiceName,
+                    voiceId = effectiveVoice,
                 ) { floatFrame ->
                     if (cancelFlag.get()) return@speakStream false
                     if (floatFrame.isEmpty()) return@speakStream true
@@ -378,7 +431,29 @@ class PhononTtsEngine(
     override suspend fun release() = withContext(Dispatchers.IO) {
         initialized = false
         activeVoiceName = null
+        loadedModelDir = null
         backend.close()
+    }
+
+    private fun normalizeVoiceId(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.equals(VoiceProfileStore.DEFAULT_MOCK_VOICE_ID, ignoreCase = true)) {
+            return null
+        }
+        return trimmed
+    }
+
+    private fun ensureVoiceRegistered(voiceId: String): Boolean {
+        if (voiceId in backend.listVoices()) return true
+        val dir = loadedModelDir ?: return false
+        val candidates = listOf(
+            File(dir, "voices/$voiceId.safetensors"),
+            File(dir, "embeddings/$voiceId.safetensors"),
+            File(dir, "$voiceId.safetensors"),
+        )
+        val found = candidates.firstOrNull { it.isFile } ?: return false
+        backend.registerVoice(voiceId, found)
+        return true
     }
 
     companion object {

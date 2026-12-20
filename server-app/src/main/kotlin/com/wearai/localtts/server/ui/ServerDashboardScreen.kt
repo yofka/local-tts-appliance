@@ -59,6 +59,8 @@ import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ServerUiState
+import com.wearai.localtts.server.voice.EngineVoiceOption
+import com.wearai.localtts.server.voice.VoiceCatalogUiState
 
 private enum class DashboardTab { DASHBOARD, AUDIO_LIST, TIMELINE, MODELS }
 
@@ -106,9 +108,17 @@ fun ServerDashboardScreen(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
     modelManagerState: ModelManagerUiState = ModelManagerUiState(),
+    voiceCatalogState: VoiceCatalogUiState = VoiceCatalogUiState(),
     batteryOptIgnored: Boolean,
     onStartServer: (EngineLaunchParams) -> Unit,
     onStopServer: () -> Unit,
+    onSelectVoice: (engineId: String, option: EngineVoiceOption) -> Unit = { _, _ -> },
+    onUpdateIrodoriCustomCaption: (String) -> Unit = {},
+    onSelectSeedVcRefVoice: (String) -> Unit = {},
+    onDownloadAllJaPhononVoices: () -> Unit = {},
+    onFetchFullPhononCatalog: () -> Unit = {},
+    onImportReferenceWav: () -> Unit = {},
+    onRefreshVoices: () -> Unit = {},
     onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
     onCancelLoopbackTest: () -> Unit,
     onClearLoopbackHistory: (keepFavorites: Boolean) -> Unit,
@@ -152,7 +162,8 @@ fun ServerDashboardScreen(
     var testTextInput by remember { mutableStateOf(LoopbackTtsTester.PRESET_UTTERANCES[1].text) }
     var deliveryMode by remember(testerState.deliveryMode) { mutableStateOf(testerState.deliveryMode) }
 
-    val configChanged = state.isRunning && draftParams != state.launchParams
+    val configChanged = state.isRunning &&
+        draftParams.withoutVoiceSelection() != state.launchParams.withoutVoiceSelection()
     val audioCount = testerState.history.size
     val timelineCount = testerState.history.count { it.timeline != null }
 
@@ -298,6 +309,7 @@ fun ServerDashboardScreen(
                     DashboardGeneratorPane(
                         state = state,
                         testerState = testerState,
+                        voiceCatalogState = voiceCatalogState,
                         batteryOptIgnored = batteryOptIgnored,
                         draftParams = draftParams,
                         onDraftParamsChange = { draftParams = it },
@@ -310,6 +322,13 @@ fun ServerDashboardScreen(
                         onDeliveryModeChange = { deliveryMode = it },
                         onStartServer = onStartServer,
                         onStopServer = onStopServer,
+                        onSelectVoice = onSelectVoice,
+                        onUpdateIrodoriCustomCaption = onUpdateIrodoriCustomCaption,
+                        onSelectSeedVcRefVoice = onSelectSeedVcRefVoice,
+                        onDownloadAllJaPhononVoices = onDownloadAllJaPhononVoices,
+                        onFetchFullPhononCatalog = onFetchFullPhononCatalog,
+                        onImportReferenceWav = onImportReferenceWav,
+                        onRefreshVoices = onRefreshVoices,
                         onRunLoopbackTest = onRunLoopbackTest,
                         onCancelLoopbackTest = onCancelLoopbackTest,
                         onClearLoopbackHistory = onClearLoopbackHistory,
@@ -475,6 +494,7 @@ fun ServerDashboardScreen(
             DashboardGeneratorPane(
                 state = state,
                 testerState = testerState,
+                voiceCatalogState = voiceCatalogState,
                 batteryOptIgnored = batteryOptIgnored,
                 draftParams = draftParams,
                 onDraftParamsChange = { draftParams = it },
@@ -487,6 +507,13 @@ fun ServerDashboardScreen(
                 onDeliveryModeChange = { deliveryMode = it },
                 onStartServer = onStartServer,
                 onStopServer = onStopServer,
+                onSelectVoice = onSelectVoice,
+                onUpdateIrodoriCustomCaption = onUpdateIrodoriCustomCaption,
+                onSelectSeedVcRefVoice = onSelectSeedVcRefVoice,
+                onDownloadAllJaPhononVoices = onDownloadAllJaPhononVoices,
+                onFetchFullPhononCatalog = onFetchFullPhononCatalog,
+                onImportReferenceWav = onImportReferenceWav,
+                onRefreshVoices = onRefreshVoices,
                 onRunLoopbackTest = onRunLoopbackTest,
                 onCancelLoopbackTest = onCancelLoopbackTest,
                 onClearLoopbackHistory = onClearLoopbackHistory,
@@ -513,6 +540,7 @@ fun ServerDashboardScreen(
 private fun DashboardGeneratorPane(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
+    voiceCatalogState: VoiceCatalogUiState,
     batteryOptIgnored: Boolean,
     draftParams: EngineLaunchParams,
     onDraftParamsChange: (EngineLaunchParams) -> Unit,
@@ -525,6 +553,13 @@ private fun DashboardGeneratorPane(
     onDeliveryModeChange: (PlaybackDeliveryMode) -> Unit,
     onStartServer: (EngineLaunchParams) -> Unit,
     onStopServer: () -> Unit,
+    onSelectVoice: (engineId: String, option: EngineVoiceOption) -> Unit,
+    onUpdateIrodoriCustomCaption: (String) -> Unit,
+    onSelectSeedVcRefVoice: (String) -> Unit,
+    onDownloadAllJaPhononVoices: () -> Unit,
+    onFetchFullPhononCatalog: () -> Unit,
+    onImportReferenceWav: () -> Unit,
+    onRefreshVoices: () -> Unit,
     onRunLoopbackTest: (wsUrl: String, text: String, deliveryMode: PlaybackDeliveryMode) -> Unit,
     onCancelLoopbackTest: () -> Unit,
     onClearLoopbackHistory: (keepFavorites: Boolean) -> Unit,
@@ -592,6 +627,18 @@ private fun DashboardGeneratorPane(
                         )
                     }
                 }
+
+                VoiceSelectionSection(
+                    params = draftParams,
+                    voiceState = voiceCatalogState,
+                    onSelectVoice = onSelectVoice,
+                    onUpdateIrodoriCustomCaption = onUpdateIrodoriCustomCaption,
+                    onSelectSeedVcRefVoice = onSelectSeedVcRefVoice,
+                    onDownloadAllJaPhononVoices = onDownloadAllJaPhononVoices,
+                    onFetchFullPhononCatalog = onFetchFullPhononCatalog,
+                    onImportReferenceWav = onImportReferenceWav,
+                    onRefreshVoices = onRefreshVoices,
+                )
 
                 Text("演算バックエンド (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
                 FlowRow(
