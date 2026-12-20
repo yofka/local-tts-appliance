@@ -4,7 +4,9 @@
 #include <vector>
 
 #ifdef LOCAL_TTS_ENABLE_PHONON
+extern "C" {
 #include "ptts.h"
+}
 #endif
 
 namespace {
@@ -16,7 +18,7 @@ struct CallbackContext {
 };
 
 #ifdef LOCAL_TTS_ENABLE_PHONON
-bool phononAudioTrampoline(const float* pcm, size_t n, void* userData) {
+extern "C" bool phononAudioTrampoline(const float* pcm, size_t n, void* userData) {
     auto* ctx = static_cast<CallbackContext*>(userData);
     if (!ctx || !ctx->env || !ctx->callbackObj || !ctx->onAudioMethod) return false;
     jfloatArray arr = ctx->env->NewFloatArray(static_cast<jsize>(n));

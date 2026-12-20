@@ -64,7 +64,7 @@ if (-not (Get-Command cargo-ndk -ErrorAction SilentlyContinue)) {
 rustup target add aarch64-linux-android | Out-Null
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$commonFlags = "-C strip=symbols -C link-arg=-Wl,-z,max-page-size=16384"
+$commonFlags = "-C strip=symbols -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libptts_ffi.so"
 $featureArg = if ([string]::IsNullOrWhiteSpace($Arm64Features)) { "" } else { " -C target-feature=$Arm64Features" }
 $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = "$commonFlags -C target-cpu=generic$featureArg"
 Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue

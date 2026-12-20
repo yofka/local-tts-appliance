@@ -39,7 +39,7 @@ rustup target add aarch64-linux-android >/dev/null
 # - Enable ARMv8.2 dotprod + fp16 for fast q8_0 kernels (set ARM64_FEATURES= for older CPUs)
 # - Strip symbols (preserving exported ptts_* C symbols) and align to 16 KB pages for Android 15+
 ARM64_FEATURES="${ARM64_FEATURES-+dotprod,+fp16}"
-COMMON_FLAGS="-C strip=symbols -C link-arg=-Wl,-z,max-page-size=16384"
+COMMON_FLAGS="-C strip=symbols -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libptts_ffi.so"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${COMMON_FLAGS} -C target-cpu=generic${ARM64_FEATURES:+ -C target-feature=${ARM64_FEATURES}}"
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
 
