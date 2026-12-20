@@ -22,6 +22,7 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.SeedVcCfgMode
 import com.wearai.localtts.server.engine.SamplingConfig
 import kotlin.math.roundToInt
 
@@ -204,6 +205,32 @@ private fun GoogleSeedVcParamsSection(
     }
 
     if (params.vcFilterEnabled) {
+        Text("Seed-VC 推論速度 / CFG モード", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SeedVcCfgMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = params.vcCfgMode == mode,
+                    onClick = { onChange(params.copy(vcCfgMode = mode)) },
+                    label = { Text(mode.label) },
+                )
+            }
+        }
+        Text("参照プロンプト長上限（短いほど高速）", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            listOf(1.5f, 2.0f, 3.0f, 5.0f).forEach { sec ->
+                FilterChip(
+                    selected = kotlin.math.abs(params.vcMaxPromptSec - sec) < 0.05f,
+                    onClick = { onChange(params.copy(vcMaxPromptSec = sec)) },
+                    label = { Text("${"%.1f".format(sec)}秒") },
+                )
+            }
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -223,9 +250,13 @@ private fun GoogleSeedVcParamsSection(
             label = "Seed-VC 拡散ステップ数",
             valueText = "${params.vcSteps} ステップ",
             value = params.vcSteps.toFloat(),
-            valueRange = 4f..25f,
-            steps = 20,
-            onValueChange = { onChange(params.copy(vcSteps = it.roundToInt().coerceIn(4, 25))) },
+            valueRange = 2f..25f,
+            steps = 22,
+            onValueChange = { onChange(params.copy(vcSteps = it.roundToInt().coerceIn(2, 25))) },
+        )
+        CpuThreadsRow(
+            cpuThreads = params.cpuThreads,
+            onSelect = { onChange(params.copy(cpuThreads = it)) },
         )
     }
 

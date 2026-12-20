@@ -138,6 +138,7 @@ interface SeedVcFilterBackend {
         style: FloatArray,
         cond: FloatArray,
         condDim: Int,
+        cfgMode: SeedVcCfgMode = SeedVcCfgMode.HIGH_QUALITY_DUAL,
         cfgIntel: Float = 0.7f,
         cfgSim: Float = 0.7f,
     ): FloatArray {
@@ -166,13 +167,22 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
     private var vocoderSession: OrtSession? = null
 
     private var loadedDitFile: File? = null
+    private var loadedVocoderFile: File? = null
     private var loadedCpuThreads: Int = 4
+
+    private var ditProviderLabel: String = "CPU"
+    private var vocoderProviderLabel: String = "CPU"
+    private var loadedModelVersion: String = ""
 
     private var _activeMode: SeedVcExecutionMode = SeedVcExecutionMode.PASSTHROUGH
     override val activeMode: SeedVcExecutionMode get() = _activeMode
 
     private var _diagnostics: String = "Uninitialized"
     override val diagnostics: String get() = _diagnostics
+
+    private fun refreshDiagnostics() {
+        _diagnostics = "VC=$ditProviderLabel,Voc=$vocoderProviderLabel | model=$loadedModelVersion"
+    }
 
     override fun load(
         files: ResolvedSeedVcModelFiles,
@@ -184,26 +194,40 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         val ortEnv = OrtEnvironment.getEnvironment()
         env = ortEnv
         loadedDitFile = files.vcDit
+        loadedVocoderFile = files.vocoder
         loadedCpuThreads = cpuThreads.coerceAtLeast(1)
+        loadedModelVersion = files.manifest.modelVersion
 
         val cpuOpts = createCpuOptions(loadedCpuThreads)
         contentSession = ortEnv.createSession(files.contentEncoder.absolutePath, cpuOpts)
         speakerSession = files.speakerEncoder?.let { ortEnv.createSession(it.absolutePath, cpuOpts) }
         regulatorSession = files.regulator?.let { ortEnv.createSession(it.absolutePath, cpuOpts) }
         f0Session = files.f0Extractor?.let { ortEnv.createSession(it.absolutePath, cpuOpts) }
-        vocoderSession = ortEnv.createSession(files.vocoder.absolutePath, cpuOpts)
         cpuOpts.close()
 
-        val (session, mode, diag) = createDitSession(
+        val (ditSess, mode, ditDiag) = createAcceleratedSession(
             ortEnv = ortEnv,
-            ditFile = files.vcDit,
+            modelFile = files.vcDit,
+            cacheFileName = "seedvc_dit_htp.bin",
             requestedBackend = requestedBackend,
             cpuThreads = loadedCpuThreads,
             qnnCacheDir = qnnCacheDir,
         )
-        ditSession = session
+        ditSession = ditSess
         _activeMode = mode
-        _diagnostics = "$diag | model=${files.manifest.modelVersion}"
+        ditProviderLabel = ditDiag
+
+        val (vocSess, _, vocDiag) = createAcceleratedSession(
+            ortEnv = ortEnv,
+            modelFile = files.vocoder,
+            cacheFileName = "seedvc_vocoder_htp.bin",
+            requestedBackend = requestedBackend,
+            cpuThreads = loadedCpuThreads,
+            qnnCacheDir = qnnCacheDir,
+        )
+        vocoderSession = vocSess
+        vocoderProviderLabel = vocDiag
+        refreshDiagnostics()
     }
 
     private fun createCpuOptions(cpuThreads: Int): OrtSession.SessionOptions {
@@ -217,55 +241,88 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         }
     }
 
-    private fun createDitSession(
+    private fun createAcceleratedSession(
         ortEnv: OrtEnvironment,
-        ditFile: File,
+        modelFile: File,
+        cacheFileName: String,
         requestedBackend: EngineBackend,
         cpuThreads: Int,
         qnnCacheDir: File?,
     ): Triple<OrtSession, SeedVcExecutionMode, String> {
         if (requestedBackend == EngineBackend.QNN_HTP) {
-            val qnnOpts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(cpuThreads.coerceAtLeast(1))
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            }
-            val qnnConfig = buildMap {
-                put("backend_path", "libQnnHtp.so")
-                put("htp_performance_mode", "burst")
-                put("htp_graph_finalization_optimization_mode", "3")
-                put("enable_htp_fp16_precision", "1")
-                if (qnnCacheDir != null) {
-                    qnnCacheDir.mkdirs()
-                    put("qnn_context_cache_enable", "1")
-                    put("qnn_context_cache_path", File(qnnCacheDir, "seedvc_dit_htp.bin").absolutePath)
+            val htpAttempt = runCatching {
+                val qnnOpts = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(cpuThreads.coerceAtLeast(1))
+                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                }
+                val qnnConfig = buildMap {
+                    put("backend_path", "libQnnHtp.so")
+                    put("htp_performance_mode", "burst")
+                    put("htp_graph_finalization_optimization_mode", "3")
+                    put("enable_htp_fp16_precision", "1")
+                    if (qnnCacheDir != null) {
+                        qnnCacheDir.mkdirs()
+                        put("qnn_context_cache_enable", "1")
+                        put("qnn_context_cache_path", File(qnnCacheDir, cacheFileName).absolutePath)
+                    }
+                }
+                try {
+                    qnnOpts.addQnn(qnnConfig)
+                    ortEnv.createSession(modelFile.absolutePath, qnnOpts)
+                } finally {
+                    qnnOpts.close()
                 }
             }
-            val attempt = runCatching {
-                qnnOpts.addQnn(qnnConfig)
-                ortEnv.createSession(ditFile.absolutePath, qnnOpts)
+            if (htpAttempt.isSuccess) {
+                return Triple(htpAttempt.getOrThrow(), SeedVcExecutionMode.NPU_QNN_HTP, "QNN_HTP(burst)")
             }
-            qnnOpts.close()
-            if (attempt.isSuccess) {
-                return Triple(
-                    attempt.getOrThrow(),
-                    SeedVcExecutionMode.NPU_QNN_HTP,
-                    "VC=QNN_HTP(burst)",
-                )
+            val gpuAttempt = tryCreateQnnGpuSession(ortEnv, modelFile, cpuThreads)
+            if (gpuAttempt.isSuccess) {
+                return Triple(gpuAttempt.getOrThrow(), SeedVcExecutionMode.NPU_QNN_HTP, "QNN_GPU(fb)")
             }
             val fallbackOpts = createCpuOptions(cpuThreads)
-            val cpuSession = ortEnv.createSession(ditFile.absolutePath, fallbackOpts)
+            val cpuSession = ortEnv.createSession(modelFile.absolutePath, fallbackOpts)
             fallbackOpts.close()
             return Triple(
                 cpuSession,
                 SeedVcExecutionMode.CPU_INT8,
-                "VC=CPU_INT8(fallback from QNN: ${attempt.exceptionOrNull()?.message})",
+                "CPU(${cpuThreads}T,fb:${htpAttempt.exceptionOrNull()?.message?.take(32)})",
             )
         }
 
+        if (requestedBackend == EngineBackend.OPENCL) {
+            val gpuAttempt = tryCreateQnnGpuSession(ortEnv, modelFile, cpuThreads)
+            if (gpuAttempt.isSuccess) {
+                return Triple(gpuAttempt.getOrThrow(), SeedVcExecutionMode.NPU_QNN_HTP, "QNN_GPU")
+            }
+        }
+
         val cpuOpts = createCpuOptions(cpuThreads)
-        val cpuSession = ortEnv.createSession(ditFile.absolutePath, cpuOpts)
+        val cpuSession = ortEnv.createSession(modelFile.absolutePath, cpuOpts)
         cpuOpts.close()
-        return Triple(cpuSession, SeedVcExecutionMode.CPU_INT8, "VC=CPU_INT8(${cpuThreads}T)")
+        return Triple(cpuSession, SeedVcExecutionMode.CPU_INT8, "CPU_INT8(${cpuThreads}T)")
+    }
+
+    private fun tryCreateQnnGpuSession(
+        ortEnv: OrtEnvironment,
+        modelFile: File,
+        cpuThreads: Int,
+    ): Result<OrtSession> = runCatching {
+        val gpuOpts = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(cpuThreads.coerceAtLeast(1))
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        try {
+            gpuOpts.addQnn(
+                mapOf(
+                    "backend_path" to "libQnnGpu.so",
+                    "qnn_gpu_precision_mode" to "fp16",
+                ),
+            )
+            ortEnv.createSession(modelFile.absolutePath, gpuOpts)
+        } finally {
+            gpuOpts.close()
+        }
     }
 
     private fun fallbackDitToCpu(reason: String) {
@@ -276,7 +333,19 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         ditSession = ortEnv.createSession(ditFile.absolutePath, cpuOpts)
         cpuOpts.close()
         _activeMode = SeedVcExecutionMode.CPU_INT8
-        _diagnostics = "VC=CPU_INT8(runtime fallback from QNN: $reason)"
+        ditProviderLabel = "CPU(${loadedCpuThreads}T,rt-fb:${reason.take(28)})"
+        refreshDiagnostics()
+    }
+
+    private fun fallbackVocoderToCpu(reason: String) {
+        val ortEnv = checkNotNull(env)
+        val vocFile = checkNotNull(loadedVocoderFile)
+        runCatching { vocoderSession?.close() }
+        val cpuOpts = createCpuOptions(loadedCpuThreads)
+        vocoderSession = ortEnv.createSession(vocFile.absolutePath, cpuOpts)
+        cpuOpts.close()
+        vocoderProviderLabel = "CPU(${loadedCpuThreads}T,rt-fb:${reason.take(28)})"
+        refreshDiagnostics()
     }
 
     // --- Seed-VC v2 ONNX operations ---
@@ -381,6 +450,7 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         style: FloatArray,
         cond: FloatArray,
         condDim: Int,
+        cfgMode: SeedVcCfgMode,
         cfgIntel: Float,
         cfgSim: Float,
     ): FloatArray {
@@ -390,29 +460,31 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
             val melSize = melBins * frames
             val styleDim = style.size
             val condSize = frames * condDim
+            val batch = cfgMode.batchSize
 
-            val x3 = FloatArray(3 * melSize).also { arr ->
-                System.arraycopy(x, 0, arr, 0, melSize)
-                System.arraycopy(x, 0, arr, melSize, melSize)
-                System.arraycopy(x, 0, arr, 2 * melSize, melSize)
+            val xBatch = FloatArray(batch * melSize).also { arr ->
+                for (b in 0 until batch) System.arraycopy(x, 0, arr, b * melSize, melSize)
             }
-            val px3 = FloatArray(3 * melSize).also { arr ->
+            val pxBatch = FloatArray(batch * melSize).also { arr ->
                 System.arraycopy(promptX, 0, arr, 0, melSize)
             }
-            val t3 = floatArrayOf(t, t, t)
-            val style3 = FloatArray(3 * styleDim).also { arr ->
+            val tBatch = FloatArray(batch) { t }
+            val styleBatch = FloatArray(batch * styleDim).also { arr ->
                 System.arraycopy(style, 0, arr, 0, styleDim)
             }
-            val cond3 = FloatArray(3 * condSize).also { arr ->
+            val condBatch = FloatArray(batch * condSize).also { arr ->
                 System.arraycopy(cond, 0, arr, 0, condSize)
-                System.arraycopy(cond, 0, arr, condSize, condSize)
+                if (batch == 3) {
+                    System.arraycopy(cond, 0, arr, condSize, condSize)
+                }
             }
 
-            val xTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(x3), longArrayOf(3L, melBins.toLong(), frames.toLong()))
-            val pxTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(px3), longArrayOf(3L, melBins.toLong(), frames.toLong()))
-            val tTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(t3), longArrayOf(3L))
-            val styleTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(style3), longArrayOf(3L, styleDim.toLong()))
-            val condTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(cond3), longArrayOf(3L, frames.toLong(), condDim.toLong()))
+            val bLong = batch.toLong()
+            val xTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(xBatch), longArrayOf(bLong, melBins.toLong(), frames.toLong()))
+            val pxTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(pxBatch), longArrayOf(bLong, melBins.toLong(), frames.toLong()))
+            val tTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(tBatch), longArrayOf(bLong))
+            val styleTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(styleBatch), longArrayOf(bLong, styleDim.toLong()))
+            val condTensor = OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(condBatch), longArrayOf(bLong, frames.toLong(), condDim.toLong()))
             return try {
                 val feed = mapOf(
                     "x" to xTensor,
@@ -424,12 +496,23 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
                 val v = session.run(feed).use { res ->
                     flattenFloat(res[0].value)
                 }
-                val wFull = 1.0f + cfgIntel + cfgSim
-                FloatArray(melSize) { i ->
-                    val v0 = v[i]
-                    val v1 = v[melSize + i]
-                    val v2 = v[2 * melSize + i]
-                    wFull * v0 - cfgIntel * v2 - cfgSim * v1
+                when (batch) {
+                    1 -> if (v.size == melSize) v else v.copyOfRange(0, melSize)
+                    2 -> {
+                        val wCond = 1.0f + cfgIntel
+                        FloatArray(melSize) { i ->
+                            wCond * v[i] - cfgIntel * v[melSize + i]
+                        }
+                    }
+                    else -> {
+                        val wFull = 1.0f + cfgIntel + cfgSim
+                        FloatArray(melSize) { i ->
+                            val v0 = v[i]
+                            val v1 = v[melSize + i]
+                            val v2 = v[2 * melSize + i]
+                            wFull * v0 - cfgIntel * v2 - cfgSim * v1
+                        }
+                    }
                 }
             } finally {
                 xTensor.close()
@@ -540,16 +623,29 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
     }
 
     override fun decodeVocoder(mel: FloatArray, frames: Int, melBins: Int): FloatArray {
-        val ortEnv = checkNotNull(env)
-        val session = checkNotNull(vocoderSession)
-        val inputName = if (session.inputNames.contains("mel")) "mel" else session.inputNames.first()
-        return OnnxTensor.createTensor(
-            ortEnv,
-            FloatBuffer.wrap(mel),
-            longArrayOf(1L, melBins.toLong(), frames.toLong()),
-        ).use { tensor ->
-            session.run(mapOf(inputName to tensor)).use { res ->
-                flattenFloat(res[0].value)
+        fun executeOnce(): FloatArray {
+            val ortEnv = checkNotNull(env)
+            val session = checkNotNull(vocoderSession)
+            val inputName = if (session.inputNames.contains("mel")) "mel" else session.inputNames.first()
+            return OnnxTensor.createTensor(
+                ortEnv,
+                FloatBuffer.wrap(mel),
+                longArrayOf(1L, melBins.toLong(), frames.toLong()),
+            ).use { tensor ->
+                session.run(mapOf(inputName to tensor)).use { res ->
+                    flattenFloat(res[0].value)
+                }
+            }
+        }
+
+        return try {
+            executeOnce()
+        } catch (err: Throwable) {
+            if (vocoderProviderLabel.startsWith("QNN")) {
+                fallbackVocoderToCpu(err.message ?: err::class.simpleName.orEmpty())
+                executeOnce()
+            } else {
+                throw err
             }
         }
     }
@@ -568,6 +664,7 @@ class OrtSeedVcFilterBackend : SeedVcFilterBackend {
         f0Session = null
         vocoderSession = null
         loadedDitFile = null
+        loadedVocoderFile = null
         _activeMode = SeedVcExecutionMode.PASSTHROUGH
         _diagnostics = "Closed"
     }
@@ -707,7 +804,7 @@ class GoogleTtsSeedVcEngine(
                 }
                 vcActive = true
                 if (files.layout == SeedVcPackLayout.SEED_VC_V2_ONNX) {
-                    "${vcBackend.diagnostics} | Seed-VC v2 ONNX | steps=${config.vcSteps}"
+                    "${vcBackend.diagnostics} | Seed-VC v2 (${config.vcCfgMode.tag}, s=${config.vcSteps}, ref<=${"%.1f".format(config.vcMaxPromptSec)}s)"
                 } else {
                     val f0Label = if (config.vcPreserveF0) "F0=KEEP" else "F0=REGEN"
                     "${vcBackend.diagnostics} | $f0Label | steps=${config.vcSteps}"
@@ -731,7 +828,8 @@ class GoogleTtsSeedVcEngine(
 
         if (files.layout == SeedVcPackLayout.SEED_VC_V2_ONNX) {
             val basis = melBasis ?: SeedVcAudioFeatures.loadMelBasisOrDefault(files.melBasisNpy).also { melBasis = it }
-            val maxRefSamples22k = SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE * (SeedVcAudioFeatures.CONTEXT_SECONDS - 5)
+            val maxSec = runtimeConfig.vcMaxPromptSec.coerceIn(1.0f, (SeedVcAudioFeatures.CONTEXT_SECONDS - 5).toFloat())
+            val maxRefSamples22k = (SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE * maxSec).toInt()
             val rawRef22 = IrodoriTtsOnnxEngine.readWavAsMonoFloat(refWav, SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE)
             val ref22 = if (rawRef22.size > maxRefSamples22k) rawRef22.copyOfRange(0, maxRefSamples22k) else rawRef22
             val ref16 = SeedVcAudioFeatures.resampleSinc(
@@ -741,7 +839,7 @@ class GoogleTtsSeedVcEngine(
             )
             cachedV2Reference = buildV2Reference(ref22, ref16, basis, refWav.name)
             cachedSpeakerEmbedding = cachedV2Reference?.style
-            _runtimeDiagnostics = "Guide=${guideTts.engineInfo} | ${vcBackend.diagnostics} | Ref=${refWav.name}"
+            _runtimeDiagnostics = "Guide=${guideTts.engineInfo} | ${vcBackend.diagnostics} | Ref=${refWav.name}(${"%.1f".format(ref22.size.toFloat() / SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE)}s)"
         } else {
             if (files.speakerEncoder == null) {
                 cachedSpeakerEmbedding = null
@@ -809,6 +907,7 @@ class GoogleTtsSeedVcEngine(
         }
 
         // Stage 1: Collect in-memory PCM for the clause from Android TTS onAudioAvailable()
+        val guideStartNs = System.nanoTime()
         val guideBuffer = ByteArrayOutputStream()
         var guideSampleRate = DEFAULT_GUIDE_SAMPLE_RATE
         guideTts.synthesizeChunks(utteranceKey, request.text, request.language, cancelFlag)
@@ -817,6 +916,7 @@ class GoogleTtsSeedVcEngine(
                 guideSampleRate = guideChunk.sampleRate
                 guideBuffer.write(downmixPcm16ToMono(guideChunk.pcm16Le, guideChunk.channelCount))
             }
+        val guideMs = (System.nanoTime() - guideStartNs) / 1_000_000L
         if (cancelFlag.get()) return@flow
 
         val guideRaw = guideBuffer.toByteArray()
@@ -829,6 +929,7 @@ class GoogleTtsSeedVcEngine(
             converted = runSeedVcV2Pipeline(
                 guideFloat = pcm16LeToFloat(guideRaw),
                 guideSampleRate = guideSampleRate,
+                guideMs = guideMs,
                 files = files,
                 segIndex = request.segIndex,
                 cancelFlag = cancelFlag,
@@ -888,37 +989,76 @@ class GoogleTtsSeedVcEngine(
         )
     }
 
+    private fun buildSelfReferenceFromComputedSource(
+        srcMel: FloatArray,
+        srcMelFrames: Int,
+        srcTokens: LongArray,
+        src16: FloatArray,
+        maxPromptSec: Float,
+    ): CachedV2Reference {
+        val melBins = SeedVcAudioFeatures.MEL_BINS
+        val maxPromptFrames = ((SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE / SeedVcAudioFeatures.HOP_LENGTH) * maxPromptSec)
+            .roundToInt()
+            .coerceIn(16, srcMelFrames)
+        val tl = min(srcMelFrames, maxPromptFrames)
+        val tmel = FloatArray(melBins * tl)
+        for (m in 0 until melBins) {
+            System.arraycopy(srcMel, m * srcMelFrames, tmel, m * tl, tl)
+        }
+        val refTokLen = max(1, ((srcTokens.size.toLong() * tl) / srcMelFrames.coerceAtLeast(1)).toInt())
+            .coerceAtMost(srcTokens.size)
+        val refTokens = srcTokens.copyOfRange(0, refTokLen)
+        val maxRef16 = min(src16.size, (SeedVcAudioFeatures.CONTENT_SAMPLE_RATE * maxPromptSec).roundToInt().coerceAtLeast(400))
+        val (fbank, fbFrames) = SeedVcAudioFeatures.computeKaldiFbankCentered(src16.copyOfRange(0, maxRef16))
+        val style = vcBackend.encodeCampplusStyle(fbank, fbFrames, melBins)
+        val promptCond = vcBackend.regulateTokens(SeedVcAudioFeatures.nearestTokens(refTokens, tl))
+        return CachedV2Reference(
+            tmel = tmel,
+            tmelFrames = tl,
+            style = style,
+            promptCond = promptCond,
+            sourceLabel = "self-cached",
+        )
+    }
+
     private fun runSeedVcV2Pipeline(
         guideFloat: FloatArray,
         guideSampleRate: Int,
+        guideMs: Long,
         files: ResolvedSeedVcModelFiles,
         segIndex: Int,
         cancelFlag: AtomicBoolean,
     ): FloatArray {
         val basis = melBasis ?: SeedVcAudioFeatures.loadMelBasisOrDefault(files.melBasisNpy).also { melBasis = it }
+
+        val tPrep0 = System.nanoTime()
         val src22 = SeedVcAudioFeatures.resampleSinc(guideFloat, guideSampleRate, SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE)
         val src16 = SeedVcAudioFeatures.resampleSinc(src22, SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE, SeedVcAudioFeatures.CONTENT_SAMPLE_RATE)
         if (cancelFlag.get()) return FloatArray(0)
+        val (srcMel, srcMelFrames) = SeedVcAudioFeatures.computeMelSpectrogram(src22, basis)
+        val prepMs = (System.nanoTime() - tPrep0) / 1_000_000L
 
-        val (_, srcMelFrames) = SeedVcAudioFeatures.computeMelSpectrogram(src22, basis)
+        val tContent0 = System.nanoTime()
         val st = vcBackend.extractContentTokens(src16)
+        val contentMs = (System.nanoTime() - tContent0) / 1_000_000L
         if (st.isEmpty() || cancelFlag.get()) return FloatArray(0)
 
+        val tReg0 = System.nanoTime()
         val cond = vcBackend.regulateTokens(SeedVcAudioFeatures.nearestTokens(st, srcMelFrames))
+        val regMs = (System.nanoTime() - tReg0) / 1_000_000L
         if (cancelFlag.get()) return FloatArray(0)
 
-        // Use loaded target voice WAV if available; otherwise self-reference up to 5s of guide speech
-        // so the full 5-model Seed-VC v2 pipeline runs cleanly out-of-the-box without crashing.
-        val refState = cachedV2Reference ?: run {
-            val maxSelf22 = min(src22.size, SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE * 5)
-            val maxSelf16 = min(src16.size, SeedVcAudioFeatures.CONTENT_SAMPLE_RATE * 5)
-            buildV2Reference(
-                ref22 = src22.copyOfRange(0, maxSelf22),
-                ref16 = src16.copyOfRange(0, maxSelf16),
-                basis = basis,
-                label = "GuideSelf(voices/*.wav未配置)",
-            )
-        }
+        // Reuse cached target voice reference; if none is loaded, build once from Seg0's already-computed
+        // mel/tokens (avoiding a 2nd content.onnx call) and cache it for subsequent segments.
+        val tRef0 = System.nanoTime()
+        val refState = cachedV2Reference ?: buildSelfReferenceFromComputedSource(
+            srcMel = srcMel,
+            srcMelFrames = srcMelFrames,
+            srcTokens = st,
+            src16 = src16,
+            maxPromptSec = runtimeConfig.vcMaxPromptSec.coerceIn(1.0f, 5.0f),
+        ).also { cachedV2Reference = it }
+        val refMs = (System.nanoTime() - tRef0) / 1_000_000L
         if (cancelFlag.get()) return FloatArray(0)
 
         val tl = refState.tmelFrames
@@ -927,12 +1067,16 @@ class GoogleTtsSeedVcEngine(
         val window = max(SeedVcAudioFeatures.OVERLAP_FRAMES + 1, maxContextFrames - tl)
         val overlapSamples = SeedVcAudioFeatures.OVERLAP_FRAMES * SeedVcAudioFeatures.HOP_LENGTH
         val steps = runtimeConfig.vcSteps.coerceIn(1, 50)
+        val cfgMode = runtimeConfig.vcCfgMode
         val melBins = SeedVcAudioFeatures.MEL_BINS
 
         val chunks = ArrayList<FloatArray>()
         var prevTail: FloatArray? = null
         var done = 0
         var chunkIdx = 0
+        var estTotalMs = 0L
+        var vocTotalMs = 0L
+        var lastTotalFrames = 0
 
         while (done < cond.frames && !cancelFlag.get()) {
             val endFrame = min(cond.frames, done + window)
@@ -940,11 +1084,13 @@ class GoogleTtsSeedVcEngine(
             val isLast = endFrame >= cond.frames
 
             val totalFrames = tl + ccFrames
+            lastTotalFrames = totalFrames
             val condDim = cond.dim
             val catCond = FloatArray(totalFrames * condDim)
             System.arraycopy(refState.promptCond.data, 0, catCond, 0, tl * condDim)
             System.arraycopy(cond.data, done * condDim, catCond, tl * condDim, ccFrames * condDim)
 
+            val tEst0 = System.nanoTime()
             val melOut = runV2CfmLoop(
                 catCond = catCond,
                 totalFrames = totalFrames,
@@ -953,9 +1099,11 @@ class GoogleTtsSeedVcEngine(
                 promptFrames = tl,
                 style = refState.style,
                 steps = steps,
+                cfgMode = cfgMode,
                 seed = randomSeed + segIndex * 1009L + chunkIdx,
                 cancelFlag = cancelFlag,
             )
+            estTotalMs += (System.nanoTime() - tEst0) / 1_000_000L
             if (cancelFlag.get()) return FloatArray(0)
 
             // Slice `[1, 80, tl..totalFrames]` -> `[1, 80, ccFrames]`
@@ -964,7 +1112,9 @@ class GoogleTtsSeedVcEngine(
                 System.arraycopy(melOut, m * totalFrames + tl, slicedMel, m * ccFrames, ccFrames)
             }
 
+            val tVoc0 = System.nanoTime()
             val wav = vcBackend.decodeVocoder(slicedMel, ccFrames, melBins)
+            vocTotalMs += (System.nanoTime() - tVoc0) / 1_000_000L
             if (cancelFlag.get()) return FloatArray(0)
 
             if (done == 0 && isLast) {
@@ -997,6 +1147,13 @@ class GoogleTtsSeedVcEngine(
             System.arraycopy(c, 0, merged, cursor, c.size)
             cursor += c.size
         }
+
+        val outSec = merged.size.toFloat() / SeedVcAudioFeatures.OUTPUT_SAMPLE_RATE.toFloat()
+        _runtimeDiagnostics =
+            "${vcBackend.diagnostics} | S$segIndex(${"%.1f".format(outSec)}s) " +
+                "guide=${guideMs}ms prep=${prepMs}ms content=${contentMs}ms " +
+                "ref=${refMs}ms(${refState.sourceLabel},tl=$tl) reg=${regMs}ms " +
+                "est(${steps}x${cfgMode.batchSize}B,L=$lastTotalFrames)=${estTotalMs}ms voc=${vocTotalMs}ms"
         return merged
     }
 
@@ -1008,6 +1165,7 @@ class GoogleTtsSeedVcEngine(
         promptFrames: Int,
         style: FloatArray,
         steps: Int,
+        cfgMode: SeedVcCfgMode,
         seed: Long,
         cancelFlag: AtomicBoolean,
     ): FloatArray {
@@ -1036,6 +1194,7 @@ class GoogleTtsSeedVcEngine(
                 style = style,
                 cond = catCond,
                 condDim = condDim,
+                cfgMode = cfgMode,
                 cfgIntel = DEFAULT_V2_CFG_INTELLIGIBILITY,
                 cfgSim = DEFAULT_V2_CFG_SIMILARITY,
             )

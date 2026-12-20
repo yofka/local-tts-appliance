@@ -15,6 +15,13 @@ enum class EngineBackend {
 }
 
 @Serializable
+enum class SeedVcCfgMode(val batchSize: Int, val label: String, val tag: String) {
+    FAST_NO_CFG(1, "最速 (CFGなし・1x)", "cfg1"),
+    BALANCED_SINGLE(2, "バランス (単条件CFG・2x)", "cfg2"),
+    HIGH_QUALITY_DUAL(3, "高音質 (2条件CFG・3x)", "cfg3"),
+}
+
+@Serializable
 data class SamplingConfig(
     val temperature: Float = 0.9f,
     val topK: Int = 50,
@@ -39,7 +46,9 @@ data class EngineRuntimeConfig(
     // Google TTS + Seed-VC specific
     val enableVcFilter: Boolean = true,
     val vcPreserveF0: Boolean = false,
-    val vcSteps: Int = 10,
+    val vcSteps: Int = 6,
+    val vcCfgMode: SeedVcCfgMode = SeedVcCfgMode.BALANCED_SINGLE,
+    val vcMaxPromptSec: Float = 2.0f,
     val vcSpeechRate: Float = 1.0f,
     val vcPitch: Float = 1.0f,
     // Gradium Phonon specific
@@ -69,7 +78,9 @@ data class EngineLaunchParams(
     // Google TTS + Seed-VC
     val vcFilterEnabled: Boolean = true,
     val vcPreserveF0: Boolean = false,
-    val vcSteps: Int = 10,
+    val vcSteps: Int = 6,
+    val vcCfgMode: SeedVcCfgMode = SeedVcCfgMode.BALANCED_SINGLE,
+    val vcMaxPromptSec: Float = 2.0f,
     val vcSpeechRate: Float = 1.0f,
     val vcPitch: Float = 1.0f,
     // Phonon TTS
@@ -95,6 +106,8 @@ data class EngineLaunchParams(
         enableVcFilter = vcFilterEnabled,
         vcPreserveF0 = vcPreserveF0,
         vcSteps = vcSteps.coerceIn(2, 30),
+        vcCfgMode = vcCfgMode,
+        vcMaxPromptSec = vcMaxPromptSec.coerceIn(1.0f, 10.0f),
         vcSpeechRate = vcSpeechRate.coerceIn(0.5f, 1.8f),
         vcPitch = vcPitch.coerceIn(0.6f, 1.5f),
         phononLanguage = phononLanguage,
@@ -119,7 +132,9 @@ data class EngineLaunchParams(
             GoogleTtsSeedVcEngine.ENGINE_ID -> {
                 if (vcFilterEnabled) {
                     append("/VC/s").append(vcSteps)
+                    append("/").append(vcCfgMode.tag)
                     append(if (vcPreserveF0) "/F0on" else "/F0off")
+                    if (cpuThreads != 4) append("/T").append(cpuThreads)
                 } else {
                     append("/RAW")
                 }

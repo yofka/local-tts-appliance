@@ -45,6 +45,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
+import java.net.BindException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -84,6 +87,9 @@ class TtsWebSocketServer(
 
     fun start(wait: Boolean = false) {
         if (server != null) return
+        if (port > 0) {
+            waitUntilPortAvailable(port)
+        }
         val instance = embeddedServer(CIO, host = host, port = port) {
             configureTtsRoutes()
         }
@@ -91,9 +97,28 @@ class TtsWebSocketServer(
         instance.start(wait = wait)
     }
 
+    private fun waitUntilPortAvailable(targetPort: Int, maxAttempts: Int = 12, intervalMs: Long = 100L) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                ServerSocket().use { probe ->
+                    probe.reuseAddress = true
+                    probe.bind(InetSocketAddress(host, targetPort))
+                }
+                return
+            } catch (t: Throwable) {
+                lastError = t
+                if (attempt < maxAttempts - 1) {
+                    runCatching { Thread.sleep(intervalMs) }
+                }
+            }
+        }
+        throw BindException("ポート $targetPort が使用中です (${lastError?.message ?: "Address already in use"})")
+    }
+
     fun stop(gracePeriodMillis: Long = 500L, timeoutMillis: Long = 1500L) {
-        scheduler.close()
-        server?.stop(gracePeriodMillis, timeoutMillis)
+        runCatching { scheduler.close() }
+        runCatching { server?.stop(gracePeriodMillis, timeoutMillis) }
         server = null
         scope.cancel()
     }

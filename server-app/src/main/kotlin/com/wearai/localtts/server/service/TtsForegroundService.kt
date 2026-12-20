@@ -26,17 +26,21 @@ import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
 import com.wearai.localtts.server.net.TtsWebSocketServer
 import com.wearai.localtts.server.voice.VoiceProfileStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -76,6 +80,7 @@ data class ServerUiState(
 class TtsForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleMutex = Mutex()
     private lateinit var watchdog: ThermalMemoryWatchdog
     private lateinit var voiceStore: VoiceProfileStore
     private lateinit var engineRegistry: EngineRegistry
@@ -84,6 +89,7 @@ class TtsForegroundService : Service() {
     private var activeEngine: TtsEngine? = null
     private var webSocketServer: TtsWebSocketServer? = null
     private var telemetryJob: Job? = null
+    private var lifecycleJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -139,7 +145,13 @@ class TtsForegroundService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopAppliance()
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
+        lifecycleJob?.cancel()
         stopAppliance()
         serviceScope.cancel()
         super.onDestroy()
@@ -151,129 +163,152 @@ class TtsForegroundService : Service() {
         launchParams: EngineLaunchParams,
         port: Int,
     ) {
-        serviceScope.launch {
-            stopApplianceInternal()
-            acquireWakeLock()
+        lifecycleJob?.cancel()
+        lifecycleJob = serviceScope.launch {
+            lifecycleMutex.withLock {
+                ensureActive()
+                stopApplianceInternal()
+                acquireWakeLock()
 
-            val variantEnum = IrodoriModelVariant.fromId(launchParams.irodoriVariantId)
-            val normalizedParams = launchParams.copy(irodoriVariantId = variantEnum.id)
-            _state.value = _state.value.copy(
-                isRunning = false,
-                activeEngineId = normalizedParams.engineId,
-                activeBackend = normalizedParams.backend,
-                irodoriVariantId = variantEnum.id,
-                preferDistilledDecoder = normalizedParams.preferDistilledDecoder,
-                streamingDecodeEnabled = normalizedParams.streamingDecodeEnabled,
-                vcFilterEnabled = normalizedParams.vcFilterEnabled,
-                vcPreserveF0 = normalizedParams.vcPreserveF0,
-                launchParams = normalizedParams,
-                port = port,
-                runtimeDiagnostics = "",
-                statusMessage = "初期化中: ${normalizedParams.engineId} (${normalizedParams.backend.name})...",
-            )
-
-            try {
-                val engine = engineRegistry.create(normalizedParams.engineId)
-                val internalModelDir = File(filesDir, "models/${normalizedParams.engineId}")
-                val externalModelDir = getExternalFilesDir(null)?.let {
-                    File(it, "models/${normalizedParams.engineId}")
-                }
-                val resolvedModelDir = when {
-                    internalModelDir.isDirectory && (internalModelDir.list()?.isNotEmpty() == true) -> internalModelDir
-                    externalModelDir != null && externalModelDir.isDirectory && (externalModelDir.list()?.isNotEmpty() == true) -> externalModelDir
-                    internalModelDir.isDirectory -> internalModelDir
-                    externalModelDir != null && externalModelDir.isDirectory -> externalModelDir
-                    else -> null
-                }
-                val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
-
-                engine.initialize(
-                    modelDir = resolvedModelDir,
-                    config = normalizedParams.toRuntimeConfig(gpuCacheDir = cacheDir),
-                )
-                voiceStore.scanDirectory()
-                val voiceProfile = voiceStore.get("default")
-                if (!engine.capabilities.requiresReferenceAudio || voiceProfile.referenceWavPath != null) {
-                    engine.loadVoiceProfile(voiceProfile)
-                }
-
-                val server = TtsWebSocketServer(
-                    port = port,
-                    engineProvider = { engine },
-                    voiceStore = voiceStore,
-                    telemetryProvider = { watchdog.snapshot() },
-                )
-                server.start(wait = false)
-
-                activeEngine = engine
-                liveEngineRef = engine
-                webSocketServer = server
-
-                val diagnostics = when (engine) {
-                    is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
-                    is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
-                    is PhononTtsEngine -> engine.runtimeDiagnostics
-                    else -> ""
-                }
-                val snap = watchdog.snapshot()
+                val variantEnum = IrodoriModelVariant.fromId(launchParams.irodoriVariantId)
+                val normalizedParams = launchParams.copy(irodoriVariantId = variantEnum.id)
                 _state.value = _state.value.copy(
-                    isRunning = true,
-                    activeEngineId = engine.id,
+                    isRunning = false,
+                    activeEngineId = normalizedParams.engineId,
                     activeBackend = normalizedParams.backend,
                     irodoriVariantId = variantEnum.id,
                     preferDistilledDecoder = normalizedParams.preferDistilledDecoder,
                     streamingDecodeEnabled = normalizedParams.streamingDecodeEnabled,
                     vcFilterEnabled = normalizedParams.vcFilterEnabled,
                     vcPreserveF0 = normalizedParams.vcPreserveF0,
-                    launchParams = normalizedParams.copy(engineId = engine.id),
-                    activeVoiceId = voiceStore.activeVoiceId,
-                    telemetry = snap,
-                    runtimeDiagnostics = diagnostics,
-                    statusMessage = "稼働中 :$port (${normalizedParams.compactTag()})",
+                    launchParams = normalizedParams,
+                    port = port,
+                    runtimeDiagnostics = "",
+                    statusMessage = "初期化中: ${normalizedParams.engineId} (${normalizedParams.backend.name})...",
                 )
-                updateNotification(buildEndpointSummary(snap.localAddresses, port))
 
-                telemetryJob = serviceScope.launch {
-                    while (isActive) {
-                        val currentSnap = watchdog.snapshot()
-                        _state.value = _state.value.copy(
-                            telemetry = currentSnap,
-                            connectionCount = server.connectionCount.value,
-                            lastMetrics = server.lastMetrics.value,
-                        )
-                        delay(2_000L)
+                var candidateEngine: TtsEngine? = null
+                try {
+                    val engine = engineRegistry.create(normalizedParams.engineId)
+                    candidateEngine = engine
+                    val internalModelDir = File(filesDir, "models/${normalizedParams.engineId}")
+                    val externalModelDir = getExternalFilesDir(null)?.let {
+                        File(it, "models/${normalizedParams.engineId}")
                     }
+                    val resolvedModelDir = when {
+                        internalModelDir.isDirectory && (internalModelDir.list()?.isNotEmpty() == true) -> internalModelDir
+                        externalModelDir != null && externalModelDir.isDirectory && (externalModelDir.list()?.isNotEmpty() == true) -> externalModelDir
+                        internalModelDir.isDirectory -> internalModelDir
+                        externalModelDir != null && externalModelDir.isDirectory -> externalModelDir
+                        else -> null
+                    }
+                    val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
+
+                    engine.initialize(
+                        modelDir = resolvedModelDir,
+                        config = normalizedParams.toRuntimeConfig(gpuCacheDir = cacheDir),
+                    )
+                    ensureActive()
+                    voiceStore.scanDirectory()
+                    val voiceProfile = voiceStore.get("default")
+                    if (!engine.capabilities.requiresReferenceAudio || voiceProfile.referenceWavPath != null) {
+                        engine.loadVoiceProfile(voiceProfile)
+                    }
+                    ensureActive()
+
+                    val server = TtsWebSocketServer(
+                        port = port,
+                        engineProvider = { engine },
+                        voiceStore = voiceStore,
+                        telemetryProvider = { watchdog.snapshot() },
+                    )
+                    server.start(wait = false)
+
+                    activeEngine = engine
+                    candidateEngine = null
+                    liveEngineRef = engine
+                    webSocketServer = server
+
+                    val diagnostics = when (engine) {
+                        is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                        is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+                        is PhononTtsEngine -> engine.runtimeDiagnostics
+                        else -> ""
+                    }
+                    val snap = watchdog.snapshot()
+                    _state.value = _state.value.copy(
+                        isRunning = true,
+                        activeEngineId = engine.id,
+                        activeBackend = normalizedParams.backend,
+                        irodoriVariantId = variantEnum.id,
+                        preferDistilledDecoder = normalizedParams.preferDistilledDecoder,
+                        streamingDecodeEnabled = normalizedParams.streamingDecodeEnabled,
+                        vcFilterEnabled = normalizedParams.vcFilterEnabled,
+                        vcPreserveF0 = normalizedParams.vcPreserveF0,
+                        launchParams = normalizedParams.copy(engineId = engine.id),
+                        activeVoiceId = voiceStore.activeVoiceId,
+                        telemetry = snap,
+                        runtimeDiagnostics = diagnostics,
+                        statusMessage = "稼働中 :$port (${normalizedParams.compactTag()})",
+                    )
+                    updateNotification(buildEndpointSummary(snap.localAddresses, port))
+
+                    telemetryJob = serviceScope.launch {
+                        while (isActive) {
+                            val currentSnap = watchdog.snapshot()
+                            val latestDiag = when (val eng = activeEngine) {
+                                is IrodoriTtsOnnxEngine -> eng.runtimeDiagnostics
+                                is GoogleTtsSeedVcEngine -> eng.runtimeDiagnostics
+                                is PhononTtsEngine -> eng.runtimeDiagnostics
+                                else -> _state.value.runtimeDiagnostics
+                            }
+                            _state.value = _state.value.copy(
+                                telemetry = currentSnap,
+                                connectionCount = server.connectionCount.value,
+                                lastMetrics = server.lastMetrics.value,
+                                runtimeDiagnostics = latestDiag,
+                            )
+                            delay(1_500L)
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    runCatching { candidateEngine?.release() }
+                    throw ce
+                } catch (t: Throwable) {
+                    runCatching { candidateEngine?.release() }
+                    val extHint = getExternalFilesDir(null)?.let {
+                        File(it, "models/${normalizedParams.engineId}").absolutePath
+                    } ?: File(filesDir, "models/${normalizedParams.engineId}").absolutePath
+                    val rawMsg = t.message ?: t::class.simpleName.orEmpty()
+                    val friendly = when {
+                        rawMsg.contains("modelDir is required", ignoreCase = true) ->
+                            "モデル未配置: $extHint にモデルファイルを配置してください"
+                        rawMsg.contains("is not packaged", ignoreCase = true) || rawMsg.contains("JNI", ignoreCase = true) ->
+                            "ネイティブライブラリ未同梱: このAPKは純Kotlin/ONNX版です ($rawMsg)"
+                        else -> rawMsg
+                    }
+                    _state.value = _state.value.copy(
+                        isRunning = false,
+                        statusMessage = "エラー: $friendly",
+                    )
+                    stopApplianceInternal()
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 }
-            } catch (t: Throwable) {
-                val extHint = getExternalFilesDir(null)?.let {
-                    File(it, "models/${normalizedParams.engineId}").absolutePath
-                } ?: File(filesDir, "models/${normalizedParams.engineId}").absolutePath
-                val rawMsg = t.message ?: t::class.simpleName.orEmpty()
-                val friendly = when {
-                    rawMsg.contains("modelDir is required", ignoreCase = true) ->
-                        "モデル未配置: $extHint にモデルファイルを配置してください"
-                    rawMsg.contains("is not packaged", ignoreCase = true) || rawMsg.contains("JNI", ignoreCase = true) ->
-                        "ネイティブライブラリ未同梱: このAPKは純Kotlin/ONNX版です ($rawMsg)"
-                    else -> rawMsg
-                }
-                _state.value = _state.value.copy(
-                    isRunning = false,
-                    statusMessage = "エラー: $friendly",
-                )
-                stopApplianceInternal()
-                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             }
         }
     }
 
     private fun stopAppliance() {
-        serviceScope.launch {
-            stopApplianceInternal()
-            _state.value = _state.value.copy(
-                isRunning = false,
-                connectionCount = 0,
-                statusMessage = "停止中",
-            )
+        lifecycleJob?.cancel()
+        lifecycleJob = serviceScope.launch {
+            lifecycleMutex.withLock {
+                stopApplianceInternal()
+                _state.value = _state.value.copy(
+                    isRunning = false,
+                    connectionCount = 0,
+                    statusMessage = "停止中",
+                )
+            }
         }
     }
 

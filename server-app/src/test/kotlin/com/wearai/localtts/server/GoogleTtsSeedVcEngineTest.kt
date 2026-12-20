@@ -9,6 +9,7 @@ import com.wearai.localtts.server.engine.GuideAudioChunk
 import com.wearai.localtts.server.engine.GuideTtsSource
 import com.wearai.localtts.server.engine.ResolvedSeedVcModelFiles
 import com.wearai.localtts.server.engine.SeedVcAudioFeatures
+import com.wearai.localtts.server.engine.SeedVcCfgMode
 import com.wearai.localtts.server.engine.SeedVcCondTensor
 import com.wearai.localtts.server.engine.SeedVcExecutionMode
 import com.wearai.localtts.server.engine.SeedVcFilterBackend
@@ -91,6 +92,7 @@ class GoogleTtsSeedVcEngineTest {
         var v2RegulatorCalls = 0
         var v2EstimatorSteps = 0
         var lastV2Frames = 0
+        var lastV2CfgMode: SeedVcCfgMode? = null
         var lastSpeakerEmbedding: FloatArray? = null
         var lastF0Curve: FloatArray? = null
 
@@ -166,11 +168,13 @@ class GoogleTtsSeedVcEngineTest {
             style: FloatArray,
             cond: FloatArray,
             condDim: Int,
+            cfgMode: SeedVcCfgMode,
             cfgIntel: Float,
             cfgSim: Float,
         ): FloatArray {
             v2EstimatorSteps++
             lastV2Frames = frames
+            lastV2CfgMode = cfgMode
             assertEquals(melBins * frames, x.size)
             assertEquals(melBins * frames, promptX.size)
             assertEquals(frames * condDim, cond.size)
@@ -368,33 +372,51 @@ class GoogleTtsSeedVcEngineTest {
 
         engine.initialize(
             modelDir = modelDir,
-            config = EngineRuntimeConfig(preferredBackend = EngineBackend.CPU, enableVcFilter = true, vcSteps = 5),
+            config = EngineRuntimeConfig(
+                preferredBackend = EngineBackend.CPU,
+                enableVcFilter = true,
+                vcSteps = 5,
+                vcCfgMode = SeedVcCfgMode.FAST_NO_CFG,
+                vcMaxPromptSec = 2.0f,
+            ),
         )
         assertEquals(SeedVcPackLayout.SEED_VC_V2_ONNX, vc.lastResolvedFiles?.layout)
         assertEquals("estimator.onnx", vc.lastResolvedFiles?.vcDit?.name)
         assertNotNull(vc.lastResolvedFiles?.melBasisNpy)
 
-        // 1. Without reference WAV: falls back to guide self-reference and still runs all 5 models cleanly
-        val chunksSelf = engine.synthesizeStream(
+        // 1. Without reference WAV: reuses computed source tokens (no 2nd content.onnx call) & caches self-ref for Seg1+
+        val chunksSelf0 = engine.synthesizeStream(
             EngineSynthesisRequest(uttId = "v2-self", segIndex = 0, text = "テスト発話です。"),
             cancelFlag = AtomicBoolean(false),
         ).toList()
-        assertTrue(chunksSelf.isNotEmpty())
-        assertEquals(22_050, chunksSelf.first().sampleRate)
+        assertTrue(chunksSelf0.isNotEmpty())
+        assertEquals(22_050, chunksSelf0.first().sampleRate)
+        assertEquals(1, vc.v2TokenCalls) // Only 1 content.onnx call for Seg0 (not 2!)
         assertEquals(5, vc.v2EstimatorSteps)
         assertEquals(1, vc.v2StyleCalls)
+        assertEquals(SeedVcCfgMode.FAST_NO_CFG, vc.lastV2CfgMode)
         assertTrue(vc.lastV2Frames > 0)
+        assertTrue(engine.runtimeDiagnostics.contains("est(5x1B"))
+
+        // Second segment reuses cached self-reference (no extra campplus call)
+        val chunksSelf1 = engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "v2-self", segIndex = 1, text = "2文目です。"),
+            cancelFlag = AtomicBoolean(false),
+        ).toList()
+        assertTrue(chunksSelf1.isNotEmpty())
+        assertEquals(2, vc.v2TokenCalls)
+        assertEquals(1, vc.v2StyleCalls) // Still 1 (cached from Seg0)
 
         // 2. With target reference WAV: caches style/prompt in loadVoiceProfile and runs CFG flow steps
         val refWav = createDummyWav(sampleRate = 22_050, durationMs = 300)
         engine.loadVoiceProfile(VoiceProfile(id = "target", displayName = "Target", language = "ja", referenceWavPath = refWav))
         assertEquals(2, vc.v2StyleCalls)
         val chunksRef = engine.synthesizeStream(
-            EngineSynthesisRequest(uttId = "v2-ref", segIndex = 1, text = "ターゲット話者に変換します。"),
+            EngineSynthesisRequest(uttId = "v2-ref", segIndex = 2, text = "ターゲット話者に変換します。"),
             cancelFlag = AtomicBoolean(false),
         ).toList()
         assertTrue(chunksRef.isNotEmpty())
-        assertEquals(10, vc.v2EstimatorSteps)
+        assertEquals(15, vc.v2EstimatorSteps)
         assertEquals(2, vc.v2StyleCalls) // cached from loadVoiceProfile, not recomputed
         engine.release()
     }

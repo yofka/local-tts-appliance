@@ -351,7 +351,7 @@ internal object SeedVcAudioFeatures {
     /**
      * High-quality Hann-windowed sinc resampler (falls back to identity when `srcSr == dstSr`).
      */
-    fun resampleSinc(input: FloatArray, srcSr: Int, dstSr: Int, halfWidth: Int = 8): FloatArray {
+    fun resampleSinc(input: FloatArray, srcSr: Int, dstSr: Int, halfWidth: Int = 4): FloatArray {
         if (srcSr == dstSr || srcSr <= 0 || dstSr <= 0 || input.isEmpty()) return input
         if (input.size < 4) {
             return GoogleTtsSeedVcEngine.resampleLinear(input, srcSr, dstSr)
