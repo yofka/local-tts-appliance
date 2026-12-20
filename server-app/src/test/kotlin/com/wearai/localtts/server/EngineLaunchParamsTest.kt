@@ -128,4 +128,35 @@ class EngineLaunchParamsTest {
             TtsForegroundService.resetStateForTests()
         }
     }
+
+    @Test
+    fun selectsOnlyLatestThreeStartupLogLinesWithDiagnosticsFallback() {
+        val fiveLines = listOf("line1", "line2", "line3", "line4", "line5")
+        assertEquals(
+            listOf("line3", "line4", "line5"),
+            com.wearai.localtts.server.ui.selectRecentStartupLogs(fiveLines),
+        )
+
+        val fallback = "diag1\ndiag2\ndiag3\ndiag4"
+        assertEquals(
+            listOf("diag2", "diag3", "diag4"),
+            com.wearai.localtts.server.ui.selectRecentStartupLogs(emptyList(), fallbackDiagnostics = fallback),
+        )
+
+        TtsForegroundService.resetStateForTests()
+        try {
+            TtsForegroundService.appendStartupLog("step1")
+            TtsForegroundService.appendStartupLog("step2")
+            TtsForegroundService.appendStartupLog("step2") // duplicate ignored
+            TtsForegroundService.appendStartupLog("step3")
+            TtsForegroundService.appendStartupLog("step4")
+            val recent = com.wearai.localtts.server.ui.selectRecentStartupLogs(TtsForegroundService.state.value.startupLogs)
+            assertEquals(3, recent.size)
+            assertTrue(recent[0].endsWith("step2"))
+            assertTrue(recent[1].endsWith("step3"))
+            assertTrue(recent[2].endsWith("step4"))
+        } finally {
+            TtsForegroundService.resetStateForTests()
+        }
+    }
 }

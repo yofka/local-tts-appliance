@@ -1,7 +1,9 @@
 package com.wearai.localtts.server.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +74,30 @@ internal fun shouldUseFoldableTwoPane(widthDp: Float, mode: FoldableLayoutMode):
     FoldableLayoutMode.AUTO -> widthDp >= 600f
     FoldableLayoutMode.TWO_PANE -> true
     FoldableLayoutMode.SINGLE_PANE -> false
+}
+
+internal const val DEFAULT_VISIBLE_STARTUP_LOG_LINES = 3
+
+/**
+ * Returns at most the latest [maxLines] startup log entries for compact UI display,
+ * falling back to line-split [fallbackDiagnostics] when no explicit startup log list exists.
+ */
+internal fun selectRecentStartupLogs(
+    logs: List<String>,
+    fallbackDiagnostics: String = "",
+    maxLines: Int = DEFAULT_VISIBLE_STARTUP_LOG_LINES,
+): List<String> {
+    val limit = maxLines.coerceAtLeast(1)
+    val cleaned = logs.map { it.trim() }.filter { it.isNotEmpty() }
+    if (cleaned.isNotEmpty()) {
+        return cleaned.takeLast(limit)
+    }
+    return fallbackDiagnostics
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+        .takeLast(limit)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -593,12 +620,50 @@ private fun DashboardGeneratorPane(
                     onChange = onDraftParamsChange,
                 )
 
-                if (state.runtimeDiagnostics.isNotEmpty()) {
-                    Text(
-                        text = state.runtimeDiagnostics,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall,
+                val recentStartupLogs = remember(state.startupLogs, state.runtimeDiagnostics) {
+                    selectRecentStartupLogs(
+                        logs = state.startupLogs,
+                        fallbackDiagnostics = state.runtimeDiagnostics,
+                        maxLines = DEFAULT_VISIBLE_STARTUP_LOG_LINES,
                     )
+                }
+                var startupLogsExpanded by remember { mutableStateOf(false) }
+
+                if (recentStartupLogs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "サーバー起動ログ（最新${DEFAULT_VISIBLE_STARTUP_LOG_LINES}行）",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        TextButton(onClick = { startupLogsExpanded = !startupLogsExpanded }) {
+                            Text(if (startupLogsExpanded) "折りたたむ" else "表示 (${recentStartupLogs.size}行)")
+                        }
+                    }
+                    if (startupLogsExpanded) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .padding(8.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                recentStartupLogs.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (state.isBusy) {

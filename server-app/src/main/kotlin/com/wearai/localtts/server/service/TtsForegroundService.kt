@@ -44,6 +44,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class ServerPendingAction {
     NONE,
@@ -77,6 +80,7 @@ data class ServerUiState(
     val telemetry: DeviceTelemetrySnapshot = DeviceTelemetrySnapshot(),
     val lastMetrics: SynthesisMetrics? = null,
     val runtimeDiagnostics: String = "",
+    val startupLogs: List<String> = emptyList(),
     val statusMessage: String = "停止中",
 ) {
     val isBusy: Boolean get() = pendingAction != ServerPendingAction.NONE
@@ -228,12 +232,14 @@ class TtsForegroundService : Service() {
                         else -> null
                     }
                     val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
+                    appendStartupLog("初期化開始: ${normalizedParams.engineId} (${normalizedParams.backend.name}) / モデル: ${resolvedModelDir?.name ?: "なし"}")
 
                     engine.initialize(
                         modelDir = resolvedModelDir,
                         config = normalizedParams.toRuntimeConfig(gpuCacheDir = cacheDir),
                     )
                     ensureActive()
+                    appendStartupLog("エンジン初期化完了: ${engine.id}")
                     voiceStore.scanDirectory()
                     val voiceProfile = voiceStore.get("default")
                     if (!engine.capabilities.requiresReferenceAudio || voiceProfile.referenceWavPath != null) {
@@ -261,6 +267,10 @@ class TtsForegroundService : Service() {
                         else -> ""
                     }
                     val snap = watchdog.snapshot()
+                    appendStartupLog("稼働開始 :$port (${normalizedParams.compactTag()})")
+                    if (diagnostics.isNotBlank()) {
+                        appendStartupLog(diagnostics)
+                    }
                     _state.value = _state.value.copy(
                         isRunning = true,
                         pendingAction = ServerPendingAction.NONE,
@@ -280,6 +290,7 @@ class TtsForegroundService : Service() {
                     updateNotification(buildEndpointSummary(snap.localAddresses, port))
 
                     telemetryJob = serviceScope.launch {
+                        var lastLoggedDiag = diagnostics
                         while (isActive) {
                             val currentSnap = watchdog.snapshot()
                             val latestDiag = when (val eng = activeEngine) {
@@ -287,6 +298,10 @@ class TtsForegroundService : Service() {
                                 is GoogleTtsSeedVcEngine -> eng.runtimeDiagnostics
                                 is PhononTtsEngine -> eng.runtimeDiagnostics
                                 else -> _state.value.runtimeDiagnostics
+                            }
+                            if (latestDiag.isNotBlank() && latestDiag != lastLoggedDiag) {
+                                lastLoggedDiag = latestDiag
+                                appendStartupLog(latestDiag)
                             }
                             _state.value = _state.value.copy(
                                 telemetry = currentSnap,
@@ -313,6 +328,7 @@ class TtsForegroundService : Service() {
                             "ネイティブライブラリ未同梱: このAPKは純Kotlin/ONNX版です ($rawMsg)"
                         else -> rawMsg
                     }
+                    appendStartupLog("エラー: $friendly")
                     _state.value = _state.value.copy(
                         isRunning = false,
                         pendingAction = ServerPendingAction.NONE,
@@ -441,6 +457,25 @@ class TtsForegroundService : Service() {
         private val _state = MutableStateFlow(ServerUiState())
         val state: StateFlow<ServerUiState> = _state.asStateFlow()
 
+        private const val MAX_STARTUP_LOG_ENTRIES = 50
+
+        private fun formatStartupLogLine(message: String): String {
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            return "[$ts] ${message.trim()}"
+        }
+
+        internal fun appendStartupLog(message: String) {
+            val cleaned = message.trim()
+            if (cleaned.isEmpty()) return
+            while (true) {
+                val cur = _state.value
+                val lastBody = cur.startupLogs.lastOrNull()?.substringAfter("] ", "")
+                if (lastBody == cleaned) return
+                val updated = (cur.startupLogs + formatStartupLogLine(cleaned)).takeLast(MAX_STARTUP_LOG_ENTRIES)
+                if (_state.compareAndSet(cur, cur.copy(startupLogs = updated))) return
+            }
+        }
+
         /**
          * Atomically transitions state from [ServerPendingAction.NONE] to [ServerPendingAction.STARTING].
          * Returns `false` if a start or stop transition is already in flight, preventing double-taps.
@@ -449,9 +484,12 @@ class TtsForegroundService : Service() {
             while (true) {
                 val cur = _state.value
                 if (cur.pendingAction != ServerPendingAction.NONE) return false
+                val msg = "初期化中: $engineId (${backend.name})..."
+                val updatedLogs = (cur.startupLogs + formatStartupLogLine(msg)).takeLast(MAX_STARTUP_LOG_ENTRIES)
                 val next = cur.copy(
                     pendingAction = ServerPendingAction.STARTING,
-                    statusMessage = "初期化中: $engineId (${backend.name})...",
+                    startupLogs = updatedLogs,
+                    statusMessage = msg,
                 )
                 if (_state.compareAndSet(cur, next)) return true
             }
@@ -465,15 +503,19 @@ class TtsForegroundService : Service() {
             while (true) {
                 val cur = _state.value
                 if (cur.pendingAction != ServerPendingAction.NONE) return false
+                val msg = "停止処理中..."
+                val updatedLogs = (cur.startupLogs + formatStartupLogLine(msg)).takeLast(MAX_STARTUP_LOG_ENTRIES)
                 val next = cur.copy(
                     pendingAction = ServerPendingAction.STOPPING,
-                    statusMessage = "停止処理中...",
+                    startupLogs = updatedLogs,
+                    statusMessage = msg,
                 )
                 if (_state.compareAndSet(cur, next)) return true
             }
         }
 
         fun clearPendingOnLaunchError(errorMessage: String) {
+            appendStartupLog(errorMessage)
             _state.value = _state.value.copy(
                 pendingAction = ServerPendingAction.NONE,
                 statusMessage = errorMessage,
