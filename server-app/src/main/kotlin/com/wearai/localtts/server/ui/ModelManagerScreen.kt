@@ -58,6 +58,8 @@ fun ModelManagerScreen(
     onDeleteAllFiles: (engineId: String) -> Unit,
     onCopyPath: (path: String) -> Unit,
     onUpdateHfToken: (token: String) -> Unit = {},
+    onVerifyHfToken: (token: String?) -> Unit = {},
+    onOpenUrl: (url: String) -> Unit = {},
     pathCopyNotice: String = "",
     modifier: Modifier = Modifier,
 ) {
@@ -66,7 +68,7 @@ fun ModelManagerScreen(
     var revealTokenText by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.savedHfToken) {
-        if (hfTokenInput.trim() != state.savedHfToken) {
+        if (ModelStorageManager.normalizeHfToken(hfTokenInput) != state.savedHfToken) {
             hfTokenInput = state.savedHfToken
         }
     }
@@ -123,6 +125,14 @@ fun ModelManagerScreen(
                         onClick = { showTokenField = !showTokenField },
                         label = { Text(if (hfTokenInput.isNotBlank()) "HFトークン保存済み" else "HFトークン設定 (任意)") },
                     )
+                    if (hfTokenInput.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onVerifyHfToken(hfTokenInput) },
+                            enabled = !state.isVerifyingToken,
+                        ) {
+                            Text(if (state.isVerifyingToken) "確認中..." else "トークン確認")
+                        }
+                    }
                 }
                 if (showTokenField) {
                     OutlinedTextField(
@@ -137,12 +147,26 @@ fun ModelManagerScreen(
                         visualTransformation = if (revealTokenText) VisualTransformation.None else PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Text(
+                        text = "Gatedモデル (Phonon等) には ①モデルページでの利用規約同意 と ②Fine-grainedトークンの「Read access to contents of all public gated repos you can access」ON（またはClassic Readトークン）が必要です。",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         TextButton(onClick = { revealTokenText = !revealTokenText }) {
                             Text(if (revealTokenText) "トークンを隠す" else "トークンを表示")
+                        }
+                        TextButton(
+                            onClick = { onOpenUrl("https://huggingface.co/settings/tokens") },
+                        ) {
+                            Text("HFトークン設定を開く")
+                        }
+                        TextButton(
+                            onClick = { onOpenUrl("https://huggingface.co/${ModelStorageManager.DEFAULT_GATED_CHECK_REPO}") },
+                        ) {
+                            Text("Phonon同意ページを開く")
                         }
                         if (hfTokenInput.isNotBlank()) {
                             TextButton(
@@ -155,6 +179,17 @@ fun ModelManagerScreen(
                             }
                         }
                     }
+                }
+                if (state.hfTokenStatus.isNotEmpty()) {
+                    Text(
+                        text = state.hfTokenStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.hfTokenStatus.startsWith("エラー")) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
                 }
                 if (pathCopyNotice.isNotEmpty()) {
                     Text(
@@ -169,12 +204,13 @@ fun ModelManagerScreen(
         state.models.forEach { info ->
             ManagedModelCard(
                 info = info,
-                hfToken = hfTokenInput.trim().ifEmpty { null },
+                hfToken = ModelStorageManager.normalizeHfToken(hfTokenInput).ifEmpty { null },
                 onStartDownload = onStartDownload,
                 onCancelDownload = onCancelDownload,
                 onDeleteFile = onDeleteFile,
                 onDeleteAllFiles = onDeleteAllFiles,
                 onCopyPath = onCopyPath,
+                onOpenUrl = onOpenUrl,
             )
         }
 
@@ -192,6 +228,7 @@ private fun ManagedModelCard(
     onDeleteFile: (engineId: String, relativePath: String) -> Unit,
     onDeleteAllFiles: (engineId: String) -> Unit,
     onCopyPath: (path: String) -> Unit,
+    onOpenUrl: (url: String) -> Unit = {},
 ) {
     var sourceInput by remember(info.engineId) { mutableStateOf(info.defaultSourceUrl) }
     var filesExpanded by remember(info.engineId) { mutableStateOf(true) }
@@ -338,6 +375,12 @@ private fun ManagedModelCard(
                 }
                 OutlinedButton(onClick = { onCopyPath(info.storageDirPath) }) {
                     Text("パスコピー")
+                }
+                val parsedRepo = ModelStorageManager.parseHuggingFaceRepo(sourceInput)
+                if (parsedRepo != null) {
+                    TextButton(onClick = { onOpenUrl("https://huggingface.co/$parsedRepo") }) {
+                        Text("HFページを開く")
+                    }
                 }
                 if (info.files.isNotEmpty()) {
                     TextButton(onClick = { filesExpanded = !filesExpanded }) {

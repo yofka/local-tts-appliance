@@ -104,6 +104,8 @@ fun ServerDashboardScreen(
     onDeleteAllModelFiles: (engineId: String) -> Unit = {},
     onCopyModelPath: (path: String) -> Unit = {},
     onUpdateHfToken: (token: String) -> Unit = {},
+    onVerifyHfToken: (token: String?) -> Unit = {},
+    onOpenExternalUrl: (url: String) -> Unit = {},
     modelCopyNotice: String = "",
     onRequestBatteryExemption: () -> Unit,
     onRunLocalSelfTest: () -> Unit,
@@ -370,6 +372,8 @@ fun ServerDashboardScreen(
                                 onDeleteAllFiles = onDeleteAllModelFiles,
                                 onCopyPath = onCopyModelPath,
                                 onUpdateHfToken = onUpdateHfToken,
+                                onVerifyHfToken = onVerifyHfToken,
+                                onOpenUrl = onOpenExternalUrl,
                                 pathCopyNotice = modelCopyNotice,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -429,6 +433,8 @@ fun ServerDashboardScreen(
                     onDeleteAllFiles = onDeleteAllModelFiles,
                     onCopyPath = onCopyModelPath,
                     onUpdateHfToken = onUpdateHfToken,
+                    onVerifyHfToken = onVerifyHfToken,
+                    onOpenUrl = onOpenExternalUrl,
                     pathCopyNotice = modelCopyNotice,
                     modifier = Modifier.padding(padding),
                 )

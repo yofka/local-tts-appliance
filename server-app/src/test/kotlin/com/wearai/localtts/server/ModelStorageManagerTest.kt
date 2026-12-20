@@ -378,4 +378,139 @@ class ModelStorageManagerTest {
             manager.release()
         }
     }
+
+    @Test
+    fun normalizesHfTokenStrippingBearerQuotesWhitespaceAndInvisibleChars() {
+        assertEquals("hf_abc123", ModelStorageManager.normalizeHfToken("  Bearer hf_abc123 \r\n"))
+        assertEquals("hf_abc123", ModelStorageManager.normalizeHfToken("\"bearer hf_abc123\""))
+        assertEquals("hf_abc123", ModelStorageManager.normalizeHfToken("\u3000\u200B'hf_abc123'\uFEFF"))
+        assertEquals("hf_abc123", ModelStorageManager.normalizeHfToken("Bearer Bearer hf_abc123"))
+        assertEquals("", ModelStorageManager.normalizeHfToken("   \n\t  "))
+        assertEquals("https://huggingface.co/gradium/phonon-40m-ja/resolve/main/config.json",
+            ModelStorageManager.normalizeHuggingFaceUrl("http://www.huggingface.co/gradium/phonon-40m-ja/resolve/main/config.json"))
+        assertEquals("https://huggingface.co/gradium/phonon-40m-ja/resolve/main/config.json",
+            ModelStorageManager.normalizeHuggingFaceUrl("https://hf.co/gradium/phonon-40m-ja/resolve/main/config.json"))
+    }
+
+    @Test
+    fun selectsOnlyQ8GgufForPhononWhenBothQ4kAndQ8Exist() = runBlocking {
+        val q8Payload = ByteArray(1024) { 0x22 }
+        val cfgPayload = """{"sample_rate":24000}""".toByteArray()
+        val voicePayload = ByteArray(256) { 0x55 }
+        val treeJson = """
+            [
+              {"type":"file","path":"config.json","size":${cfgPayload.size}},
+              {"type":"file","path":"default-voice.safetensors","size":${voicePayload.size}},
+              {"type":"file","path":"model.q4k.gguf","size":99999},
+              {"type":"file","path":"model.q8.gguf","size":${q8Payload.size}},
+              {"type":"file","path":"model.safetensors","size":99999}
+            ]
+        """.trimIndent().toByteArray()
+
+        val client = fakeHttpClient(
+            mapOf(
+                "/api/models/gradium/phonon-40m-ja/tree/main" to treeJson,
+                "/gradium/phonon-40m-ja/resolve/main/config.json" to cfgPayload,
+                "/gradium/phonon-40m-ja/resolve/main/default-voice.safetensors" to voicePayload,
+                "/gradium/phonon-40m-ja/resolve/main/model.q8.gguf" to q8Payload,
+            ),
+        )
+        val manager = ModelStorageManager(
+            modelsRootDir = tempFolder.newFolder("models_phonon_q8"),
+            okHttpClient = client,
+            hfApiBaseUrl = "https://mock.huggingface.local",
+        )
+        try {
+            manager.startDownload(PhononTtsEngine.ENGINE_ID, "gradium/phonon-40m-ja").join()
+            val info = manager.state.value.models.first { it.engineId == PhononTtsEngine.ENGINE_ID }
+            assertEquals(ModelReadiness.READY, info.readiness)
+            assertEquals(
+                listOf("config.json", "default-voice.safetensors", "model.q8.gguf"),
+                info.files.map { it.relativePath },
+            )
+        } finally {
+            manager.release()
+        }
+    }
+
+    @Test
+    fun diagnosesFineGrainedMissingGatedPermissionAndUnacceptedTerms() = runBlocking {
+        val treeJson = """[{"type":"file","path":"config.json","size":100}]""".toByteArray()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val auth = req.header("Authorization")
+                val path = req.url.encodedPath
+                when {
+                    path == "/api/models/gradium/phonon-40m-ja/tree/main" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(treeJson.toResponseBody("application/json".toMediaType())).build()
+                    path == "/api/whoami-v2" && auth == "Bearer hf_fg_no_gated" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(
+                                """{"name":"alice","auth":{"accessToken":{"role":"write","fineGrained":{"canReadGatedRepos":false,"scoped":[]}}}}"""
+                                    .toResponseBody("application/json".toMediaType()),
+                            ).build()
+                    path == "/api/whoami-v2" && auth == "Bearer hf_valid_not_agreed" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(
+                                """{"name":"bob","auth":{"accessToken":{"role":"read"}}}"""
+                                    .toResponseBody("application/json".toMediaType()),
+                            ).build()
+                    path == "/api/whoami-v2" && auth == "Bearer hf_valid_ok" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(
+                                """{"name":"carol","auth":{"accessToken":{"role":"read"}}}"""
+                                    .toResponseBody("application/json".toMediaType()),
+                            ).build()
+                    path == "/api/whoami-v2" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(401).message("Unauthorized")
+                            .body("""{"error":"Invalid username or password."}""".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    path == "/gradium/phonon-40m-ja/resolve/main/config.json" && auth == "Bearer hf_valid_ok" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("""{}""".toResponseBody("application/json".toMediaType())).build()
+                    path == "/gradium/phonon-40m-ja/resolve/main/config.json" ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(403).message("Forbidden")
+                            .header("X-Error-Code", "GatedRepo")
+                            .header("X-Error-Message", "Access to model gradium/phonon-40m-ja is restricted.")
+                            .body("Access restricted".toResponseBody("text/plain".toMediaType())).build()
+                    else ->
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
+                            .body("Not Found".toResponseBody("text/plain".toMediaType())).build()
+                }
+            }
+            .build()
+
+        val manager = ModelStorageManager(
+            modelsRootDir = tempFolder.newFolder("models_diag"),
+            okHttpClient = client,
+            hfApiBaseUrl = "https://mock.huggingface.local",
+        )
+        try {
+            // Case 1: Fine-grained token without gated repo read permission
+            manager.startDownload(PhononTtsEngine.ENGINE_ID, "gradium/phonon-40m-ja", "Bearer hf_fg_no_gated").join()
+            val msg1 = manager.state.value.models.first { it.engineId == PhononTtsEngine.ENGINE_ID }.lastMessage
+            assertTrue("Expected fine-grained hint, got: $msg1", msg1.contains("Fine-grained") && msg1.contains("alice"))
+
+            // Case 2: Valid classic token but user hasn't agreed to gated terms
+            manager.startDownload(PhononTtsEngine.ENGINE_ID, "gradium/phonon-40m-ja", "hf_valid_not_agreed").join()
+            val msg2 = manager.state.value.models.first { it.engineId == PhononTtsEngine.ENGINE_ID }.lastMessage
+            assertTrue("Expected terms agreement hint, got: $msg2", msg2.contains("利用規約に同意") && msg2.contains("bob"))
+
+            // Case 3: Invalid token
+            manager.startDownload(PhononTtsEngine.ENGINE_ID, "gradium/phonon-40m-ja", "hf_bad_token").join()
+            val msg3 = manager.state.value.models.first { it.engineId == PhononTtsEngine.ENGINE_ID }.lastMessage
+            assertTrue("Expected invalid token hint, got: $msg3", msg3.contains("無効または期限切れ"))
+
+            // Case 4: verifyHfToken for OK and error states
+            manager.verifyHfToken("hf_valid_ok").join()
+            assertTrue(manager.state.value.hfTokenStatus.startsWith("OK: carol"))
+
+            manager.verifyHfToken("hf_fg_no_gated").join()
+            assertTrue(manager.state.value.hfTokenStatus.contains("Gated リポジトリ読取権限が OFF"))
+        } finally {
+            manager.release()
+        }
+    }
 }

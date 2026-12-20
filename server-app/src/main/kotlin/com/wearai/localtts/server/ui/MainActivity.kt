@@ -151,6 +151,16 @@ class MainActivity : ComponentActivity() {
                     onUpdateHfToken = { token ->
                         modelStorageManager.updateHfToken(token)
                     },
+                    onVerifyHfToken = { token ->
+                        modelStorageManager.verifyHfToken(hfToken = token)
+                    },
+                    onOpenExternalUrl = { url ->
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }.onFailure {
+                            modelCopyNotice = "ブラウザを開けませんでした: ${it.message}"
+                        }
+                    },
                     modelCopyNotice = modelCopyNotice,
                     onRequestBatteryExemption = {
                         val intent = Intent(

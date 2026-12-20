@@ -82,6 +82,43 @@ data class ModelManagerUiState(
     val totalStorageBytes: Long = 0L,
     val models: List<ManagedModelInfo> = emptyList(),
     val savedHfToken: String = "",
+    val hfTokenStatus: String = "",
+    val isVerifyingToken: Boolean = false,
+)
+
+@Serializable
+internal data class HfWhoAmIResponse(
+    val name: String = "",
+    val auth: HfAuthInfo? = null,
+)
+
+@Serializable
+internal data class HfAuthInfo(
+    val accessToken: HfAccessTokenInfo? = null,
+)
+
+@Serializable
+internal data class HfAccessTokenInfo(
+    val displayName: String = "",
+    val role: String = "",
+    val fineGrained: HfFineGrainedInfo? = null,
+)
+
+@Serializable
+internal data class HfFineGrainedInfo(
+    val canReadGatedRepos: Boolean? = null,
+    val scoped: List<HfScopedEntry> = emptyList(),
+)
+
+@Serializable
+internal data class HfScopedEntry(
+    val entity: HfScopedEntity? = null,
+    val permissions: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class HfScopedEntity(
+    val name: String = "",
 )
 
 @Serializable
@@ -123,12 +160,19 @@ class ModelStorageManager(
     private val progressByEngine = ConcurrentHashMap<String, ModelDownloadProgress>()
     private val messageByEngine = ConcurrentHashMap<String, String>()
     @Volatile
-    private var savedHfToken: String = loadPersistedHfToken().trim()
+    private var savedHfToken: String = normalizeHfToken(loadPersistedHfToken())
+    @Volatile
+    private var hfTokenStatus: String = ""
+    @Volatile
+    private var isVerifyingToken: Boolean = false
+    private var verifyTokenJob: Job? = null
 
     private val _state = MutableStateFlow(
         ModelManagerUiState(
             modelsRootPath = modelsRootDir.absolutePath,
             savedHfToken = savedHfToken,
+            hfTokenStatus = hfTokenStatus,
+            isVerifyingToken = isVerifyingToken,
         ),
     )
     val state: StateFlow<ModelManagerUiState> = _state.asStateFlow()
@@ -140,10 +184,102 @@ class ModelStorageManager(
     fun modelDirFor(engineId: String): File = File(modelsRootDir, engineId)
 
     fun updateHfToken(token: String) {
-        val cleaned = token.trim()
+        val cleaned = normalizeHfToken(token)
         savedHfToken = cleaned
+        hfTokenStatus = ""
         persistHfToken(cleaned)
-        _state.value = _state.value.copy(savedHfToken = cleaned)
+        _state.value = _state.value.copy(
+            savedHfToken = cleaned,
+            hfTokenStatus = "",
+        )
+    }
+
+    fun verifyHfToken(
+        hfToken: String? = null,
+        gatedRepoId: String = DEFAULT_GATED_CHECK_REPO,
+    ): Job {
+        verifyTokenJob?.cancel()
+        val job = scope.launch {
+            isVerifyingToken = true
+            hfTokenStatus = "HFトークンと $gatedRepoId のアクセス権を確認中..."
+            refreshAll()
+            try {
+                val effectiveToken = resolveEffectiveToken(hfToken)
+                if (effectiveToken == null) {
+                    hfTokenStatus = "エラー: HFトークンが未設定です。Hugging Face の Access Token (hf_...) を入力してください。"
+                    return@launch
+                }
+                val invalidChar = findInvalidHeaderTokenChar(effectiveToken)
+                if (invalidChar != null) {
+                    hfTokenStatus = "エラー: HFトークンに不正な文字が含まれています（コピー時に余分な文字が混入していないか確認してください）。"
+                    return@launch
+                }
+
+                val whoAmI = queryWhoAmI(effectiveToken)
+                if (whoAmI == null) {
+                    hfTokenStatus = "エラー: HFトークンが無効または期限切れです (HTTP 401)。Hugging Face でトークンを再確認してください。"
+                    return@launch
+                }
+
+                val userLabel = whoAmI.name.ifBlank { "認証済みユーザー" }
+                val tokenInfo = whoAmI.auth?.accessToken
+                val fineGrained = tokenInfo?.fineGrained
+                val isFineGrained = fineGrained != null
+                val hasGatedScope = fineGrained == null ||
+                    fineGrained.canReadGatedRepos == true ||
+                    fineGrained.scoped.any { entry ->
+                        entry.entity?.name.equals(gatedRepoId, ignoreCase = true) &&
+                            entry.permissions.any { p -> p.contains("read", ignoreCase = true) }
+                    }
+                val roleLabel = when {
+                    isFineGrained -> "Fine-grained (Gated読取: ${if (hasGatedScope) "ON" else "OFF"})"
+                    tokenInfo?.role?.isNotBlank() == true -> tokenInfo.role
+                    else -> "classic"
+                }
+
+                val probeUrl = "${hfApiBaseUrl.trimEnd('/')}/$gatedRepoId/resolve/main/config.json"
+                val probeReq = Request.Builder()
+                    .url(probeUrl)
+                    .head()
+                    .header("Authorization", "Bearer $effectiveToken")
+                    .build()
+
+                val probeResult = okHttpClient.newCall(probeReq).execute().use { resp ->
+                    val errCode = resp.header("X-Error-Code").orEmpty()
+                    val errMsg = resp.header("X-Error-Message").orEmpty()
+                    Triple(resp.code, errCode, errMsg)
+                }
+
+                val (code, errCode, errMsg) = probeResult
+                hfTokenStatus = when {
+                    code in 200..299 ->
+                        "OK: $userLabel [$roleLabel] — $gatedRepoId にアクセス可能です（ダウンロード可能）"
+                    !hasGatedScope ->
+                        "エラー: $userLabel の Fine-grained トークンで Gated リポジトリ読取権限が OFF です。" +
+                            "Hugging Face のトークン設定で「Read access to contents of all public gated repos you can access」を有効にするか、Classic の Read トークンを使用してください。"
+                    code == 403 || errCode.equals("GatedRepo", ignoreCase = true) ->
+                        buildString {
+                            append("エラー: トークンは有効 ($userLabel / $roleLabel) ですが、$gatedRepoId のアクセスが拒否されました (HTTP $code)。")
+                            append("ブラウザで https://huggingface.co/$gatedRepoId にログインし、利用規約に同意（Agree and access repository）してください。")
+                            if (errMsg.isNotBlank()) append(" [詳細: $errMsg]")
+                        }
+                    else ->
+                        buildString {
+                            append("エラー: トークンは有効 ($userLabel / $roleLabel) ですが、$gatedRepoId の確認に失敗しました (HTTP $code)。")
+                            if (errMsg.isNotBlank()) append(" [詳細: $errMsg]")
+                        }
+                }
+            } catch (_: CancellationException) {
+                hfTokenStatus = "トークン確認をキャンセルしました"
+            } catch (t: Throwable) {
+                hfTokenStatus = "エラー: トークン確認に失敗しました (${t.message ?: t::class.simpleName})"
+            } finally {
+                isVerifyingToken = false
+                refreshAll()
+            }
+        }
+        verifyTokenJob = job
+        return job
     }
 
     fun refreshAll() {
@@ -154,6 +290,8 @@ class ModelStorageManager(
             totalStorageBytes = totalBytes,
             models = infos,
             savedHfToken = savedHfToken,
+            hfTokenStatus = hfTokenStatus,
+            isVerifyingToken = isVerifyingToken,
         )
     }
 
@@ -181,14 +319,17 @@ class ModelStorageManager(
                     ),
                 )
 
-                val effectiveToken = hfToken?.trim()?.ifEmpty { null } ?: savedHfToken.ifEmpty { null }
+                val effectiveToken = resolveEffectiveToken(hfToken)
+                if (effectiveToken != null && findInvalidHeaderTokenChar(effectiveToken) != null) {
+                    error("HFトークンに不正な文字が含まれています。余分な空白・改行・記号を除いて hf_... のみを入力してください。")
+                }
                 val hfRepo = parseHuggingFaceRepo(trimmedSource)
                 if (hfRepo != null) {
                     downloadFromHuggingFaceRepo(engineId, hfRepo, targetDir, effectiveToken)
                 } else if (trimmedSource.lowercase().substringBefore("?").endsWith(".zip")) {
-                    downloadAndExtractZip(engineId, trimmedSource, targetDir, effectiveToken)
+                    downloadAndExtractZip(engineId, normalizeHuggingFaceUrl(trimmedSource), targetDir, effectiveToken)
                 } else if (trimmedSource.startsWith("http://") || trimmedSource.startsWith("https://")) {
-                    downloadSingleUrl(engineId, trimmedSource, targetDir, effectiveToken)
+                    downloadSingleUrl(engineId, normalizeHuggingFaceUrl(trimmedSource), targetDir, effectiveToken)
                 } else {
                     error("未対応の形式です。Hugging Faceリポジトリ (例: gradium/phonon-40m-ja) または http(s) URL を指定してください。")
                 }
@@ -243,9 +384,83 @@ class ModelStorageManager(
     }
 
     fun release() {
+        verifyTokenJob?.cancel()
+        verifyTokenJob = null
         activeDownloads.values.forEach { it.cancel() }
         activeDownloads.clear()
         scope.cancel()
+    }
+
+    private fun resolveEffectiveToken(hfToken: String?): String? {
+        val fromArg = normalizeHfToken(hfToken)
+        if (fromArg.isNotEmpty()) return fromArg
+        val fromSaved = normalizeHfToken(savedHfToken)
+        return fromSaved.ifEmpty { null }
+    }
+
+    private fun queryWhoAmI(hfToken: String): HfWhoAmIResponse? {
+        val whoAmIUrl = "${hfApiBaseUrl.trimEnd('/')}/api/whoami-v2"
+        val req = Request.Builder()
+            .url(whoAmIUrl)
+            .header("Authorization", "Bearer $hfToken")
+            .build()
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val bodyStr = resp.body?.string().orEmpty()
+                if (bodyStr.isBlank()) return@use null
+                json.decodeFromString<HfWhoAmIResponse>(bodyStr)
+            }
+        }.getOrNull()
+    }
+
+    private fun buildHfAuthFailureHint(
+        httpCode: Int,
+        repoId: String?,
+        hfToken: String?,
+        errorCode: String,
+        errorMessage: String,
+        responseBodySnippet: String,
+    ): String {
+        val detail = errorMessage.ifBlank { responseBodySnippet }.trim()
+        val detailSuffix = if (detail.isNotBlank()) " [HF応答: $detail]" else ""
+        if (httpCode != 401 && httpCode != 403) {
+            return detailSuffix
+        }
+        if (hfToken.isNullOrBlank()) {
+            val repoNote = repoId?.let { "https://huggingface.co/$it で利用規約に同意した上で、" } ?: ""
+            return "（Gatedモデルまたは非公開リポジトリです。${repoNote}HFトークンを設定してください）$detailSuffix"
+        }
+
+        val whoAmI = queryWhoAmI(hfToken)
+        if (whoAmI == null) {
+            return "（設定されているHFトークンが無効または期限切れです。トークンを再確認・再発行してください）$detailSuffix"
+        }
+
+        val userLabel = whoAmI.name.ifBlank { "認証済みユーザー" }
+        val fineGrained = whoAmI.auth?.accessToken?.fineGrained
+        val lacksGatedPermission = fineGrained != null &&
+            fineGrained.canReadGatedRepos != true &&
+            (repoId == null || fineGrained.scoped.none { entry ->
+                entry.entity?.name.equals(repoId, ignoreCase = true) &&
+                    entry.permissions.any { p -> p.contains("read", ignoreCase = true) }
+            })
+
+        if (lacksGatedPermission) {
+            return "（HFトークン[$userLabel]は有効ですが、Fine-grainedトークンの「Read access to contents of all public gated repos you can access」がOFFです。" +
+                "Hugging Faceのトークン設定でこの権限をONにするか、ClassicのReadトークンを使用してください）$detailSuffix"
+        }
+
+        val isGated = errorCode.equals("GatedRepo", ignoreCase = true) ||
+            detail.contains("gated", ignoreCase = true) ||
+            detail.contains("authorized list", ignoreCase = true) ||
+            detail.contains("restricted", ignoreCase = true)
+        val repoUrl = repoId?.let { "https://huggingface.co/$it" } ?: "対象モデルページ"
+        if (isGated || httpCode == 403) {
+            return "（HFトークン[$userLabel]は有効ですがアクセス拒否されました。ブラウザで $repoUrl に同アカウントでログインし、" +
+                "利用規約に同意（Agree and access repository）しているか確認してください）$detailSuffix"
+        }
+        return "（HFトークン[$userLabel]で認証に失敗しました。リポジトリ名とアクセス権限を確認してください）$detailSuffix"
     }
 
     private suspend fun downloadFromHuggingFaceRepo(
@@ -261,10 +476,20 @@ class ModelStorageManager(
         }
         val nodes: List<HfTreeNode> = okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
+                val errCode = resp.header("X-Error-Code").orEmpty()
+                val errMsg = resp.header("X-Error-Message").orEmpty()
+                val bodySnippet = runCatching { resp.body?.string().orEmpty().take(240) }.getOrDefault("")
                 val hint = when (resp.code) {
-                    401, 404 -> "（リポジトリが存在しないか非公開です。リポジトリIDまたはHFトークンを確認してください）"
-                    403 -> "（アクセス拒否：Gatedモデルの場合はHFサイトで承諾し、HFトークンを設定してください）"
-                    else -> ""
+                    401, 403 -> buildHfAuthFailureHint(
+                        httpCode = resp.code,
+                        repoId = repoId,
+                        hfToken = hfToken,
+                        errorCode = errCode,
+                        errorMessage = errMsg,
+                        responseBodySnippet = bodySnippet,
+                    )
+                    404 -> "（リポジトリが存在しないか非公開です。リポジトリIDまたはHFトークンを確認してください）"
+                    else -> if (errMsg.isNotBlank()) " [$errMsg]" else ""
                 }
                 error("Hugging Face API エラー (HTTP ${resp.code}): $repoId$hint")
             }
@@ -308,6 +533,7 @@ class ModelStorageManager(
                 url = fileUrl,
                 destFile = destFile,
                 hfToken = hfToken,
+                repoIdHint = repoId,
                 onChunk = { fileBytes, _ ->
                     updateProgress(
                         ModelDownloadProgress(
@@ -434,21 +660,38 @@ class ModelStorageManager(
         url: String,
         destFile: File,
         hfToken: String?,
+        repoIdHint: String? = null,
         onChunk: (bytesWritten: Long, contentLength: Long) -> Unit,
     ) {
-        val reqBuilder = Request.Builder().url(url)
-        if (hfToken != null) {
+        val normalizedUrl = normalizeHuggingFaceUrl(url)
+        val reqBuilder = Request.Builder().url(normalizedUrl)
+        val isHfTarget = isHuggingFaceHost(normalizedUrl, hfApiBaseUrl)
+        if (hfToken != null && isHfTarget) {
             reqBuilder.header("Authorization", "Bearer $hfToken")
         }
         val partFile = File(destFile.parentFile, "${destFile.name}.part")
         try {
             okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    val hint = when (resp.code) {
-                        401, 403 -> "（Gatedモデルまたは非公開リポジトリです。Hugging Faceサイトで利用規約に同意し、HFトークンを設定してください）"
-                        else -> ""
+                    val errCode = resp.header("X-Error-Code").orEmpty()
+                    val errMsg = resp.header("X-Error-Message").orEmpty()
+                    val bodySnippet = runCatching { resp.body?.string().orEmpty().take(240) }.getOrDefault("")
+                    val hint = if (isHfTarget && (resp.code == 401 || resp.code == 403)) {
+                        val inferredRepo = repoIdHint ?: extractRepoIdFromResolveUrl(normalizedUrl)
+                        buildHfAuthFailureHint(
+                            httpCode = resp.code,
+                            repoId = inferredRepo,
+                            hfToken = hfToken,
+                            errorCode = errCode,
+                            errorMessage = errMsg,
+                            responseBodySnippet = bodySnippet,
+                        )
+                    } else if (errMsg.isNotBlank()) {
+                        " [$errMsg]"
+                    } else {
+                        ""
                     }
-                    error("ダウンロード失敗 (HTTP ${resp.code}): $url$hint")
+                    error("ダウンロード失敗 (HTTP ${resp.code}): $normalizedUrl$hint")
                 }
                 val body = resp.body ?: error("レスポンスが空です: $url")
                 val contentLength = body.contentLength()
@@ -597,6 +840,8 @@ class ModelStorageManager(
     }
 
     companion object {
+        const val DEFAULT_GATED_CHECK_REPO = "gradium/phonon-40m-ja"
+
         val CATALOG: List<ModelCatalogSpec> = listOf(
             ModelCatalogSpec(
                 engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
@@ -609,7 +854,7 @@ class ModelStorageManager(
                 engineId = PhononTtsEngine.ENGINE_ID,
                 displayName = "Phonon 40M (日本語)",
                 defaultSourceUrl = "gradium/phonon-40m-ja",
-                sourceHint = "公式 Hugging Face リポジトリ (gradium/phonon-40m-ja) から Q8 GGUF + tokenizer + config を直接ダウンロード可能",
+                sourceHint = "Gatedモデル (CC BY-NC 4.0): 事前に huggingface.co/gradium/phonon-40m-ja で利用規約に同意し、Gated読取権限付きのHFトークンを設定してください（Q8 GGUF 約75MB）",
                 requiredExtensions = setOf(".gguf", ".safetensors", ".json"),
             ),
             ModelCatalogSpec(
@@ -635,6 +880,61 @@ class ModelStorageManager(
         )
 
         /**
+         * Normalizes a pasted Hugging Face token by removing surrounding quotes, full-width spaces,
+         * control/zero-width characters, and accidental `Bearer ` prefixes.
+         */
+        fun normalizeHfToken(raw: String?): String {
+            if (raw.isNullOrEmpty()) return ""
+            var s = raw
+                .replace("\u3000", " ")
+                .replace("\u200B", "")
+                .replace("\u200C", "")
+                .replace("\u200D", "")
+                .replace("\uFEFF", "")
+                .replace("\r", "")
+                .replace("\n", "")
+                .trim()
+            while (
+                s.length >= 2 &&
+                ((s.startsWith('"') && s.endsWith('"')) ||
+                    (s.startsWith('\'') && s.endsWith('\'')) ||
+                    (s.startsWith('`') && s.endsWith('`')))
+            ) {
+                s = s.substring(1, s.length - 1).trim()
+            }
+            while (s.regionMatches(0, "bearer ", 0, 7, ignoreCase = true)) {
+                s = s.substring(7).trim()
+            }
+            return s
+        }
+
+        internal fun findInvalidHeaderTokenChar(token: String): Char? =
+            token.firstOrNull { ch -> ch.code !in 0x21..0x7E }
+
+        internal fun normalizeHuggingFaceUrl(url: String): String {
+            val trimmed = url.trim()
+            val hfAlias = Regex("^https?://(?:www\\.)?(?:huggingface\\.co|hf\\.co)(/.*)$", RegexOption.IGNORE_CASE)
+            val match = hfAlias.matchEntire(trimmed)
+            return if (match != null) "https://huggingface.co${match.groupValues[1]}" else trimmed
+        }
+
+        internal fun isHuggingFaceHost(url: String, hfApiBaseUrl: String): Boolean {
+            val host = Regex("^https?://([^/:?]+)", RegexOption.IGNORE_CASE)
+                .find(url)?.groupValues?.getOrNull(1)?.lowercase() ?: return false
+            val baseHost = Regex("^https?://([^/:?]+)", RegexOption.IGNORE_CASE)
+                .find(hfApiBaseUrl)?.groupValues?.getOrNull(1)?.lowercase()
+            return host == "huggingface.co" ||
+                host.endsWith(".huggingface.co") ||
+                host == "hf.co" ||
+                (baseHost != null && host == baseHost)
+        }
+
+        internal fun extractRepoIdFromResolveUrl(url: String): String? {
+            val match = Regex("^https?://[^/]+/([^/]+/[^/]+)/resolve/").find(url)
+            return match?.groupValues?.getOrNull(1)
+        }
+
+        /**
          * Parses `owner/repo` or `https://huggingface.co/owner/repo[/...]` into `owner/repo`.
          * Returns `null` for direct download URLs (`/resolve/`, `.zip`, or non-HF hosts).
          */
@@ -643,7 +943,7 @@ class ModelStorageManager(
             if (trimmed.isEmpty()) return null
             if (trimmed.contains("/resolve/") || trimmed.lowercase().endsWith(".zip")) return null
 
-            val hfPrefix = Regex("^https?://(?:www\\.)?huggingface\\.co/([^/]+/[^/]+)(?:/tree/[^/]+)?$")
+            val hfPrefix = Regex("^https?://(?:www\\.)?(?:huggingface\\.co|hf\\.co)/([^/]+/[^/]+)(?:/tree/[^/]+)?$")
             val urlMatch = hfPrefix.matchEntire(trimmed)
             if (urlMatch != null) return urlMatch.groupValues[1]
 
@@ -668,11 +968,16 @@ class ModelStorageManager(
                 }
                 DOWNLOADABLE_EXTENSIONS.any { lower.endsWith(it) }
             }
-            // For Phonon, prefer q8.gguf over full fp32/safetensors if both exist so download stays ~75 MB
+            // For Phonon, prefer q8.gguf over full fp32/safetensors and alternate q4k.gguf so download stays ~75 MB
             if (engineId == PhononTtsEngine.ENGINE_ID) {
-                val hasQ8Gguf = filtered.any { it.path.lowercase().endsWith(".gguf") }
-                if (hasQ8Gguf) {
-                    return filtered.filterNot { it.path.lowercase().endsWith(".safetensors") && !it.path.lowercase().contains("voice") }
+                val hasGguf = filtered.any { it.path.lowercase().endsWith(".gguf") }
+                val hasQ8Gguf = filtered.any { it.path.lowercase().endsWith(".q8.gguf") }
+                if (hasGguf) {
+                    return filtered.filterNot { node ->
+                        val lower = node.path.lowercase()
+                        (lower.endsWith(".safetensors") && !lower.contains("voice")) ||
+                            (hasQ8Gguf && lower.endsWith(".gguf") && !lower.endsWith(".q8.gguf"))
+                    }
                 }
             }
             // For Irodori ONNX, skip redundant alternate decoders and non-ONNX voice_decoder blobs when primary dacvae_decode.onnx exists
