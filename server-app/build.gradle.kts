@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,15 +7,25 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val localSdkDir: String? = rootProject.file("local.properties").takeIf { it.isFile }?.let { propsFile ->
+    Properties().apply { propsFile.inputStream().use(::load) }.getProperty("sdk.dir")
+} ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+
+val phononStaged = file("src/main/jniLibs/arm64-v8a/libptts_ffi.so").isFile &&
+    file("third_party/phonon/include/ptts.h").isFile
+
 val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() == true)
-val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() == true)
+val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() ?: phononStaged)
 val ndkDirPresent = System.getenv("ANDROID_NDK_HOME")?.let { file(it).exists() } == true ||
-    file("${System.getenv("ANDROID_HOME") ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
-val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: ndkDirPresent)
+    file("${localSdkDir ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn))
 
 android {
     namespace = "com.wearai.localtts.server"
     compileSdk = 35
+    if (enableNativeBuild) {
+        ndkVersion = "27.2.12479018"
+    }
 
     defaultConfig {
         applicationId = "com.wearai.localtts.server"

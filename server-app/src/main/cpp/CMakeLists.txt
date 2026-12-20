@@ -50,6 +50,8 @@ option(LOCAL_TTS_ENABLE_PHONON "Link against prebuilt gradium-ai/xn-ptts libptts
 add_library(localtts_phonon_jni SHARED
     phonon_tts_jni.cpp
 )
+target_link_options(localtts_phonon_jni PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_options(localtts_qwen3_jni PRIVATE "-Wl,-z,max-page-size=16384")
 
 if(LOCAL_TTS_ENABLE_PHONON)
     set(PHONON_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/phonon/include")

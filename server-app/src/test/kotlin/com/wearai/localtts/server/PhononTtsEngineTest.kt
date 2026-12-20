@@ -33,8 +33,15 @@ class PhononTtsEngineTest {
         override var diagnostics: String = "FakePhonon(CPU_Q8)"
 
         var lastRequestedBackend: EngineBackend? = null
+        var lastConfiguredThreads: Int = -1
+        var lastConfiguredTemperature: Float = -1f
         var framesEmitted: Int = 0
         var closed: Boolean = false
+
+        override fun configure(cpuThreads: Int, temperature: Float) {
+            lastConfiguredThreads = cpuThreads
+            lastConfiguredTemperature = temperature
+        }
 
         override fun load(modelDir: File, language: String, preferredBackend: EngineBackend) {
             lastRequestedBackend = preferredBackend
@@ -82,9 +89,18 @@ class PhononTtsEngineTest {
         val backend = FakePhononBackend(frameCount = 5)
         val engine = PhononTtsEngine(backend = backend)
 
-        engine.initialize(modelDir, EngineRuntimeConfig(preferredBackend = EngineBackend.QNN_HTP))
+        engine.initialize(
+            modelDir,
+            EngineRuntimeConfig(
+                preferredBackend = EngineBackend.QNN_HTP,
+                cpuThreads = 3,
+                phononTemperature = 0.65f,
+            ),
+        )
         assertTrue(engine.isReady)
         assertEquals(PhononExecutionMode.QNN_NPU, engine.activeExecutionMode)
+        assertEquals(3, backend.lastConfiguredThreads)
+        assertEquals(0.65f, backend.lastConfiguredTemperature, 1e-4f)
         assertEquals(24_000, engine.capabilities.nativeSampleRate)
 
         val chunks = engine.synthesizeStream(

@@ -45,8 +45,12 @@ internal object PhononNativeBridge {
     }
 
     external fun nativeIsPhononLinked(): Boolean
-    external fun nativeInit(modelDir: String, lang: String): Long
+    external fun nativeInit(modelDir: String, lang: String, cpuThreads: Int, temperature: Float): Long
+    external fun nativeLastError(handle: Long): String
+    external fun nativeVoices(handle: Long): String
     external fun nativeSetLanguage(handle: Long, lang: String): Boolean
+    external fun nativeSetTemperature(handle: Long, temperature: Float): Boolean
+    external fun nativeSetVoice(handle: Long, voiceName: String): Boolean
     external fun nativeAddVoice(handle: Long, voiceName: String, voicePath: String): Boolean
     external fun nativeSpeak(handle: Long, text: String, voiceName: String, callback: FloatChunkCallback): Int
     external fun nativeSampleRate(handle: Long): Int
@@ -62,6 +66,7 @@ interface PhononRuntimeBackend {
     val sampleRate: Int
     val diagnostics: String
 
+    fun configure(cpuThreads: Int, temperature: Float) {}
     fun load(modelDir: File, language: String, preferredBackend: EngineBackend)
     fun registerVoice(voiceId: String, voiceFile: File)
     fun speakStream(text: String, language: String, voiceId: String?, onFloatChunk: (FloatArray) -> Boolean)
@@ -96,6 +101,21 @@ class NativePhononRuntimeBackend(
     @Volatile
     private var _diagnostics: String = "Uninitialized"
     override val diagnostics: String get() = _diagnostics
+
+    @Volatile
+    private var configuredCpuThreads: Int = 4
+
+    @Volatile
+    private var configuredTemperature: Float = 0.7f
+
+    override fun configure(cpuThreads: Int, temperature: Float) {
+        configuredCpuThreads = cpuThreads.coerceIn(1, 8)
+        configuredTemperature = temperature.coerceIn(0f, 2f)
+        val handle = nativeHandle
+        if (handle != 0L && PhononNativeBridge.isNativeLoaded) {
+            PhononNativeBridge.nativeSetTemperature(handle, configuredTemperature)
+        }
+    }
 
     override fun load(modelDir: File, language: String, preferredBackend: EngineBackend) {
         close()
@@ -135,14 +155,25 @@ class NativePhononRuntimeBackend(
         require(PhononNativeBridge.nativeIsPhononLinked()) {
             "JNI bridge built without Phonon (LOCAL_TTS_ENABLE_PHONON=OFF). Run server-app/scripts/build_phonon_android.sh."
         }
-        val handle = PhononNativeBridge.nativeInit(modelDir.absolutePath, language)
-        check(handle != 0L) { "Failed to initialize Phonon ptts_ffi from ${modelDir.absolutePath}" }
+        val handle = PhononNativeBridge.nativeInit(
+            modelDir = modelDir.absolutePath,
+            lang = language,
+            cpuThreads = configuredCpuThreads,
+            temperature = configuredTemperature,
+        )
+        if (handle == 0L) {
+            val nativeErr = runCatching { PhononNativeBridge.nativeLastError(0L) }.getOrDefault("")
+            val suffix = if (nativeErr.isNotBlank()) ": $nativeErr" else ""
+            throw IllegalStateException("Failed to initialize Phonon ptts_ffi from ${modelDir.absolutePath}$suffix")
+        }
         nativeHandle = handle
         _sampleRate = PhononNativeBridge.nativeSampleRate(handle).takeIf { it > 0 }
             ?: PhononTtsEngine.NATIVE_SAMPLE_RATE
         _activeMode = PhononExecutionMode.CPU_Q8
+        val voices = runCatching { PhononNativeBridge.nativeVoices(handle) }.getOrDefault("")
+        val voiceInfo = if (voices.isNotBlank()) " | voices=$voices" else ""
         val fallbackNote = if (preferredBackend == EngineBackend.QNN_HTP) " (fallback from QNN AAR)" else ""
-        _diagnostics = "Phonon=CPU_Q8(ptts_ffi)$fallbackNote | ${_sampleRate}Hz | dir=${modelDir.name}"
+        _diagnostics = "Phonon=CPU_Q8(ptts_ffi,t=$configuredCpuThreads)$fallbackNote | ${_sampleRate}Hz$voiceInfo | dir=${modelDir.name}"
     }
 
     override fun registerVoice(voiceId: String, voiceFile: File) {
@@ -177,7 +208,11 @@ class NativePhononRuntimeBackend(
             voiceName = voiceId.orEmpty(),
             callback = { samples -> onFloatChunk(samples) },
         )
-        check(rc == 0) { "ptts_speak failed with status=$rc" }
+        if (rc != 0) {
+            val nativeErr = runCatching { PhononNativeBridge.nativeLastError(handle) }.getOrDefault("")
+            val suffix = if (nativeErr.isNotBlank()) ": $nativeErr" else ""
+            throw IllegalStateException("ptts_speak failed with status=$rc$suffix")
+        }
     }
 
     override fun close() {
@@ -245,6 +280,10 @@ class PhononTtsEngine(
         validateModelDir(dir)
 
         runtimeConfig = config
+        backend.configure(
+            cpuThreads = config.cpuThreads,
+            temperature = config.phononTemperature,
+        )
         backend.load(
             modelDir = dir,
             language = config.phononLanguage.ifBlank { "ja" },

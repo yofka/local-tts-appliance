@@ -32,8 +32,52 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Rust (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android NDK 27 & CMake 3.22.1
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          NDK_VERSION="27.2.12479018"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -n "$SDKMANAGER" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;${NDK_VERSION}" "cmake;3.22.1" >/dev/null
+            set -o pipefail
+          fi
+          NDK_DIR="$SDK_ROOT/ndk/${NDK_VERSION}"
+          if [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          fi
+          test -d "$NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_DIR"
+
+      - name: Cache Phonon Rust build (cargo-ndk + xn-ptts target)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-ndk
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            server-app/third_party/xn-ptts-target
+          key: phonon-android-arm64-${{ runner.os }}-${{ hashFiles('server-app/scripts/build_phonon_android.sh') }}
+          restore-keys: |
+            phonon-android-arm64-${{ runner.os }}-
+
+      - name: Build Phonon native library (libptts_ffi.so)
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/server-app/third_party/xn-ptts-target
+        run: |
+          bash server-app/scripts/build_phonon_android.sh
 
       - name: Compute version metadata
         id: meta
@@ -59,15 +103,17 @@ jobs:
             -PlocalTtsEnableNative=false \
             --no-daemon
 
-      - name: Build server-app Debug APK
+      - name: Build server-app Debug APK (with Phonon JNI)
         run: |
           ./gradlew :server-app:assembleDebug \
-            -PlocalTtsEnableNative=false \
+            -PlocalTtsEnableNative=true \
+            -PlocalTtsEnablePhonon=true \
             -PlocalTtsVersionCode=${{ steps.meta.outputs.version_code }} \
             -PlocalTtsVersionName=${{ steps.meta.outputs.version_name }} \
             --no-daemon
           cp server-app/build/outputs/apk/debug/server-app-debug.apk local-tts-appliance-debug.apk
           ls -lh local-tts-appliance-debug.apk
+          unzip -l local-tts-appliance-debug.apk | grep -E "libptts_ffi\.so|liblocaltts_phonon_jni\.so"
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
