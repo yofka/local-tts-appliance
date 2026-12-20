@@ -12,6 +12,8 @@ data class ChunkerConfig(
     val subsequentSoftLimitChars: Int = 48,
     /** Absolute safety cap per segment to bound neural TTS memory/latency. */
     val hardLimitChars: Int = 120,
+    /** Minimum chars before splitting on sentence terminators (`。`, `.`, etc.) so very short replies stay grouped. */
+    val minTerminatorChars: Int = 0,
 )
 
 /**
@@ -87,10 +89,10 @@ class StreamingClauseChunker(
         val len = sb.length
         if (len == 0) return -1
 
-        // 1. Find earliest sentence-ending punctuation
+        // 1. Find earliest sentence-ending punctuation at or after minTerminatorChars
         var firstTerminator = -1
         for (i in 0 until len) {
-            if (isSentenceTerminator(sb, i, sb[i])) {
+            if (isSentenceTerminator(sb, i, sb[i]) && (i + 1) >= config.minTerminatorChars) {
                 firstTerminator = i
                 break
             }

@@ -5,6 +5,7 @@ import com.wearai.localtts.client.ConnectionState
 import com.wearai.localtts.client.LocalTtsClient
 import com.wearai.localtts.client.audio.PcmAudioSink
 import com.wearai.localtts.client.audio.PcmAudioTrackPlayer
+import com.wearai.localtts.client.chunking.ChunkerConfig
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -221,6 +222,13 @@ class LoopbackTtsTester(
 
     private val client: LocalTtsClient = LocalTtsClient(
         audioSink = timingSink,
+        chunkerConfig = ChunkerConfig(
+            firstClauseMinChars = 18,
+            firstClauseMaxChars = 48,
+            subsequentSoftLimitChars = 56,
+            hardLimitChars = 120,
+            minTerminatorChars = 18,
+        ),
         scope = scope,
     )
 

@@ -1055,11 +1055,16 @@ class IrodoriTtsOnnxEngine(
         if (cancelFlag.get()) return@flow
 
         val activeSpeakerEncoding = if (cachedSpeakerLatent == null) autoSessionSpeaker else null
+        val boundedMaxFrames = maxReasonableFramesForText(
+            text = preparedText,
+            latentFrameRateHz = manifest.latentFrameRateHz,
+            requestedMaxFrames = request.maxFrames.coerceAtLeast(32),
+        )
         val frames = backend.predictLatentFramesRich(
             textEncoding = textEncoding,
             captionEncoding = captionEncoding,
             speakerLatent = cachedSpeakerLatent,
-            maxFrames = request.maxFrames.coerceAtLeast(32),
+            maxFrames = boundedMaxFrames,
             speakerEncoding = activeSpeakerEncoding,
         )
         val contextKv = backend.buildContextKvRich(
@@ -1268,8 +1273,41 @@ class IrodoriTtsOnnxEngine(
         private const val TRIM_TAIL_KEEP_MS = 120
         private const val TRIM_TAIL_FADE_OUT_MS = 12
         private const val DIGITAL_SILENCE_RMS_THRESHOLD = 1e-4
+        private val INLINE_TAG_REGEX = Regex("\\[[^\\]]*]")
 
         private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * Guards against overlong `duration.onnx` predictions on short Japanese utterances
+         * (e.g. 7 chars predicted as >4s, which causes hallucinated words in the extra tail).
+         * Estimates an upper bound from effective mora units (Kanji counted as 2 units) at
+         * a generous ~0.24s/unit plus 0.80s pause margin, clamped to `[32, requestedMaxFrames]`.
+         */
+        internal fun maxReasonableFramesForText(
+            text: String,
+            latentFrameRateHz: Float,
+            requestedMaxFrames: Int,
+        ): Int {
+            val ceiling = requestedMaxFrames.coerceAtLeast(32)
+            val stripped = text.replace(INLINE_TAG_REGEX, "")
+            var charCount = 0
+            var kanjiCount = 0
+            for (ch in stripped) {
+                if (ch.isWhitespace() || ch in "。、！？!?,.;:・…—―「」『』()（）\"'") continue
+                charCount++
+                val block = Character.UnicodeBlock.of(ch)
+                if (block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+                    block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
+                    block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS
+                ) {
+                    kanjiCount++
+                }
+            }
+            val effectiveUnits = (charCount + kanjiCount).coerceAtLeast(1)
+            val maxSeconds = effectiveUnits * 0.24f + 0.80f
+            val rate = latentFrameRateHz.coerceAtLeast(1.0f)
+            return (maxSeconds * rate).roundToInt().coerceIn(32, ceiling)
+        }
 
         internal fun trimTrailingSilence(waveform: FloatArray, sampleRate: Int): FloatArray {
             if (waveform.isEmpty() || sampleRate <= 0) return waveform

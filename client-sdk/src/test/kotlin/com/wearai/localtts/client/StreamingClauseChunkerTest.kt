@@ -1,5 +1,6 @@
 package com.wearai.localtts.client
 
+import com.wearai.localtts.client.chunking.ChunkerConfig
 import com.wearai.localtts.client.chunking.SpeechTextSanitizer
 import com.wearai.localtts.client.chunking.StreamingClauseChunker
 import com.wearai.localtts.client.chunking.chunkForTts
@@ -50,5 +51,24 @@ class StreamingClauseChunkerTest {
         assertTrue(!cleaned.contains("##"))
         assertTrue(!cleaned.contains("https://"))
         assertTrue(cleaned.contains("重要"))
+    }
+
+    @Test
+    fun minTerminatorCharsKeepsShortJapaneseRepliesGrouped() = runTest {
+        val cfg = ChunkerConfig(
+            firstClauseMinChars = 18,
+            firstClauseMaxChars = 48,
+            subsequentSoftLimitChars = 56,
+            minTerminatorChars = 18,
+        )
+        val shortSegments = flowOf("あ、わかりました。確認しますね。").chunkForTts(cfg).toList()
+        assertEquals(listOf("あ、わかりました。確認しますね。"), shortSegments)
+
+        val longerSegments = flowOf("今日は一月一日です。辛い料理を食べに行きます。日本橋で待ち合わせましょう。")
+            .chunkForTts(cfg)
+            .toList()
+        assertEquals(2, longerSegments.size)
+        assertEquals("今日は一月一日です。辛い料理を食べに行きます。", longerSegments[0])
+        assertEquals("日本橋で待ち合わせましょう。", longerSegments[1])
     }
 }

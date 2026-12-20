@@ -273,16 +273,14 @@ class LocalTtsClient(
                 val key = "${msg.uttId}:${msg.segIndex}"
                 val e2eTtfa = segmentFirstAudioMs.remove(key) ?: msg.metrics.ttfaMs
                 segmentSendTimeNs.remove(key)
-                scope.launch {
-                    _segmentMetrics.emit(
-                        ClientSegmentMetrics(
-                            uttId = msg.uttId,
-                            segIndex = msg.segIndex,
-                            endToEndTtfaMs = e2eTtfa,
-                            serverMetrics = msg.metrics,
-                        ),
-                    )
-                }
+                _segmentMetrics.tryEmit(
+                    ClientSegmentMetrics(
+                        uttId = msg.uttId,
+                        segIndex = msg.segIndex,
+                        endToEndTtfaMs = e2eTtfa,
+                        serverMetrics = msg.metrics,
+                    ),
+                )
                 segmentCompletions.remove(key)?.complete(true)
             }
             is CancelledAck -> {

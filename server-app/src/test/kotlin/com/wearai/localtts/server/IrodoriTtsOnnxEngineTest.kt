@@ -507,4 +507,23 @@ class IrodoriTtsOnnxEngineTest {
         assertNotNull(seenSpeakers[1])
         engine.release()
     }
+
+    @Test
+    fun boundsDurationMaxFramesForShortJapaneseUtterancesWithoutClippingNormalText() {
+        val tiny = IrodoriTtsOnnxEngine.maxReasonableFramesForText("はい。", 25.0f, 256)
+        assertEquals(32, tiny)
+
+        val shortClause = IrodoriTtsOnnxEngine.maxReasonableFramesForText("確認しますね。", 25.0f, 256)
+        assertTrue("Expected short clause cap in 55..75 frames, got $shortClause", shortClause in 55..75)
+
+        val groupedShort = IrodoriTtsOnnxEngine.maxReasonableFramesForText("あ、わかりました。確認しますね。", 25.0f, 256)
+        assertTrue("Expected grouped 16-char reply >= 100 frames (4.0s), got $groupedShort", groupedShort >= 100)
+
+        val longText = IrodoriTtsOnnxEngine.maxReasonableFramesForText(
+            "今日は一月一日です。辛い料理を食べに行きます。日本橋で待ち合わせましょう。",
+            25.0f,
+            256,
+        )
+        assertEquals(256, longText)
+    }
 }
