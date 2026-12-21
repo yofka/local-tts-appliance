@@ -3,6 +3,7 @@ package com.wearai.localtts.server
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriBenchmarkPresets
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.SamplingConfig
@@ -174,5 +175,45 @@ class EngineLaunchParamsTest {
         assertTrue(rec.irodoriAsyncSpeakerLock)
         assertTrue(rec.compactTag().contains("T8"))
         assertTrue(rec.compactTag().contains("win15"))
+        assertEquals(IrodoriBenchmarkPresets.A1_FASTEST_TTFA, IrodoriBenchmarkPresets.findMatching(rec))
+    }
+
+    @Test
+    fun irodoriBenchmarkPresetsProvideMutuallyExclusiveTopThreePerDivisionAndPreserveVoice() {
+        assertEquals(3, IrodoriBenchmarkPresets.DIVISION_A.size)
+        assertEquals(3, IrodoriBenchmarkPresets.DIVISION_B.size)
+        assertEquals(6, IrodoriBenchmarkPresets.ALL.size)
+
+        val baseWithVoice = EngineLaunchParams(
+            engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
+            backend = EngineBackend.QNN_HTP,
+            cpuThreads = 4,
+            irodoriCfgScale = 2.4f,
+            selectedVoiceId = "irodori_calm_female",
+            customVoicePrompt = "落ち着いた優しい女性の声",
+            vcReferenceVoiceId = "fenrir_like",
+        )
+
+        IrodoriBenchmarkPresets.ALL.forEach { preset ->
+            val applied = preset.applyTo(baseWithVoice)
+            // Only the applied preset matches (mutual exclusivity across all 6 presets)
+            assertEquals(preset, IrodoriBenchmarkPresets.findMatching(applied))
+            assertEquals(1, IrodoriBenchmarkPresets.ALL.count { it.matches(applied) })
+
+            // Voice & style selection preserved across one-touch preset switches
+            assertEquals("irodori_calm_female", applied.selectedVoiceId)
+            assertEquals("落ち着いた優しい女性の声", applied.customVoicePrompt)
+            assertEquals("fenrir_like", applied.vcReferenceVoiceId)
+            assertEquals(2.4f, applied.irodoriCfgScale, 0.001f)
+            assertEquals(EngineBackend.CPU, applied.backend)
+            assertTrue(applied.preferDistilledDecoder)
+        }
+
+        // Manual tweaks drop back to custom (no preset highlighted)
+        val a1 = IrodoriBenchmarkPresets.A1_FASTEST_TTFA.applyTo(baseWithVoice)
+        assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(cpuThreads = 4)))
+        assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(irodoriSteps = 5)))
+        assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(preferDistilledDecoder = false)))
+        assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(irodoriStreamChunkFrames = 25)))
     }
 }

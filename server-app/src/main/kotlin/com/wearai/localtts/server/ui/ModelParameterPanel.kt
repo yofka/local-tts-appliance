@@ -1,25 +1,35 @@
 package com.wearai.localtts.server.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriBenchmarkPreset
+import com.wearai.localtts.server.engine.IrodoriBenchmarkPresets
 import com.wearai.localtts.server.engine.IrodoriModelVariant
+import com.wearai.localtts.server.engine.IrodoriPresetDivision
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
@@ -87,6 +97,9 @@ private fun IrodoriParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
 ) {
+    IrodoriBenchmarkPresetSelector(params = params, onChange = onChange)
+    HorizontalDivider()
+
     Text("Irodori モデル種別", style = MaterialTheme.typography.labelMedium)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -190,6 +203,139 @@ private fun IrodoriParamsSection(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
     )
+}
+
+@Composable
+private fun IrodoriBenchmarkPresetSelector(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    val activePreset = IrodoriBenchmarkPresets.findMatching(params)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "実測最速プリセット（ワンタッチ選択）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+
+        IrodoriPresetDivisionRow(
+            division = IrodoriPresetDivision.DIVISION_A,
+            presets = IrodoriBenchmarkPresets.DIVISION_A,
+            activePresetId = activePreset?.id,
+            onSelect = { preset -> onChange(preset.applyTo(params)) },
+        )
+
+        IrodoriPresetDivisionRow(
+            division = IrodoriPresetDivision.DIVISION_B,
+            presets = IrodoriBenchmarkPresets.DIVISION_B,
+            activePresetId = activePreset?.id,
+            onSelect = { preset -> onChange(preset.applyTo(params)) },
+        )
+
+        Text(
+            text = if (activePreset != null) {
+                "選択中: ${activePreset.shortTitle} — ${activePreset.summary}"
+            } else {
+                "選択中: カスタム設定（手動調整中）"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (activePreset != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+@Composable
+private fun IrodoriPresetDivisionRow(
+    division: IrodoriPresetDivision,
+    presets: List<IrodoriBenchmarkPreset>,
+    activePresetId: String?,
+    onSelect: (IrodoriBenchmarkPreset) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "${division.title}（${division.subtitle}）",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            presets.forEach { preset ->
+                val selected = preset.id == activePresetId
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(preset) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.shortTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.specLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.metricsBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

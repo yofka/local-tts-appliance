@@ -228,18 +228,8 @@ data class EngineLaunchParams(
             engineId: String,
             fallbackBackend: EngineBackend = EngineBackend.QNN_HTP,
         ): EngineLaunchParams = when (engineId) {
-            IrodoriTtsOnnxEngine.ENGINE_ID -> EngineLaunchParams(
-                engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
-                backend = EngineBackend.CPU,
-                cpuThreads = 8,
-                irodoriVariantId = "v4.1-mf",
-                irodoriSteps = 4,
-                preferDistilledDecoder = true,
-                streamingDecodeEnabled = true,
-                irodoriStreamChunkFrames = 15,
-                irodoriStreamOverlapFrames = 4,
-                irodoriCacheCaption = true,
-                irodoriAsyncSpeakerLock = true,
+            IrodoriTtsOnnxEngine.ENGINE_ID -> IrodoriBenchmarkPresets.A1_FASTEST_TTFA.applyTo(
+                EngineLaunchParams(engineId = IrodoriTtsOnnxEngine.ENGINE_ID),
             )
             else -> EngineLaunchParams(
                 engineId = engineId,
@@ -247,6 +237,183 @@ data class EngineLaunchParams(
             )
         }
     }
+}
+
+enum class IrodoriPresetDivision(
+    val title: String,
+    val subtitle: String,
+) {
+    DIVISION_A("部門A: 品質維持 (4-step)", "音質劣化なし・実測上位3組"),
+    DIVISION_B("部門B: 超高速化 (2〜3step)", "さらなる低遅延・要聴き比べ上位3組"),
+}
+
+data class IrodoriBenchmarkPreset(
+    val id: String,
+    val division: IrodoriPresetDivision,
+    val rank: Int,
+    val shortTitle: String,
+    val specLine: String,
+    val metricsBadge: String,
+    val summary: String,
+    val backend: EngineBackend = EngineBackend.CPU,
+    val cpuThreads: Int,
+    val irodoriVariantId: String = "v4.1-mf",
+    val irodoriSteps: Int,
+    val preferDistilledDecoder: Boolean = true,
+    val streamingDecodeEnabled: Boolean,
+    val irodoriStreamChunkFrames: Int = 15,
+    val irodoriStreamOverlapFrames: Int = 4,
+    val irodoriUseXnnpack: Boolean = true,
+    val irodoriAllowSpinning: Boolean = true,
+    val irodoriCacheCaption: Boolean = true,
+    val irodoriAsyncSpeakerLock: Boolean = true,
+) {
+    /**
+     * Applies this preset's Irodori inference/decoder/threading parameters while preserving
+     * the user's selected voice, custom style caption, CFG scale, normalization, and other engines' settings.
+     */
+    fun applyTo(base: EngineLaunchParams): EngineLaunchParams = base.copy(
+        engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
+        backend = backend,
+        cpuThreads = cpuThreads,
+        irodoriVariantId = irodoriVariantId,
+        irodoriSteps = irodoriSteps,
+        preferDistilledDecoder = preferDistilledDecoder,
+        streamingDecodeEnabled = streamingDecodeEnabled,
+        irodoriStreamChunkFrames = irodoriStreamChunkFrames,
+        irodoriStreamOverlapFrames = irodoriStreamOverlapFrames,
+        irodoriUseXnnpack = irodoriUseXnnpack,
+        irodoriAllowSpinning = irodoriAllowSpinning,
+        irodoriCacheCaption = irodoriCacheCaption,
+        irodoriAsyncSpeakerLock = irodoriAsyncSpeakerLock,
+        irodoriDecoderOverride = "",
+        irodoriSubmodelOverrides = emptyMap(),
+        irodoriModelFileOverrides = emptyMap(),
+    )
+
+    fun matches(params: EngineLaunchParams): Boolean =
+        params.engineId == IrodoriTtsOnnxEngine.ENGINE_ID &&
+            params.backend == backend &&
+            params.cpuThreads == cpuThreads &&
+            params.irodoriVariantId.equals(irodoriVariantId, ignoreCase = true) &&
+            params.irodoriSteps == irodoriSteps &&
+            params.preferDistilledDecoder == preferDistilledDecoder &&
+            params.streamingDecodeEnabled == streamingDecodeEnabled &&
+            (!streamingDecodeEnabled ||
+                (params.irodoriStreamChunkFrames == irodoriStreamChunkFrames &&
+                    params.irodoriStreamOverlapFrames == irodoriStreamOverlapFrames)) &&
+            params.irodoriUseXnnpack == irodoriUseXnnpack &&
+            params.irodoriAllowSpinning == irodoriAllowSpinning &&
+            params.irodoriCacheCaption == irodoriCacheCaption &&
+            params.irodoriAsyncSpeakerLock == irodoriAsyncSpeakerLock &&
+            params.irodoriDecoderOverride.isBlank() &&
+            params.irodoriSubmodelOverrides.isEmpty() &&
+            params.irodoriModelFileOverrides.isEmpty()
+}
+
+object IrodoriBenchmarkPresets {
+    val A1_FASTEST_TTFA = IrodoriBenchmarkPreset(
+        id = "a1_fast_ttfa",
+        division = IrodoriPresetDivision.DIVISION_A,
+        rank = 1,
+        shortTitle = "A1 最速TTFA",
+        specLine = "4st/8T/逐次15F",
+        metricsBadge = "380ms・0.12x",
+        summary = "品質維持・初音最速（フル380ms / 定常1,139ms・RTF 0.20・途切れ0）",
+        cpuThreads = 8,
+        irodoriSteps = 4,
+        streamingDecodeEnabled = true,
+        irodoriStreamChunkFrames = 15,
+        irodoriStreamOverlapFrames = 4,
+    )
+
+    val A2_FASTEST_RTF_BATCH = IrodoriBenchmarkPreset(
+        id = "a2_fast_rtf_batch",
+        division = IrodoriPresetDivision.DIVISION_A,
+        rank = 2,
+        shortTitle = "A2 一括RTF",
+        specLine = "4st/8T/一括",
+        metricsBadge = "1.2s・0.19x",
+        summary = "品質維持・窓境界なし一括（定常1,209ms・RTF 0.19・途切れ0）",
+        cpuThreads = 8,
+        irodoriSteps = 4,
+        streamingDecodeEnabled = false,
+    )
+
+    val A3_ECO_6T = IrodoriBenchmarkPreset(
+        id = "a3_eco_6t",
+        division = IrodoriPresetDivision.DIVISION_A,
+        rank = 3,
+        shortTitle = "A3 省電力6T",
+        specLine = "4st/6T/逐次15F",
+        metricsBadge = "1.3s・0.22x",
+        summary = "品質維持・発熱控えめ6スレッド（定常1,306ms・RTF 0.22・途切れ0）",
+        cpuThreads = 6,
+        irodoriSteps = 4,
+        streamingDecodeEnabled = true,
+        irodoriStreamChunkFrames = 15,
+        irodoriStreamOverlapFrames = 4,
+    )
+
+    val B1_TWO_STEP_STREAM = IrodoriBenchmarkPreset(
+        id = "b1_2step_stream",
+        division = IrodoriPresetDivision.DIVISION_B,
+        rank = 1,
+        shortTitle = "B1 2-step逐次",
+        specLine = "2st/8T/逐次15F",
+        metricsBadge = "680ms・0.14x",
+        summary = "超低遅延2-step逐次（定常680ms・RTF 0.14・要試聴確認）",
+        cpuThreads = 8,
+        irodoriSteps = 2,
+        streamingDecodeEnabled = true,
+        irodoriStreamChunkFrames = 15,
+        irodoriStreamOverlapFrames = 4,
+    )
+
+    val B2_TWO_STEP_BATCH = IrodoriBenchmarkPreset(
+        id = "b2_2step_batch",
+        division = IrodoriPresetDivision.DIVISION_B,
+        rank = 2,
+        shortTitle = "B2 2-step一括",
+        specLine = "2st/8T/一括",
+        metricsBadge = "732ms・0.12x",
+        summary = "超低遅延2-step一括（定常732ms・RTF 0.12・境界なし・要試聴）",
+        cpuThreads = 8,
+        irodoriSteps = 2,
+        streamingDecodeEnabled = false,
+    )
+
+    val B3_THREE_STEP_STREAM = IrodoriBenchmarkPreset(
+        id = "b3_3step_stream",
+        division = IrodoriPresetDivision.DIVISION_B,
+        rank = 3,
+        shortTitle = "B3 3-step逐次",
+        specLine = "3st/8T/逐次15F",
+        metricsBadge = "893ms・0.17x",
+        summary = "速度・品質中間3-step逐次（定常893ms・RTF 0.17・要試聴）",
+        cpuThreads = 8,
+        irodoriSteps = 3,
+        streamingDecodeEnabled = true,
+        irodoriStreamChunkFrames = 15,
+        irodoriStreamOverlapFrames = 4,
+    )
+
+    val DIVISION_A: List<IrodoriBenchmarkPreset> = listOf(
+        A1_FASTEST_TTFA,
+        A2_FASTEST_RTF_BATCH,
+        A3_ECO_6T,
+    )
+
+    val DIVISION_B: List<IrodoriBenchmarkPreset> = listOf(
+        B1_TWO_STEP_STREAM,
+        B2_TWO_STEP_BATCH,
+        B3_THREE_STEP_STREAM,
+    )
+
+    val ALL: List<IrodoriBenchmarkPreset> = DIVISION_A + DIVISION_B
+
+    fun findMatching(params: EngineLaunchParams): IrodoriBenchmarkPreset? =
+        ALL.firstOrNull { it.matches(params) }
 }
 
 data class EngineCapabilities(
