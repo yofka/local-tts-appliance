@@ -10,6 +10,33 @@ package com.wearai.localtts.server.engine
 object JapaneseTextNormalizer {
 
     private val tagSplitRegex = Regex("""(\[[^\[\]]+])""")
+    private val ymdDateRegex = Regex(
+        """(?<![A-Za-z0-9./／:_+-])(19\d{2}|20\d{2})\s*[/／]\s*(0?[1-9]|1[0-2])\s*[/／]\s*(0?[1-9]|[12]\d|3[01])(?![A-Za-z0-9./／])""",
+    )
+    private val mdDateRegex = Regex(
+        """(?<![A-Za-z0-9./／:_+-])(0?[1-9]|1[0-2])\s*[/／]\s*(0?[1-9]|[12]\d|3[01])(?![A-Za-z0-9./／])""",
+    )
+    private val explicitDateAfterRegex = Regex(
+        """^\s*(?:[（(]\s*[月火水木金土日](?:曜(?:日)?)?\s*[）)]|[〜～~]|から|まで|以降|以前|時点|現在|予定|開催|発売|締切|締め切り|公開|開始|終了|付け?|号|朝|昼|夜|午前|午後|の(?:予定|会議|予約|打ち合わせ|イベント|日程))""",
+    )
+    private val explicitDateBeforeRegex = Regex(
+        """(?:来年|今年|昨年|去年|次回|前回|日付|日程|期限|締切|締め切り|予定|予約|[月日][〜～~-]\s*|[〜～~]\s*)$""",
+    )
+    private val fractionBeforeRegex = Regex(
+        """(?:確率|割合|比率|倍率|縮尺|スケール|分数|拍子|サイズ|重さ|面積|体積|濃度|打率|勝率|正解率|成功率|進捗|ステップ|全体の|元の|従来の|通常の|約|およそ)[はがをので、:\s]*$""",
+    )
+    private val fractionAfterRegex = Regex(
+        """^\s*(?:の(?:確率|割合|比率|倍率|縮尺|サイズ|スケール)|サイズ|スケール|拍子|ページ|枚目|件目|問目|個目|に減|に削減|に縮小|に圧縮|に抑|程度|くらい|ぐらい|ほど|ずつ|だけ|しか|以下|未満|超)""",
+    )
+    private val commonFractions: Set<Pair<Int, Int>> = setOf(
+        1 to 2,
+        1 to 3, 2 to 3,
+        1 to 4, 3 to 4,
+        1 to 5, 2 to 5, 3 to 5, 4 to 5,
+        1 to 6, 5 to 6,
+        1 to 8, 3 to 8, 5 to 8, 7 to 8,
+        1 to 10, 3 to 10, 7 to 10, 9 to 10,
+    )
     private val timeRegex = Regex("""\b(\d{1,2}):(\d{2})\b""")
     private val percentRegex = Regex("""(\d+(?:\.\d+)?)\s?%""")
     private val tempRegex = Regex("""(-?\d+(?:\.\d+)?)\s?(?:℃|°C)""")
@@ -119,9 +146,104 @@ object JapaneseTextNormalizer {
         return sb.toString()
     }
 
+    private fun isValidCalendarMonthDay(month: Int, day: Int): Boolean {
+        val maxDay = when (month) {
+            2 -> 29
+            4, 6, 9, 11 -> 30
+            1, 3, 5, 7, 8, 10, 12 -> 31
+            else -> return false
+        }
+        return day in 1..maxDay
+    }
+
+    /**
+     * Converts slash-formatted dates (`YYYY/M/D`, `M/D`) into natural Japanese kanji readings
+     * (`YYYY年M月D日`, `M月D日`) with a date-first policy tailored for a wearable assistant:
+     *  - Bare `1/27` -> `1月27日` (prevents Google Mecari / chibi-yomi from reading it as "27分の1").
+     *  - Explicit fraction/ratio/progress context (`確率`, `割合`, `ページ`, `程度`, etc.) preserves fractions.
+     *  - Everyday small fractions (`1/2`, `1/3`, `2/3`, `1/4`, `3/4`, etc.) stay fractions unless
+     *    zero-padded (`01/02`) or accompanied by explicit date cues (`1/2(金)`, `1/2から`, `1/2〜1/5`).
+     */
+    fun normalizeSlashDates(input: String): String {
+        if (!input.contains('/') && !input.contains('／')) return input
+
+        // 1. Always convert full YYYY/M/D dates first
+        var text = ymdDateRegex.replace(input) { m ->
+            val year = m.groupValues[1].toInt()
+            val month = m.groupValues[2].toInt()
+            val day = m.groupValues[3].toInt()
+            if (isValidCalendarMonthDay(month, day)) {
+                "${year}年${month}月${day}日"
+            } else {
+                m.value
+            }
+        }
+
+        // 2. Convert M/D dates with date-first disambiguation
+        val sb = StringBuilder(text.length + 16)
+        var cursor = 0
+        for (m in mdDateRegex.findAll(text)) {
+            val start = m.range.first
+            val end = m.range.last + 1
+            sb.append(text, cursor, start)
+
+            val rawMonth = m.groupValues[1]
+            val rawDay = m.groupValues[2]
+            val month = rawMonth.toInt()
+            val day = rawDay.toInt()
+            if (!isValidCalendarMonthDay(month, day)) {
+                sb.append(m.value)
+                cursor = end
+                continue
+            }
+
+            // Inspect narrow clause-local context around the match (using already-normalized prefix)
+            val prefixFull = sb.toString()
+            val clauseBefore = prefixFull
+                .substring((prefixFull.length - 16).coerceAtLeast(0))
+                .substringAfterLast('。')
+                .substringAfterLast('！')
+                .substringAfterLast('？')
+                .substringAfterLast('\n')
+            val clauseAfter = text
+                .substring(end, (end + 16).coerceAtMost(text.length))
+                .substringBefore('。')
+                .substringBefore('！')
+                .substringBefore('？')
+                .substringBefore('\n')
+
+            val isZeroPadded = rawMonth.startsWith('0') || rawDay.startsWith('0')
+            val hasExplicitDateCue = isZeroPadded ||
+                explicitDateAfterRegex.containsMatchIn(clauseAfter) ||
+                explicitDateBeforeRegex.containsMatchIn(clauseBefore)
+            val hasFractionCue = fractionBeforeRegex.containsMatchIn(clauseBefore) ||
+                fractionAfterRegex.containsMatchIn(clauseAfter)
+            val isCommonFraction = (month to day) in commonFractions
+
+            val shouldReadAsDate = when {
+                hasExplicitDateCue -> true
+                hasFractionCue -> false
+                isCommonFraction -> false
+                else -> true
+            }
+
+            if (shouldReadAsDate) {
+                sb.append("${month}月${day}日")
+            } else {
+                sb.append(m.value)
+            }
+            cursor = end
+        }
+        if (cursor < text.length) {
+            sb.append(text, cursor, text.length)
+        }
+        return sb.toString()
+    }
+
     private fun normalizeProse(segment: String, patterns: List<Pair<Regex, String>>): String {
         var text = toHalfWidthAscii(segment)
 
+        text = normalizeSlashDates(text)
         text = yenRegex.replace(text) { m -> "${m.groupValues[1].replace(",", "")}円" }
         text = usdRegex.replace(text) { m -> "${m.groupValues[1].replace(",", "")}ドル" }
         text = timeRegex.replace(text) { m -> "${m.groupValues[1].toInt()}時${m.groupValues[2].toInt()}分" }

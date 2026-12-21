@@ -431,7 +431,7 @@ class ChibiTtsEngine(
     private var speechSpeed: Float = 1.0f
 
     @Volatile
-    private var enableJapaneseNormalization: Boolean = false
+    private var enableJapaneseNormalization: Boolean = true
 
     @Volatile
     private var baseDiagnostics: String = "Uninitialized"

@@ -252,7 +252,7 @@ data class EngineLaunchParams(
             ChibiTtsEngine.ENGINE_ID -> EngineLaunchParams(
                 engineId = ChibiTtsEngine.ENGINE_ID,
                 backend = EngineBackend.CPU,
-                enableJapaneseNormalization = false,
+                enableJapaneseNormalization = true,
                 chibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
                 chibiUseInt8 = false,
                 chibiSpeed = 1.0f,

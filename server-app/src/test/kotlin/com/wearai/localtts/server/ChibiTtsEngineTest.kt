@@ -10,8 +10,11 @@ import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
+import com.wearai.localtts.server.engine.JapaneseTextNormalizer
 import com.wearai.localtts.server.model.ModelReadiness
 import com.wearai.localtts.server.model.ModelStorageManager
+import com.wearai.localtts.server.service.ServerUiState
+import com.wearai.localtts.server.ui.selectVisibleDashboardEngines
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -214,7 +217,7 @@ class ChibiTtsEngineTest {
     fun launchParamsAndModelStorageManager_supportChibiTts() {
         val recommended = EngineLaunchParams.recommendedForEngine(ChibiTtsEngine.ENGINE_ID)
         assertEquals(EngineBackend.CPU, recommended.backend)
-        assertFalse(recommended.enableJapaneseNormalization)
+        assertTrue(recommended.enableJapaneseNormalization)
         assertEquals(ChibiReaderMode.CHIBI_YOMI, recommended.chibiReaderMode)
         assertEquals("CPU/yomi/q4", recommended.compactTag())
 
@@ -239,5 +242,44 @@ class ChibiTtsEngineTest {
         assertTrue(info.readinessNote.contains("Google Mecari"))
         assertEquals(listOf("yamato", "mio"), EngineVoiceCatalog.CHIBI_VOICES.map { it.id })
         manager.release()
+    }
+
+    @Test
+    fun japaneseTextNormalizer_prioritizesDatesWhilePreservingCommonFractionsAndRatioContext() {
+        // Bare dates and full dates -> kanji dates
+        assertEquals("1月27日", JapaneseTextNormalizer.normalize("1/27"))
+        assertEquals("1月27日の予定です", JapaneseTextNormalizer.normalize("1/27の予定です"))
+        assertEquals("次は1月27日 14時30分からです", JapaneseTextNormalizer.normalize("次は1/27 14:30からです"))
+        assertEquals("2026年1月27日(火)に会議", JapaneseTextNormalizer.normalize("2026/1/27(火)に会議"))
+        assertEquals("2026年1月27日", JapaneseTextNormalizer.normalize("2026/01/27"))
+        assertEquals("1月2日(金)から1月4日(日)まで休み", JapaneseTextNormalizer.normalize("1/2(金)から1/4(日)まで休み"))
+        assertEquals("1月2日〜1月5日", JapaneseTextNormalizer.normalize("1/2〜1/5"))
+        assertEquals("1月2日", JapaneseTextNormalizer.normalize("01/02"))
+
+        // Everyday small fractions stay fractions without date cues
+        assertEquals("1/2にする", JapaneseTextNormalizer.normalize("1/2にする"))
+        assertEquals("全体の1/3くらい", JapaneseTextNormalizer.normalize("全体の1/3くらい"))
+        assertEquals("2/3が終わった", JapaneseTextNormalizer.normalize("2/3が終わった"))
+        assertEquals("3/4カップ", JapaneseTextNormalizer.normalize("3/4カップ"))
+
+        // Explicit fraction / ratio / progress context preserves even date-like M/D
+        assertEquals("確率は1/27です", JapaneseTextNormalizer.normalize("確率は1/27です"))
+        assertEquals("1/27の確率で当たる", JapaneseTextNormalizer.normalize("1/27の確率で当たる"))
+        assertEquals("割合は1/20程度です", JapaneseTextNormalizer.normalize("割合は1/20程度です"))
+        assertEquals("3/27ページ目", JapaneseTextNormalizer.normalize("3/27ページ目"))
+
+        // Invalid dates & URLs remain untouched
+        assertEquals("2/30", JapaneseTextNormalizer.normalize("2/30"))
+        assertEquals("1/100の縮尺", JapaneseTextNormalizer.normalize("1/100の縮尺"))
+        assertEquals("https://example.com/1/27", JapaneseTextNormalizer.normalize("https://example.com/1/27"))
+    }
+
+    @Test
+    fun dashboardEngineSelector_includesChibiTtsAndExcludesPlaceholderStubs() {
+        val visible = selectVisibleDashboardEngines(ServerUiState().availableEngines)
+        assertTrue("chibi-tts must be visible in dashboard engine chips", ChibiTtsEngine.ENGINE_ID in visible)
+        assertTrue("mock-pcm" in visible)
+        assertFalse("zonos3-mini-ggml" in visible)
+        assertFalse("cosyvoice3-mnn" in visible)
     }
 }

@@ -55,8 +55,10 @@ import com.wearai.localtts.server.client.LoopbackTesterUiState
 import com.wearai.localtts.server.client.LoopbackTtsTester
 import com.wearai.localtts.server.client.PlaybackDeliveryMode
 import com.wearai.localtts.server.client.QualityRating
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ServerUiState
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -79,6 +81,15 @@ internal fun shouldUseFoldableTwoPane(widthDp: Float, mode: FoldableLayoutMode):
 }
 
 internal const val DEFAULT_VISIBLE_STARTUP_LOG_LINES = 3
+
+private val PLACEHOLDER_ENGINE_IDS = setOf("zonos3-mini-ggml", "cosyvoice3-mnn")
+
+/**
+ * Returns all implemented engines that should appear in the dashboard engine selector,
+ * excluding unimplemented Phase 2+ placeholder stubs without hardcoding an arbitrary count.
+ */
+internal fun selectVisibleDashboardEngines(availableEngines: List<String>): List<String> =
+    availableEngines.filterNot { it in PLACEHOLDER_ENGINE_IDS }
 
 /**
  * Returns at most the latest [maxLines] startup log entries for compact UI display,
@@ -619,11 +630,14 @@ private fun DashboardGeneratorPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    state.availableEngines.take(5).forEach { id ->
+                    selectVisibleDashboardEngines(state.availableEngines).forEach { id ->
                         FilterChip(
                             selected = draftParams.engineId == id,
                             onClick = {
-                                val next = if (id == com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine.ENGINE_ID && draftParams.engineId != id) {
+                                val next = if (
+                                    draftParams.engineId != id &&
+                                    (id == IrodoriTtsOnnxEngine.ENGINE_ID || id == ChibiTtsEngine.ENGINE_ID)
+                                ) {
                                     EngineLaunchParams.recommendedForEngine(id)
                                 } else {
                                     draftParams.copy(engineId = id)

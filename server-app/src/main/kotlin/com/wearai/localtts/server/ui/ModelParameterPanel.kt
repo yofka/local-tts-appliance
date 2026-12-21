@@ -625,7 +625,7 @@ private fun ChibiParamsSection(
         FilterChip(
             selected = params.enableJapaneseNormalization,
             onClick = { onChange(params.copy(enableJapaneseNormalization = !params.enableJapaneseNormalization)) },
-            label = { Text(if (params.enableJapaneseNormalization) "前段正規化: ON" else "前段正規化: OFF (標準)") },
+            label = { Text(if (params.enableJapaneseNormalization) "前段正規化(日付等): ON" else "前段正規化(日付等): OFF") },
         )
     }
 
