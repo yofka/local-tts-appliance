@@ -14,7 +14,9 @@ import androidx.core.app.NotificationCompat
 import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.protocol.VoiceInfo
+import com.wearai.localtts.server.engine.AndroidJsEngineChibiBackend
 import com.wearai.localtts.server.engine.AndroidSystemTtsSource
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.EngineRegistry
@@ -76,6 +78,7 @@ data class ServerUiState(
         GoogleTtsSeedVcEngine.ENGINE_ID,
         IrodoriTtsOnnxEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
+        ChibiTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",
         "zonos3-mini-ggml",
         "cosyvoice3-mnn",
@@ -123,6 +126,7 @@ class TtsForegroundService : Service() {
         engineRegistry = EngineRegistry(
             guideTtsFactory = { AndroidSystemTtsSource(applicationContext) },
             phononBackendFactory = { NativePhononRuntimeBackend(applicationContext) },
+            chibiBackendFactory = { AndroidJsEngineChibiBackend(applicationContext) },
         )
         createNotificationChannel()
     }
@@ -281,6 +285,7 @@ class TtsForegroundService : Service() {
                         is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
                         is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                         is PhononTtsEngine -> engine.runtimeDiagnostics
+                        is ChibiTtsEngine -> engine.runtimeDiagnostics
                         else -> ""
                     }
                     val snap = watchdog.snapshot()
@@ -314,6 +319,7 @@ class TtsForegroundService : Service() {
                                 is IrodoriTtsOnnxEngine -> eng.runtimeDiagnostics
                                 is GoogleTtsSeedVcEngine -> eng.runtimeDiagnostics
                                 is PhononTtsEngine -> eng.runtimeDiagnostics
+                                is ChibiTtsEngine -> eng.runtimeDiagnostics
                                 else -> _state.value.runtimeDiagnostics
                             }
                             if (latestDiag.isNotBlank() && latestDiag != lastLoggedDiag) {
@@ -399,6 +405,11 @@ class TtsForegroundService : Service() {
                     engine.setActiveVoice(params.selectedVoiceId)
                 }
             }
+            is ChibiTtsEngine -> {
+                if (params.selectedVoiceId.isNotBlank()) {
+                    engine.setActiveVoice(params.selectedVoiceId)
+                }
+            }
             is IrodoriTtsOnnxEngine -> {
                 val caption = EngineVoiceCatalog.resolveIrodoriCaption(
                     params.selectedVoiceId,
@@ -428,6 +439,8 @@ class TtsForegroundService : Service() {
                 EngineVoiceCatalog.buildGoogleTtsVoices(engine.availableGuideVoices()).map { it.toVoiceInfo() }
             is PhononTtsEngine ->
                 EngineVoiceCatalog.buildPhononVoices(modelDir).map { it.toVoiceInfo() }
+            is ChibiTtsEngine ->
+                EngineVoiceCatalog.buildChibiVoices(engine.availableVoiceIds()).map { it.toVoiceInfo() }
             is IrodoriTtsOnnxEngine ->
                 EngineVoiceCatalog.IRODORI_CAPTION_VOICES.map { it.toVoiceInfo() }
             is MockPcmTtsEngine ->
@@ -471,6 +484,9 @@ class TtsForegroundService : Service() {
                         val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
                         engine.setActiveVoice(voiceId, file)
                     }
+                    is ChibiTtsEngine -> {
+                        engine.setActiveVoice(voiceId)
+                    }
                     is IrodoriTtsOnnxEngine -> {
                         engine.setActiveVoiceAndStyle(voiceId, styleInstruct)
                     }
@@ -488,6 +504,7 @@ class TtsForegroundService : Service() {
                     is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                     is PhononTtsEngine -> engine.runtimeDiagnostics
+                    is ChibiTtsEngine -> engine.runtimeDiagnostics
                     else -> _state.value.runtimeDiagnostics
                 }
                 _state.value = _state.value.copy(

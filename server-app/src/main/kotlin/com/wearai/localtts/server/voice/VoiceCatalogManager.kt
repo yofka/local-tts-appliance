@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.voice
 
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
@@ -147,6 +148,7 @@ class VoiceCatalogManager(
             GoogleTtsSeedVcEngine.ENGINE_ID to googleVoices,
             IrodoriTtsOnnxEngine.ENGINE_ID to irodoriVoices,
             PhononTtsEngine.ENGINE_ID to phononVoices,
+            ChibiTtsEngine.ENGINE_ID to EngineVoiceCatalog.CHIBI_VOICES,
             "qwen3-tts-mnn" to qwenVoices,
             "zonos3-mini-ggml" to refWavs,
             "cosyvoice3-mnn" to refWavs,

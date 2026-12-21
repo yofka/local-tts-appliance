@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wearai.localtts.server.engine.ChibiReaderMode
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriBenchmarkPreset
@@ -79,6 +81,7 @@ fun ModelParameterPanel(
             IrodoriTtsOnnxEngine.ENGINE_ID -> IrodoriParamsSection(params, onChange)
             GoogleTtsSeedVcEngine.ENGINE_ID -> GoogleSeedVcParamsSection(params, onChange)
             PhononTtsEngine.ENGINE_ID -> PhononParamsSection(params, onChange)
+            ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
             "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> AutoregressiveLlmParamsSection(params, onChange)
             else -> BasicEngineParamsSection(params, onChange)
         }
@@ -581,6 +584,67 @@ private fun AutoregressiveLlmParamsSection(
     CpuThreadsRow(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChibiParamsSection(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    Text("読み・アクセント解析フロントエンド", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ChibiReaderMode.entries.forEach { mode ->
+            FilterChip(
+                selected = params.chibiReaderMode == mode,
+                onClick = { onChange(params.copy(chibiReaderMode = mode)) },
+                label = { Text(mode.label) },
+            )
+        }
+    }
+
+    Text("量子化・テキスト正規化", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FilterChip(
+            selected = !params.chibiUseInt8,
+            onClick = { onChange(params.copy(chibiUseInt8 = false)) },
+            label = { Text("INT4 (軽量・推奨)") },
+        )
+        FilterChip(
+            selected = params.chibiUseInt8,
+            onClick = { onChange(params.copy(chibiUseInt8 = true)) },
+            label = { Text("INT8 (高精度・要配置)") },
+        )
+        FilterChip(
+            selected = params.enableJapaneseNormalization,
+            onClick = { onChange(params.copy(enableJapaneseNormalization = !params.enableJapaneseNormalization)) },
+            label = { Text(if (params.enableJapaneseNormalization) "前段正規化: ON" else "前段正規化: OFF (標準)") },
+        )
+    }
+
+    ParameterSliderRow(
+        label = "話速 (Speed)",
+        valueText = "%.2fx".format(params.chibiSpeed),
+        value = params.chibiSpeed,
+        valueRange = 0.5f..1.8f,
+        steps = 25,
+        onValueChange = {
+            val snapped = ((it * 20f).roundToInt() / 20f).coerceIn(0.5f, 1.8f)
+            onChange(params.copy(chibiSpeed = snapped))
+        },
+    )
+
+    Text(
+        text = "Android 内蔵 V8 (JavaScriptSandbox) で公式 Wasm を実行します。chibi-yomi と Google Mecari を切り替えて読み・アクセント・速度を比較できます。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

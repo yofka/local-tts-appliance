@@ -18,6 +18,7 @@ import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.protocol.VoicesResponse
 import com.wearai.localtts.server.engine.IrodoriStageProfile
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.TtsEngine
@@ -195,6 +196,7 @@ class TtsWebSocketServer(
                     is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                     is PhononTtsEngine -> engine.runtimeDiagnostics
+                    is ChibiTtsEngine -> engine.runtimeDiagnostics
                     else -> ""
                 }
                 val profile = (engine as? IrodoriTtsOnnxEngine)?.lastStageProfile

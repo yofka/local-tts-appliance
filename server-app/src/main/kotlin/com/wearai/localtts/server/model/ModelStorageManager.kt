@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.model
 
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
@@ -324,7 +325,9 @@ class ModelStorageManager(
                     error("HFトークンに不正な文字が含まれています。余分な空白・改行・記号を除いて hf_... のみを入力してください。")
                 }
                 val hfRepo = parseHuggingFaceRepo(trimmedSource)
-                if (hfRepo != null) {
+                if (engineId == ChibiTtsEngine.ENGINE_ID && isDefaultChibiBundleSource(trimmedSource)) {
+                    downloadDefaultChibiBundle(engineId, targetDir, effectiveToken)
+                } else if (hfRepo != null) {
                     downloadFromHuggingFaceRepo(engineId, hfRepo, targetDir, effectiveToken)
                 } else if (trimmedSource.lowercase().substringBefore("?").endsWith(".zip")) {
                     downloadAndExtractZip(engineId, normalizeHuggingFaceUrl(trimmedSource), targetDir, effectiveToken)
@@ -461,6 +464,73 @@ class ModelStorageManager(
                 "利用規約に同意（Agree and access repository）しているか確認してください）$detailSuffix"
         }
         return "（HFトークン[$userLabel]で認証に失敗しました。リポジトリ名とアクセス権限を確認してください）$detailSuffix"
+    }
+
+    private suspend fun downloadDefaultChibiBundle(
+        engineId: String,
+        targetDir: File,
+        hfToken: String?,
+    ) {
+        val baseUrl = hfApiBaseUrl.trimEnd('/')
+        val totalBytes = CHIBI_DEFAULT_BUNDLE.sumOf { it.expectedBytes }
+        var downloadedSoFar = 0L
+
+        CHIBI_DEFAULT_BUNDLE.forEachIndexed { idx, item ->
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
+                throw CancellationException("Cancelled")
+            }
+            val fileUrl = "$baseUrl/${item.repoId}/resolve/${item.revision}/${item.remotePath}"
+            val destFile = safeChildFile(targetDir, item.localName)
+            destFile.parentFile?.mkdirs()
+
+            if (destFile.isFile && item.expectedBytes > 0L && destFile.length() == item.expectedBytes) {
+                downloadedSoFar += destFile.length()
+                updateProgress(
+                    ModelDownloadProgress(
+                        engineId = engineId,
+                        currentFile = "${item.localName} (取得済み)",
+                        completedFiles = idx + 1,
+                        totalFiles = CHIBI_DEFAULT_BUNDLE.size,
+                        bytesDownloaded = downloadedSoFar,
+                        totalBytes = totalBytes,
+                        isIndeterminate = false,
+                    ),
+                )
+                return@forEachIndexed
+            }
+
+            downloadUrlToFile(
+                url = fileUrl,
+                destFile = destFile,
+                hfToken = hfToken,
+                repoIdHint = item.repoId,
+                onChunk = { fileBytes, _ ->
+                    updateProgress(
+                        ModelDownloadProgress(
+                            engineId = engineId,
+                            currentFile = item.localName,
+                            completedFiles = idx,
+                            totalFiles = CHIBI_DEFAULT_BUNDLE.size,
+                            bytesDownloaded = downloadedSoFar + fileBytes,
+                            totalBytes = totalBytes,
+                            isIndeterminate = false,
+                        ),
+                    )
+                },
+            )
+            downloadedSoFar += destFile.length()
+            updateProgress(
+                ModelDownloadProgress(
+                    engineId = engineId,
+                    currentFile = item.localName,
+                    completedFiles = idx + 1,
+                    totalFiles = CHIBI_DEFAULT_BUNDLE.size,
+                    bytesDownloaded = downloadedSoFar,
+                    totalBytes = totalBytes,
+                    isIndeterminate = false,
+                ),
+            )
+        }
     }
 
     private suspend fun downloadFromHuggingFaceRepo(
@@ -795,6 +865,28 @@ class ModelStorageManager(
                     ModelReadiness.INCOMPLETE to ".gguf / .safetensors が見つかりません"
                 }
             }
+            ChibiTtsEngine.ENGINE_ID -> {
+                val hasTts = names.any { it.endsWith(".gguf") && !it.contains("yomi") }
+                val hasYomi = names.any { it.endsWith(".gguf") && it.contains("yomi") }
+                val hasWords = names.any { it.substringAfterLast('/') == "words.tsv" }
+                val hasMecari = names.any { it.endsWith(".bin.xz") }
+                when {
+                    hasTts && hasYomi && hasMecari -> {
+                        val dictNote = if (hasWords) "+辞書" else ""
+                        ModelReadiness.READY to "chibi-tts + chibi-yomi$dictNote + Google Mecari 準備完了"
+                    }
+                    hasTts && hasYomi -> {
+                        val dictNote = if (hasWords) "+辞書" else ""
+                        ModelReadiness.READY to "chibi-tts + chibi-yomi$dictNote 準備完了（Mecari 未配置）"
+                    }
+                    hasTts && hasMecari ->
+                        ModelReadiness.READY to "chibi-tts + Google Mecari 準備完了（chibi-yomi 未配置）"
+                    hasTts ->
+                        ModelReadiness.INCOMPLETE to "chibi-tts 本体のみ配置済み（chibi-yomi または Mecari モデルが不足）"
+                    else ->
+                        ModelReadiness.INCOMPLETE to "chibi-tts-int4.gguf が見つかりません"
+                }
+            }
             "qwen3-tts-mnn" -> {
                 val mnnCount = names.count { it.endsWith(".mnn") }
                 if (mnnCount > 0) {
@@ -858,6 +950,13 @@ class ModelStorageManager(
                 requiredExtensions = setOf(".gguf", ".safetensors", ".json"),
             ),
             ModelCatalogSpec(
+                engineId = ChibiTtsEngine.ENGINE_ID,
+                displayName = "chibi-tts (chibi-yomi / Google Mecari)",
+                defaultSourceUrl = CHIBI_DEFAULT_SOURCE,
+                sourceHint = "Apache-2.0 / HFトークン不要: 既定 ($CHIBI_DEFAULT_SOURCE) で chibi-tts (3MB) + chibi-yomi (6.8MB + 英語辞書) + Google Mecari (25MB) の計約35MBを一括取得",
+                requiredExtensions = setOf(".gguf", ".tsv", ".xz"),
+            ),
+            ModelCatalogSpec(
                 engineId = "qwen3-tts-mnn",
                 displayName = "Qwen3-TTS (MNN)",
                 defaultSourceUrl = "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
@@ -876,8 +975,57 @@ class ModelStorageManager(
         private val DOWNLOADABLE_EXTENSIONS = setOf(
             ".onnx", ".onnx_data", ".data", ".npy",
             ".gguf", ".mnn", ".safetensors",
-            ".json", ".txt", ".model", ".vocab", ".bin", ".tiktoken",
+            ".json", ".txt", ".tsv", ".xz", ".model", ".vocab", ".bin", ".tiktoken",
         )
+
+        const val CHIBI_DEFAULT_SOURCE = "simulacra-inc/chibi-tts"
+
+        internal data class ChibiBundleAsset(
+            val repoId: String,
+            val revision: String,
+            val remotePath: String,
+            val localName: String,
+            val expectedBytes: Long,
+        )
+
+        internal val CHIBI_DEFAULT_BUNDLE: List<ChibiBundleAsset> = listOf(
+            ChibiBundleAsset(
+                repoId = "simulacra-inc/chibi-tts",
+                revision = "f1d97065f3bd87586e2af41aef24e9acc8569c95",
+                remotePath = "chibi-runtime/chibi-tts-int4.gguf",
+                localName = "chibi-tts-int4.gguf",
+                expectedBytes = 3_100_096L,
+            ),
+            ChibiBundleAsset(
+                repoId = "simulacra-inc/chibi-yomi",
+                revision = "d76d99c3c193db5bdd3086cb1723e80fb70749fd",
+                remotePath = "chibi-runtime/chibi-yomi-int4.gguf",
+                localName = "chibi-yomi-int4.gguf",
+                expectedBytes = 6_764_960L,
+            ),
+            ChibiBundleAsset(
+                repoId = "simulacra-inc/chibi-yomi",
+                revision = "d76d99c3c193db5bdd3086cb1723e80fb70749fd",
+                remotePath = "words.tsv",
+                localName = "words.tsv",
+                expectedBytes = 193_974L,
+            ),
+            ChibiBundleAsset(
+                repoId = "simulacra-inc/mecari-web",
+                revision = "41b8a8faf84375525da1f8103066c6da9a260897",
+                remotePath = "models/mecari_prons_pitch.bin.xz",
+                localName = "mecari_prons_pitch.bin.xz",
+                expectedBytes = 25_312_888L,
+            ),
+        )
+
+        internal fun isDefaultChibiBundleSource(input: String): Boolean {
+            val normalized = input.trim().trimEnd('/').lowercase()
+            return normalized == CHIBI_DEFAULT_SOURCE ||
+                normalized == "chibi-tts-pack" ||
+                normalized == "https://huggingface.co/$CHIBI_DEFAULT_SOURCE" ||
+                normalized == "https://hf.co/$CHIBI_DEFAULT_SOURCE"
+        }
 
         /**
          * Normalizes a pasted Hugging Face token by removing surrounding quotes, full-width spaces,

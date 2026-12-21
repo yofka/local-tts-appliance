@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
@@ -138,7 +139,7 @@ fun VoiceSelectionSection(
                 onUpdateCustomCaption = onUpdateIrodoriCustomCaption,
             )
 
-            "mock-pcm" -> SimpleVoiceChipGrid(
+            ChibiTtsEngine.ENGINE_ID, "mock-pcm" -> SimpleVoiceChipGrid(
                 voices = voices,
                 selectedVoiceId = selectedVoiceId,
                 onSelect = { onSelectVoice(engineId, it) },

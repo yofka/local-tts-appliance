@@ -64,6 +64,10 @@ data class EngineRuntimeConfig(
     val phononLanguage: String = "ja",
     val phononTemperature: Float = 0.7f,
     val phononSpeed: Float = 1.0f,
+    // chibi-tts (Wasm/V8: chibi-yomi / Google Mecari) specific
+    val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
+    val chibiUseInt8: Boolean = false,
+    val chibiSpeed: Float = 1.0f,
     // Voice / speaker selection (applied live without restart when supported)
     val defaultVoiceId: String = "",
     val defaultStyleInstruct: String = "",
@@ -109,6 +113,10 @@ data class EngineLaunchParams(
     val phononLanguage: String = "ja",
     val phononTemperature: Float = 0.7f,
     val phononSpeed: Float = 1.0f,
+    // chibi-tts (chibi-yomi / Google Mecari)
+    val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
+    val chibiUseInt8: Boolean = false,
+    val chibiSpeed: Float = 1.0f,
     // Qwen3 / Autoregressive LLM-TTS sampling
     val sampling: SamplingConfig = SamplingConfig(),
     // Initial voice / speaker selection
@@ -158,6 +166,9 @@ data class EngineLaunchParams(
         phononLanguage = phononLanguage,
         phononTemperature = phononTemperature.coerceIn(0.1f, 1.5f),
         phononSpeed = phononSpeed.coerceIn(0.5f, 1.8f),
+        chibiReaderMode = chibiReaderMode,
+        chibiUseInt8 = chibiUseInt8,
+        chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
         defaultVoiceId = selectedVoiceId,
         defaultStyleInstruct = customVoicePrompt,
         vcReferenceVoiceId = vcReferenceVoiceId,
@@ -209,6 +220,13 @@ data class EngineLaunchParams(
                     append("/").append("%.1fx".format(phononSpeed))
                 }
             }
+            ChibiTtsEngine.ENGINE_ID -> {
+                append("/").append(chibiReaderMode.tag)
+                append(if (chibiUseInt8) "/q8" else "/q4")
+                if (kotlin.math.abs(chibiSpeed - 1.0f) >= 0.05f) {
+                    append("/").append("%.1fx".format(chibiSpeed))
+                }
+            }
             "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> {
                 append("/T").append("%.2f".format(sampling.temperature))
                 append("/K").append(sampling.topK)
@@ -230,6 +248,14 @@ data class EngineLaunchParams(
         ): EngineLaunchParams = when (engineId) {
             IrodoriTtsOnnxEngine.ENGINE_ID -> IrodoriBenchmarkPresets.A1_FASTEST_TTFA.applyTo(
                 EngineLaunchParams(engineId = IrodoriTtsOnnxEngine.ENGINE_ID),
+            )
+            ChibiTtsEngine.ENGINE_ID -> EngineLaunchParams(
+                engineId = ChibiTtsEngine.ENGINE_ID,
+                backend = EngineBackend.CPU,
+                enableJapaneseNormalization = false,
+                chibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
+                chibiUseInt8 = false,
+                chibiSpeed = 1.0f,
             )
             else -> EngineLaunchParams(
                 engineId = engineId,

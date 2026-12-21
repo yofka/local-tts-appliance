@@ -1007,6 +1007,7 @@ private fun engineDisplayName(engineId: String): String = when (engineId) {
     "google-tts-vc" -> "Google音声 + Seed-VC"
     "irodori-tts-onnx" -> "Irodori-TTS"
     "phonon-40m-ja" -> "Phonon 40M (日本語)"
+    "chibi-tts" -> "chibi-tts (yomi / Mecari)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"
     "zonos3-mini-ggml" -> "Zonos3-Mini"
     "cosyvoice3-mnn" -> "CosyVoice3"

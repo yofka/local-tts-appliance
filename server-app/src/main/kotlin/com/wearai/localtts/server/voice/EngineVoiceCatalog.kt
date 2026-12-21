@@ -1,6 +1,7 @@
 package com.wearai.localtts.server.voice
 
 import com.wearai.localtts.protocol.VoiceInfo
+import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
@@ -19,6 +20,7 @@ enum class VoiceSourceKind {
     IRODORI_CAPTION,
     REFERENCE_WAV,
     QWEN3_SPEAKER,
+    CHIBI_SPEAKER,
     MOCK_PRESET,
 }
 
@@ -78,8 +80,51 @@ object EngineVoiceCatalog {
     const val IRODORI_AUTO_VOICE_ID = "irodori_auto"
     const val IRODORI_CUSTOM_VOICE_ID = "irodori_custom"
     const val SEED_VC_SELF_REF_ID = ""
+    const val CHIBI_DEFAULT_VOICE_ID = ChibiTtsEngine.DEFAULT_VOICE_ID
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    val CHIBI_VOICES: List<EngineVoiceOption> = listOf(
+        EngineVoiceOption(
+            id = "yamato",
+            displayName = "Yamato (男性・標準)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "male",
+            description = "chibi-tts 標準の男性ボイス (24 kHz)",
+            kind = VoiceSourceKind.CHIBI_SPEAKER,
+            isInstalled = true,
+            isOffline = true,
+        ),
+        EngineVoiceOption(
+            id = "mio",
+            displayName = "Mio (女性・標準)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "female",
+            description = "chibi-tts 標準の女性ボイス (24 kHz)",
+            kind = VoiceSourceKind.CHIBI_SPEAKER,
+            isInstalled = true,
+            isOffline = true,
+        ),
+    )
+
+    fun buildChibiVoices(runtimeVoiceIds: List<String> = emptyList()): List<EngineVoiceOption> {
+        if (runtimeVoiceIds.isEmpty()) return CHIBI_VOICES
+        val known = CHIBI_VOICES.associateBy { it.id }
+        return runtimeVoiceIds.distinct().map { id ->
+            known[id] ?: EngineVoiceOption(
+                id = id,
+                displayName = "$id (カスタム)",
+                language = "ja",
+                locale = "ja-JP",
+                description = "chibi-tts モデル内蔵ボイス",
+                kind = VoiceSourceKind.CHIBI_SPEAKER,
+                isInstalled = true,
+                isOffline = true,
+            )
+        }
+    }
 
     val MOCK_VOICES: List<EngineVoiceOption> = listOf(
         EngineVoiceOption(
@@ -518,6 +563,7 @@ object EngineVoiceCatalog {
     fun defaultVoiceIdFor(engineId: String): String = when (engineId) {
         GoogleTtsSeedVcEngine.ENGINE_ID -> AUTO_VOICE_ID
         PhononTtsEngine.ENGINE_ID -> PHONON_DEFAULT_VOICE_ID
+        ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
         IrodoriTtsOnnxEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID
         "mock-pcm" -> MOCK_VOICES.first().id
         else -> ""

@@ -83,6 +83,7 @@ class EngineRegistry(
     constructor(
         guideTtsFactory: (() -> GuideTtsSource)? = null,
         phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
+        chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
     ) : this(
         buildMap {
             put("mock-pcm") { MockPcmTtsEngine() }
@@ -92,6 +93,9 @@ class EngineRegistry(
             put(IrodoriTtsOnnxEngine.ENGINE_ID) { IrodoriTtsOnnxEngine() }
             put(PhononTtsEngine.ENGINE_ID) {
                 PhononTtsEngine(backend = phononBackendFactory?.invoke() ?: NativePhononRuntimeBackend())
+            }
+            if (chibiBackendFactory != null) {
+                put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
             }
             put("qwen3-tts-mnn") { Qwen3TtsMnnEngine() }
             put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
