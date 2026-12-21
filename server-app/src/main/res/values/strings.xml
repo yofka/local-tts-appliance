@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">ローカルTTS</string>
+    <string name="tts_engine_label">ローカルTTS</string>
 </resources>

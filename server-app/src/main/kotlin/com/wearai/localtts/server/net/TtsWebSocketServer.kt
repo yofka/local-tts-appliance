@@ -92,6 +92,7 @@ class TtsWebSocketServer(
     private val voicesProvider: () -> List<VoiceInfo> = { voiceStore.listVoiceInfos() },
     private val activeVoiceIdProvider: () -> String = { voiceStore.activeVoiceId },
     private val launchParamsTagProvider: () -> String = { "" },
+    private val inferenceMutex: Mutex = Mutex(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeConnections = AtomicInteger(0)
@@ -106,6 +107,7 @@ class TtsWebSocketServer(
         scope = scope,
         engineProvider = engineProvider,
         onMetricsRecorded = { _lastMetrics.value = it },
+        inferenceMutex = inferenceMutex,
     )
 
     private var server: CIOApplicationEngine? = null

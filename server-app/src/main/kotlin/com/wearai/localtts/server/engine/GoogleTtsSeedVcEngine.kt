@@ -942,6 +942,9 @@ class GoogleTtsSeedVcEngine(
             lastSelfRefGuideVoice = null
         }
 
+        val effectiveSpeechRate = (request.speechRate ?: runtimeConfig.vcSpeechRate).coerceIn(0.5f, 2.0f)
+        val effectivePitch = (request.pitch ?: runtimeConfig.vcPitch).coerceIn(0.5f, 2.0f)
+
         if (!vcActive || files == null) {
             // Zero-disk-I/O immediate streaming passthrough from Android TTS onAudioAvailable()
             var seqNo = 0
@@ -955,8 +958,8 @@ class GoogleTtsSeedVcEngine(
                 languageTag = request.language,
                 cancelFlag = cancelFlag,
                 voiceName = effectiveGuideVoice,
-                speechRate = runtimeConfig.vcSpeechRate,
-                pitch = runtimeConfig.vcPitch,
+                speechRate = effectiveSpeechRate,
+                pitch = effectivePitch,
             )
                 .collect { guideChunk ->
                     if (cancelFlag.get()) return@collect
@@ -1006,8 +1009,8 @@ class GoogleTtsSeedVcEngine(
             languageTag = request.language,
             cancelFlag = cancelFlag,
             voiceName = effectiveGuideVoice,
-            speechRate = runtimeConfig.vcSpeechRate,
-            pitch = runtimeConfig.vcPitch,
+            speechRate = effectiveSpeechRate,
+            pitch = effectivePitch,
         )
             .collect { guideChunk ->
                 if (cancelFlag.get()) return@collect

@@ -509,12 +509,14 @@ class ChibiTtsEngine(
         var totalSamples = 0
         val readings = mutableListOf<String>()
 
+        val effectiveSpeed = (request.speechRate ?: speechSpeed).coerceIn(0.5f, 1.8f)
+
         sentenceList.forEachIndexed { sentenceIdx, sentence ->
             if (cancelFlag.get()) return@flow
             val result = backend.synthesizeSentence(
                 sentence = sentence,
                 voiceId = chosenVoice,
-                speed = speechSpeed,
+                speed = effectiveSpeed,
             )
             totalReaderMs += result.readerMs
             totalTtsMs += result.ttsMs

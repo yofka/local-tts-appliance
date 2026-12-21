@@ -32,6 +32,8 @@ import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.engine.VoiceProfile
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
 import com.wearai.localtts.server.net.TtsWebSocketServer
+import com.wearai.localtts.server.systemtts.SharedTtsEngineHost
+import com.wearai.localtts.server.systemtts.SystemTtsPreferences
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.CancellationException
@@ -110,6 +112,8 @@ class TtsForegroundService : Service() {
     private lateinit var watchdog: ThermalMemoryWatchdog
     private lateinit var voiceStore: VoiceProfileStore
     private lateinit var engineRegistry: EngineRegistry
+    private lateinit var sharedEngineHost: SharedTtsEngineHost
+    private lateinit var systemTtsPrefs: SystemTtsPreferences
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var activeEngine: TtsEngine? = null
@@ -132,6 +136,8 @@ class TtsForegroundService : Service() {
             phononBackendFactory = { NativePhononRuntimeBackend(applicationContext) },
             chibiBackendFactory = { AndroidJsEngineChibiBackend(applicationContext) },
         )
+        sharedEngineHost = SharedTtsEngineHost.getInstance(applicationContext)
+        systemTtsPrefs = SystemTtsPreferences(applicationContext)
         createNotificationChannel()
     }
 
@@ -190,6 +196,10 @@ class TtsForegroundService : Service() {
         telemetryJob = null
         runCatching { webSocketServer?.stop() }
         webSocketServer = null
+        val dyingEngine = activeEngine
+        if (::sharedEngineHost.isInitialized) {
+            sharedEngineHost.detachServerEngine(dyingEngine)
+        }
         liveEngineRef = null
         activeEngine = null
         releaseWakeLock()
@@ -277,6 +287,7 @@ class TtsForegroundService : Service() {
                         voicesProvider = { buildLiveVoiceInfos(engine, resolvedModelDir) },
                         activeVoiceIdProvider = { _state.value.activeVoiceId },
                         launchParamsTagProvider = { normalizedParams.compactTag() },
+                        inferenceMutex = sharedEngineHost.inferenceMutex,
                     )
                     server.start(wait = false)
 
@@ -284,6 +295,12 @@ class TtsForegroundService : Service() {
                     candidateEngine = null
                     liveEngineRef = engine
                     webSocketServer = server
+                    val persistedParams = normalizedParams.copy(
+                        engineId = engine.id,
+                        selectedVoiceId = resolvedActiveVoiceId,
+                    )
+                    systemTtsPrefs.saveLaunchParams(persistedParams, markExplicit = true)
+                    sharedEngineHost.attachServerEngine(engine, persistedParams)
 
                     val diagnostics = when (engine) {
                         is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
@@ -556,9 +573,19 @@ class TtsForegroundService : Service() {
         telemetryJob = null
         webSocketServer?.stop()
         webSocketServer = null
-        liveEngineRef = null
-        activeEngine?.release()
-        activeEngine = null
+        val oldEngine = activeEngine
+        if (::sharedEngineHost.isInitialized) {
+            sharedEngineHost.detachServerEngine(oldEngine)
+            sharedEngineHost.inferenceMutex.withLock {
+                liveEngineRef = null
+                oldEngine?.release()
+                activeEngine = null
+            }
+        } else {
+            liveEngineRef = null
+            oldEngine?.release()
+            activeEngine = null
+        }
         System.gc()
         releaseWakeLock()
     }

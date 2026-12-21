@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ServerUiState
+import com.wearai.localtts.server.systemtts.SystemTtsRuntimeState
 import com.wearai.localtts.server.voice.EngineVoiceOption
 import com.wearai.localtts.server.voice.VoiceCatalogUiState
 
@@ -122,6 +124,21 @@ fun ServerDashboardScreen(
     testerState: LoopbackTesterUiState,
     modelManagerState: ModelManagerUiState = ModelManagerUiState(),
     voiceCatalogState: VoiceCatalogUiState = VoiceCatalogUiState(),
+    systemTtsState: SystemTtsRuntimeState = SystemTtsRuntimeState(),
+    initialDraftParams: EngineLaunchParams? = null,
+    isPreferredTtsEngine: Boolean = false,
+    preferredTtsEnginePackage: String = "",
+    openedFromSystemTtsSettings: Boolean = false,
+    initialTabRequest: String? = null,
+    systemTtsTestLog: String = "",
+    onConsumeInitialTabRequest: () -> Unit = {},
+    onDismissSystemTtsSettingsBanner: () -> Unit = {},
+    onOpenAndroidTtsSettings: () -> Unit = {},
+    onApplySystemTtsConfig: (EngineLaunchParams) -> Unit = {},
+    onResetSystemTtsAutoDetect: () -> Unit = {},
+    onSelectIdleUnloadTimeout: (Long) -> Unit = {},
+    onReleaseSystemTtsEngine: () -> Unit = {},
+    onRunSystemTtsApiTest: () -> Unit = {},
     batteryOptIgnored: Boolean,
     onStartServer: (EngineLaunchParams) -> Unit,
     onStopServer: () -> Unit,
@@ -170,7 +187,11 @@ fun ServerDashboardScreen(
     var activeTab by remember { mutableStateOf(DashboardTab.DASHBOARD) }
     var rightPaneTab by remember { mutableStateOf(RightPaneTab.AUDIO_LIST) }
     var timelineTargetRunId by remember { mutableStateOf<Long?>(null) }
-    var draftParams by remember(state.launchParams) { mutableStateOf(state.launchParams) }
+    var draftParams by remember(state.isRunning, state.launchParams, initialDraftParams) {
+        mutableStateOf(
+            if (state.isRunning) state.launchParams else (initialDraftParams ?: state.launchParams),
+        )
+    }
     var wsUrlInput by remember(state.port) { mutableStateOf(LoopbackTtsTester.defaultLoopbackUrl(state.port)) }
     var testTextInput by remember { mutableStateOf(LoopbackTtsTester.PRESET_UTTERANCES[1].text) }
     var deliveryMode by remember(testerState.deliveryMode) { mutableStateOf(testerState.deliveryMode) }
@@ -182,6 +203,17 @@ fun ServerDashboardScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useTwoPane = shouldUseFoldableTwoPane(maxWidth.value, layoutMode)
+
+        LaunchedEffect(initialTabRequest, useTwoPane) {
+            if (initialTabRequest == MainActivity.TAB_MODELS) {
+                if (useTwoPane) {
+                    rightPaneTab = RightPaneTab.MODELS
+                } else {
+                    activeTab = DashboardTab.MODELS
+                }
+                onConsumeInitialTabRequest()
+            }
+        }
 
         // Intercept Android system back gesture/button so sub-screens return to the main screen
         // instead of sending the app to the background.
@@ -323,6 +355,18 @@ fun ServerDashboardScreen(
                         state = state,
                         testerState = testerState,
                         voiceCatalogState = voiceCatalogState,
+                        systemTtsState = systemTtsState,
+                        isPreferredTtsEngine = isPreferredTtsEngine,
+                        preferredTtsEnginePackage = preferredTtsEnginePackage,
+                        openedFromSystemTtsSettings = openedFromSystemTtsSettings,
+                        systemTtsTestLog = systemTtsTestLog,
+                        onOpenAndroidTtsSettings = onOpenAndroidTtsSettings,
+                        onApplySystemTtsConfig = onApplySystemTtsConfig,
+                        onResetSystemTtsAutoDetect = onResetSystemTtsAutoDetect,
+                        onSelectIdleUnloadTimeout = onSelectIdleUnloadTimeout,
+                        onReleaseSystemTtsEngine = onReleaseSystemTtsEngine,
+                        onRunSystemTtsApiTest = onRunSystemTtsApiTest,
+                        onDismissSystemTtsSettingsBanner = onDismissSystemTtsSettingsBanner,
                         batteryOptIgnored = batteryOptIgnored,
                         draftParams = draftParams,
                         onDraftParamsChange = { draftParams = it },
@@ -508,6 +552,18 @@ fun ServerDashboardScreen(
                 state = state,
                 testerState = testerState,
                 voiceCatalogState = voiceCatalogState,
+                systemTtsState = systemTtsState,
+                isPreferredTtsEngine = isPreferredTtsEngine,
+                preferredTtsEnginePackage = preferredTtsEnginePackage,
+                openedFromSystemTtsSettings = openedFromSystemTtsSettings,
+                systemTtsTestLog = systemTtsTestLog,
+                onOpenAndroidTtsSettings = onOpenAndroidTtsSettings,
+                onApplySystemTtsConfig = onApplySystemTtsConfig,
+                onResetSystemTtsAutoDetect = onResetSystemTtsAutoDetect,
+                onSelectIdleUnloadTimeout = onSelectIdleUnloadTimeout,
+                onReleaseSystemTtsEngine = onReleaseSystemTtsEngine,
+                onRunSystemTtsApiTest = onRunSystemTtsApiTest,
+                onDismissSystemTtsSettingsBanner = onDismissSystemTtsSettingsBanner,
                 batteryOptIgnored = batteryOptIgnored,
                 draftParams = draftParams,
                 onDraftParamsChange = { draftParams = it },
@@ -554,6 +610,18 @@ private fun DashboardGeneratorPane(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
     voiceCatalogState: VoiceCatalogUiState,
+    systemTtsState: SystemTtsRuntimeState,
+    isPreferredTtsEngine: Boolean,
+    preferredTtsEnginePackage: String,
+    openedFromSystemTtsSettings: Boolean,
+    systemTtsTestLog: String,
+    onOpenAndroidTtsSettings: () -> Unit,
+    onApplySystemTtsConfig: (EngineLaunchParams) -> Unit,
+    onResetSystemTtsAutoDetect: () -> Unit,
+    onSelectIdleUnloadTimeout: (Long) -> Unit,
+    onReleaseSystemTtsEngine: () -> Unit,
+    onRunSystemTtsApiTest: () -> Unit,
+    onDismissSystemTtsSettingsBanner: () -> Unit,
     batteryOptIgnored: Boolean,
     draftParams: EngineLaunchParams,
     onDraftParamsChange: (EngineLaunchParams) -> Unit,
@@ -624,6 +692,23 @@ private fun DashboardGeneratorPane(
                 }
             }
         }
+
+        SystemTtsStatusCard(
+            systemTtsState = systemTtsState,
+            draftParams = draftParams,
+            isPreferredEngine = isPreferredTtsEngine,
+            preferredEnginePackage = preferredTtsEnginePackage,
+            openedFromSystemTtsSettings = openedFromSystemTtsSettings,
+            systemTtsTestLog = systemTtsTestLog,
+            onOpenAndroidTtsSettings = onOpenAndroidTtsSettings,
+            onApplyCurrentConfig = onApplySystemTtsConfig,
+            onResetAutoDetect = onResetSystemTtsAutoDetect,
+            onSelectIdleUnloadTimeout = onSelectIdleUnloadTimeout,
+            onReleaseOnDemandEngine = onReleaseSystemTtsEngine,
+            onRunSystemTtsApiTest = onRunSystemTtsApiTest,
+            onOpenModelManager = onOpenModelManager,
+            onDismissSettingsBanner = onDismissSystemTtsSettingsBanner,
+        )
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

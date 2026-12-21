@@ -1,7 +1,10 @@
 package com.wearai.localtts.server.engine
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.speech.tts.TextToSpeech
@@ -91,15 +94,21 @@ class AndroidSystemTtsSource(
 
     override suspend fun initialize() = withContext(Dispatchers.Main.immediate) {
         if (tts != null) return@withContext
+        val externalPkg = resolveExternalTtsEnginePackage(context)
+            ?: throw IllegalStateException(
+                "外部のベースTTSエンジン (Google 音声合成等) が見つかりません。本アプリ自身への自己再帰を防ぐため起動を中止しました。",
+            )
         val ready = CompletableDeferred<Int>()
         lateinit var instance: TextToSpeech
-        instance = TextToSpeech(context.applicationContext) { status ->
-            ready.complete(status)
-        }
+        instance = TextToSpeech(
+            context.applicationContext,
+            { status -> ready.complete(status) },
+            externalPkg,
+        )
         val status = ready.await()
         if (status != TextToSpeech.SUCCESS) {
             runCatching { instance.shutdown() }
-            throw IllegalStateException("Android system default TextToSpeech failed to initialize (status=$status)")
+            throw IllegalStateException("External Android TextToSpeech ($externalPkg) failed to initialize (status=$status)")
         }
 
         instance.setOnUtteranceProgressListener(
@@ -164,12 +173,7 @@ class AndroidSystemTtsSource(
         )
 
         tts = instance
-        val defaultEnginePkg = runCatching { instance.defaultEngine }.getOrNull().orEmpty()
-        _engineInfo = if (defaultEnginePkg.isNotEmpty()) {
-            "AndroidDefaultTTS($defaultEnginePkg)"
-        } else {
-            "AndroidDefaultTTS"
-        }
+        _engineInfo = "AndroidExternalTTS($externalPkg)"
     }
 
     override fun listAvailableVoices(): List<EngineVoiceOption> {
@@ -331,6 +335,46 @@ class AndroidSystemTtsSource(
     }
 
     companion object {
+        const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
+
+        /**
+         * Pure-Kotlin selector that excludes [selfPackage] to prevent infinite recursion
+         * when this app is configured as Android's preferred TTS engine, prioritizing
+         * Google Speech Services (`com.google.android.tts`) over other external engines.
+         */
+        fun selectExternalEnginePackage(
+            installedPackages: List<String>,
+            selfPackage: String,
+        ): String? {
+            val candidates = installedPackages
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != selfPackage }
+                .distinct()
+            if (candidates.isEmpty()) return null
+            return candidates.firstOrNull { it == GOOGLE_TTS_PACKAGE } ?: candidates.first()
+        }
+
+        /**
+         * Discovers all installed Android TTS service packages and returns a non-self
+         * external engine package (preferring `com.google.android.tts`).
+         */
+        fun resolveExternalTtsEnginePackage(context: Context): String? {
+            val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
+            val resolved = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.queryIntentServices(
+                        intent,
+                        PackageManager.ResolveInfoFlags.of(0L),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.queryIntentServices(intent, 0)
+                }
+            }.getOrNull().orEmpty()
+            val packages = resolved.mapNotNull { it.serviceInfo?.packageName }
+            return selectExternalEnginePackage(packages, context.packageName)
+        }
+
         internal fun toEngineVoiceOption(voice: Voice): EngineVoiceOption {
             val localeTag = voice.locale?.toLanguageTag().orEmpty()
             val lang = voice.locale?.language?.lowercase(Locale.ROOT).orEmpty().ifBlank { "ja" }
@@ -365,16 +409,20 @@ class AndroidSystemTtsSource(
         }
 
         /**
-         * Enumerates all installed voices from Android's default TextToSpeech engine
-         * so the UI can display every Google/system voice before starting the server.
+         * Enumerates all installed voices from an external non-self Android TextToSpeech engine
+         * (preferring `com.google.android.tts`) so the UI can display every Google/system voice
+         * even when this app is set as the OS preferred TTS engine.
          */
         suspend fun enumerateSystemVoices(context: Context): List<EngineVoiceOption> =
             withContext(Dispatchers.Main.immediate) {
+                val externalPkg = resolveExternalTtsEnginePackage(context) ?: return@withContext emptyList()
                 val ready = CompletableDeferred<Int>()
                 lateinit var instance: TextToSpeech
-                instance = TextToSpeech(context.applicationContext) { status ->
-                    ready.complete(status)
-                }
+                instance = TextToSpeech(
+                    context.applicationContext,
+                    { status -> ready.complete(status) },
+                    externalPkg,
+                )
                 try {
                     val status = ready.await()
                     if (status != TextToSpeech.SUCCESS) return@withContext emptyList()
