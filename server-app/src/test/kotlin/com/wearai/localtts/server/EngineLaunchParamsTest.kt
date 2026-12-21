@@ -159,4 +159,20 @@ class EngineLaunchParamsTest {
             TtsForegroundService.resetStateForTests()
         }
     }
+
+    @Test
+    fun recommendedIrodoriParamsApplyFastestQualityPreservingDefaults() {
+        val rec = EngineLaunchParams.recommendedForEngine(IrodoriTtsOnnxEngine.ENGINE_ID)
+        assertEquals(EngineBackend.CPU, rec.backend)
+        assertEquals(8, rec.cpuThreads)
+        assertEquals(4, rec.irodoriSteps)
+        assertTrue(rec.preferDistilledDecoder)
+        assertTrue(rec.streamingDecodeEnabled)
+        assertEquals(15, rec.irodoriStreamChunkFrames)
+        assertEquals(4, rec.irodoriStreamOverlapFrames)
+        assertTrue(rec.irodoriCacheCaption)
+        assertTrue(rec.irodoriAsyncSpeakerLock)
+        assertTrue(rec.compactTag().contains("T8"))
+        assertTrue(rec.compactTag().contains("win15"))
+    }
 }

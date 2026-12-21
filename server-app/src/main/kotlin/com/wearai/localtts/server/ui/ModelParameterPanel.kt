@@ -54,9 +54,9 @@ fun ModelParameterPanel(
             TextButton(
                 onClick = {
                     onChange(
-                        EngineLaunchParams(
+                        EngineLaunchParams.recommendedForEngine(
                             engineId = params.engineId,
-                            backend = params.backend,
+                            fallbackBackend = params.backend,
                         ),
                     )
                 },
@@ -115,12 +115,28 @@ private fun IrodoriParamsSection(
     ) {
         FilterChip(
             selected = params.preferDistilledDecoder,
-            onClick = { onChange(params.copy(preferDistilledDecoder = true)) },
-            label = { Text("蒸留デコーダ 24kHz (DeNA)") },
+            onClick = {
+                onChange(
+                    params.copy(
+                        preferDistilledDecoder = true,
+                        streamingDecodeEnabled = true,
+                        irodoriStreamChunkFrames = 15,
+                        irodoriStreamOverlapFrames = 4,
+                    ),
+                )
+            },
+            label = { Text("高速デコーダ 24kHz (Fast/蒸留)") },
         )
         FilterChip(
             selected = !params.preferDistilledDecoder,
-            onClick = { onChange(params.copy(preferDistilledDecoder = false)) },
+            onClick = {
+                onChange(
+                    params.copy(
+                        preferDistilledDecoder = false,
+                        streamingDecodeEnabled = false,
+                    ),
+                )
+            },
             label = { Text("標準デコーダ 48kHz") },
         )
         FilterChip(

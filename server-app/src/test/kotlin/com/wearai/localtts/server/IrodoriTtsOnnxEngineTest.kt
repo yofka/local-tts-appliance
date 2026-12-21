@@ -1,6 +1,7 @@
 package com.wearai.localtts.server
 
 import com.wearai.localtts.server.engine.EngineBackend
+import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
@@ -485,6 +486,7 @@ class IrodoriTtsOnnxEngineTest {
                 irodoriVariantId = "v5-pdd-2step",
                 irodoriSteps = 2,
                 enableStreamingDecode = false,
+                irodoriAsyncSpeakerLock = false,
             ),
         )
 
@@ -525,5 +527,93 @@ class IrodoriTtsOnnxEngineTest {
             256,
         )
         assertEquals(256, longText)
+    }
+
+    @Test
+    fun resolvesFast24kDecoderRecordsStageProfileAndCachesStyleCaption() = runTest {
+        val modelDir = createDummyModelDir(includeQdq = false)
+        File(modelDir, "fast_decoder_24k.onnx").writeText("dummy-fast-24k")
+        File(modelDir, "config.json").writeText(
+            """
+            {
+              "model": {
+                "flow_parameterization": "meanflow",
+                "latent_dim": 32,
+                "num_layers": 12,
+                "text_dim": 512,
+                "speaker_dim": 768,
+                "caption_dim": 512,
+                "use_caption_condition": true
+              },
+              "export": {
+                "sample_rate": 48000,
+                "hop_length": 1920,
+                "default_num_steps": 4,
+                "has_caption": true,
+                "flow_parameterization": "meanflow"
+              }
+            }
+            """.trimIndent(),
+        )
+
+        var textEncodeCalls = 0
+        val backend = object : IrodoriInferenceBackend {
+            override var activeMode = IrodoriExecutionMode.CPU_INT8
+            override var diagnostics = "FakeHybrid"
+            override val submodelProviders = mapOf("dit" to "CPU_MLAS(8T)", "dec" to "CPU_XNN(8T)")
+            var resolved: ResolvedIrodoriModelFiles? = null
+
+            override fun load(files: ResolvedIrodoriModelFiles, requestedBackend: EngineBackend, cpuThreads: Int, qnnCacheDir: File?) {
+                resolved = files
+            }
+            override fun encodeSpeakerReference(pcmFloat48k: FloatArray) = floatArrayOf(1f)
+            override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray {
+                textEncodeCalls++
+                return FloatArray(tokenIds.size * 512) { 0.1f }
+            }
+            override fun predictLatentFrames(textHidden: FloatArray, tokenCount: Int, maxFrames: Int) = 45
+            override fun buildContextKv(textHidden: FloatArray, speakerLatent: FloatArray?) = floatArrayOf(1f)
+            override fun runDitStep(latents: FloatArray, frames: Int, latentDim: Int, tStart: Float, tEnd: Float, contextKv: FloatArray): FloatArray =
+                FloatArray(frames * latentDim) { 0.02f }
+            override fun decodeWaveform(latents: FloatArray, frames: Int, latentDim: Int): FloatArray =
+                FloatArray(frames * 960) { i -> (0.2 * sin(2.0 * PI * 220.0 * i / 24_000.0)).toFloat() }
+            override fun close() = Unit
+        }
+
+        val engine = IrodoriTtsOnnxEngine(backend = backend)
+        engine.initialize(
+            modelDir = modelDir,
+            config = EngineLaunchParams.recommendedForEngine(IrodoriTtsOnnxEngine.ENGINE_ID).toRuntimeConfig(),
+        )
+
+        assertEquals("fast_decoder_24k.onnx", backend.resolved?.decoder?.name)
+        assertEquals("fast-24k", backend.resolved?.decoderLabel)
+        assertEquals(24_000, engine.capabilities.nativeSampleRate)
+
+        val style = "落ち着いた優しい女性の声"
+        engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "u1", segIndex = 0, text = "一回目の発話です。", styleInstruct = style),
+            AtomicBoolean(false),
+        ).toList()
+        assertEquals(2, textEncodeCalls) // text + caption
+        val p1 = engine.lastStageProfile
+        assertNotNull(p1)
+        assertEquals("fast-24k", p1!!.decoderLabel)
+        assertEquals(false, p1.capCached)
+        assertEquals(true, p1.streamingDecode)
+        assertEquals(15, p1.streamChunkFrames)
+        assertEquals(4, p1.streamOverlapFrames)
+        assertEquals(3, p1.decWindows) // 45 frames / 15-frame windows
+
+        engine.synthesizeStream(
+            EngineSynthesisRequest(uttId = "u2", segIndex = 0, text = "二回目の発話です。", styleInstruct = style),
+            AtomicBoolean(false),
+        ).toList()
+        assertEquals(3, textEncodeCalls) // text only; caption served from cache!
+        val p2 = engine.lastStageProfile
+        assertNotNull(p2)
+        assertEquals(true, p2!!.capCached)
+        assertTrue(engine.runtimeDiagnostics.contains("cap=0ms(hit)"))
+        engine.release()
     }
 }

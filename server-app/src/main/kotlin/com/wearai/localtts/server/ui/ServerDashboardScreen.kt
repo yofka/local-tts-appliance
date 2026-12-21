@@ -622,7 +622,14 @@ private fun DashboardGeneratorPane(
                     state.availableEngines.take(5).forEach { id ->
                         FilterChip(
                             selected = draftParams.engineId == id,
-                            onClick = { onDraftParamsChange(draftParams.copy(engineId = id)) },
+                            onClick = {
+                                val next = if (id == com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine.ENGINE_ID && draftParams.engineId != id) {
+                                    EngineLaunchParams.recommendedForEngine(id)
+                                } else {
+                                    draftParams.copy(engineId = id)
+                                }
+                                onDraftParamsChange(next)
+                            },
                             label = { Text(engineDisplayName(id)) },
                         )
                     }

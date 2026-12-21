@@ -16,8 +16,13 @@ import com.wearai.localtts.protocol.TtsJson
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.protocol.VoicesResponse
+import com.wearai.localtts.server.engine.IrodoriStageProfile
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.voice.VoiceProfileStore
+import kotlinx.serialization.Serializable
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
@@ -58,6 +63,19 @@ data class DeviceTelemetrySnapshot(
     val localAddresses: List<String> = emptyList(),
 )
 
+@Serializable
+data class DiagnosticsResponse(
+    val status: String,
+    val activeEngine: String,
+    val activeVoiceId: String,
+    val sampleRate: Int,
+    val thermalState: String,
+    val memoryPssMb: Int,
+    val launchParamsTag: String = "",
+    val runtimeDiagnostics: String = "",
+    val irodoriStageProfile: IrodoriStageProfile? = null,
+)
+
 /**
  * Ktor CIO embedded WebSocket + REST server running on Terminal B (Galaxy S26 Ultra B).
  * Transport-agnostic TCP/IP design works identically over USB tethering (RNDIS/NCM) and Wi-Fi.
@@ -70,6 +88,7 @@ class TtsWebSocketServer(
     private val telemetryProvider: () -> DeviceTelemetrySnapshot = { DeviceTelemetrySnapshot() },
     private val voicesProvider: () -> List<VoiceInfo> = { voiceStore.listVoiceInfos() },
     private val activeVoiceIdProvider: () -> String = { voiceStore.activeVoiceId },
+    private val launchParamsTagProvider: () -> String = { "" },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeConnections = AtomicInteger(0)
@@ -165,6 +184,31 @@ class TtsWebSocketServer(
                     VoicesResponse(
                         activeVoiceId = activeVoiceIdProvider(),
                         voices = voicesProvider(),
+                    ),
+                )
+            }
+
+            get("/v1/diagnostics") {
+                val engine = engineProvider()
+                val snap = telemetryProvider()
+                val diag = when (engine) {
+                    is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                    is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+                    is PhononTtsEngine -> engine.runtimeDiagnostics
+                    else -> ""
+                }
+                val profile = (engine as? IrodoriTtsOnnxEngine)?.lastStageProfile
+                call.respond(
+                    DiagnosticsResponse(
+                        status = if (engine.isReady) "ok" else "initializing",
+                        activeEngine = engine.id,
+                        activeVoiceId = activeVoiceIdProvider(),
+                        sampleRate = engine.capabilities.nativeSampleRate,
+                        thermalState = snap.thermalState,
+                        memoryPssMb = snap.memoryPssMb,
+                        launchParamsTag = launchParamsTagProvider(),
+                        runtimeDiagnostics = diag,
+                        irodoriStageProfile = profile,
                     ),
                 )
             }

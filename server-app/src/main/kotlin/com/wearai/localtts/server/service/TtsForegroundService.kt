@@ -268,6 +268,7 @@ class TtsForegroundService : Service() {
                         telemetryProvider = { watchdog.snapshot() },
                         voicesProvider = { buildLiveVoiceInfos(engine, resolvedModelDir) },
                         activeVoiceIdProvider = { _state.value.activeVoiceId },
+                        launchParamsTagProvider = { normalizedParams.compactTag() },
                     )
                     server.start(wait = false)
 
