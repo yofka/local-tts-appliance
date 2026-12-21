@@ -32,8 +32,11 @@ import kotlin.math.roundToInt
  */
 class LocalTtsSystemService : TextToSpeechService() {
 
-    private lateinit var prefs: SystemTtsPreferences
-    private lateinit var host: SharedTtsEngineHost
+    @Volatile
+    private var prefsOrNull: SystemTtsPreferences? = null
+
+    @Volatile
+    private var hostOrNull: SharedTtsEngineHost? = null
 
     @Volatile
     private var currentLanguage: Array<String> = arrayOf("jpn", "JPN", "")
@@ -44,10 +47,18 @@ class LocalTtsSystemService : TextToSpeechService() {
     @Volatile
     private var selectedClientVoiceId: String? = null
 
+    private fun prefs(): SystemTtsPreferences =
+        prefsOrNull ?: SystemTtsPreferences(applicationContext).also { prefsOrNull = it }
+
+    private fun host(): SharedTtsEngineHost =
+        hostOrNull ?: SharedTtsEngineHost.getInstance(applicationContext).also { hostOrNull = it }
+
     override fun onCreate() {
+        // TextToSpeechService.onCreate() synchronously invokes onLoadLanguage(), so initialize
+        // prefs and host BEFORE calling super.onCreate().
+        prefs()
+        host()
         super.onCreate()
-        prefs = SystemTtsPreferences(applicationContext)
-        host = SharedTtsEngineHost.getInstance(applicationContext)
     }
 
     override fun onDestroy() {
@@ -58,16 +69,15 @@ class LocalTtsSystemService : TextToSpeechService() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (::host.isInitialized) {
-            host.onTrimMemory(level)
-        }
+        hostOrNull?.onTrimMemory(level)
     }
 
     private fun activeEngineIdForMetadata(): String {
-        val stateId = if (::host.isInitialized) host.state.value.activeEngineId else ""
+        val stateId = hostOrNull?.state?.value?.activeEngineId.orEmpty()
         if (stateId.isNotBlank()) return stateId
-        return prefs.resolveEffectiveConfig()?.launchParams?.engineId
-            ?: prefs.loadExplicitLaunchParams()?.engineId
+        val p = prefs()
+        return p.resolveEffectiveConfig()?.launchParams?.engineId
+            ?: p.loadExplicitLaunchParams()?.engineId
             ?: IrodoriTtsOnnxEngine.ENGINE_ID
     }
 
@@ -97,7 +107,7 @@ class LocalTtsSystemService : TextToSpeechService() {
 
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String {
         val engineId = activeEngineIdForMetadata()
-        val selectedVoice = prefs.resolvePersistedVoiceSelection(engineId).voiceId
+        val selectedVoice = prefs().resolvePersistedVoiceSelection(engineId).voiceId
         val descriptors = buildCurrentVoiceDescriptors(engineId)
         return SystemTtsLocaleVoiceMapper.resolveDefaultVoiceName(
             engineId = engineId,
@@ -188,7 +198,7 @@ class LocalTtsSystemService : TextToSpeechService() {
                         pitch = pitchOverride,
                     )
 
-                    host.synthesize(engineReq, cancelFlag).collect { chunk ->
+                    host().synthesize(engineReq, cancelFlag).collect { chunk ->
                         if (cancelFlag.get()) return@collect
                         if (chunk.pcmBytes.isEmpty()) return@collect
 
@@ -253,11 +263,12 @@ class LocalTtsSystemService : TextToSpeechService() {
     }
 
     private fun buildCurrentVoiceDescriptors(engineId: String = activeEngineIdForMetadata()): List<SystemVoiceDescriptor> {
-        val modelDir = AutoDetectEngineSelector.resolveModelDir(engineId, prefs.modelsRootDirs())
+        val p = prefs()
+        val modelDir = AutoDetectEngineSelector.resolveModelDir(engineId, p.modelsRootDirs())
         val options = SystemTtsLocaleVoiceMapper.listVoiceOptionsForEngine(
             engineId = engineId,
             modelDir = modelDir,
-            voiceDirs = prefs.voiceDirs(),
+            voiceDirs = p.voiceDirs(),
             systemGuideVoices = emptyList(),
         )
         return SystemTtsLocaleVoiceMapper.buildVoiceDescriptors(engineId, options)
