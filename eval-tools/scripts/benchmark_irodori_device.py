@@ -82,6 +82,12 @@ UTTERANCES: Dict[str, TestUtterance] = {
         text="すぐ右手のポスターですね。Gemma 4 のオンデバイス推論パイプラインが図解されています。",
         style_instruct="落ち着いた優しい女性の声、ややゆっくり",
     ),
+    "v5_tagged": TestUtterance(
+        id="ja_06_v5_tag",
+        label="v5感情タグ付短文",
+        text="[laugh] それはすごいですね！本当にありがとうございます。",
+        style_instruct="明るく元気な若い女性の声。ハキハキとした親しみやすいトーンで軽快に話す。",
+    ),
 }
 
 
@@ -260,11 +266,12 @@ def start_server_and_wait(
 
     deadline = t0 + timeout_sec
     last_diag: Optional[Dict[str, Any]] = None
+    expected_engine = launch_params.get("engineId", "irodori-tts-onnx")
     while time.perf_counter() < deadline:
         diag = http_get_json(f"http://127.0.0.1:{port}/v1/diagnostics", timeout=1.5)
         if diag is not None:
             last_diag = diag
-            if diag.get("status") == "ok" and diag.get("activeEngine") == "irodori-tts-onnx":
+            if diag.get("status") == "ok" and diag.get("activeEngine") == expected_engine:
                 load_ms = (time.perf_counter() - t0) * 1000.0
                 return load_ms, diag
         time.sleep(0.25)
@@ -1569,11 +1576,107 @@ def build_fullclock_configs() -> List[ConfigSpec]:
     ]
 
 
+def build_nextgen_configs() -> List[ConfigSpec]:
+    """
+    Head-to-head full-clock comparison between:
+      - Current fastest ORT ONNX v4.1-MF (Div A 4-step & Div B 2-step + fast_decoder_24k.onnx)
+      - New C++ NDK `irodori-cpu-native` (v5-Small-PDD-2step Q8_0 GGUF + fast-24k.gguf / 48kHz)
+        across precision modes (`int8`, `int8,attention=bf16`) and thread counts (4T / 6T / 8T).
+    """
+    seq = [
+        ("short", "cold1"),
+        ("short", "warm1"),
+        ("medium", "warm1"),
+        ("long", "warm1"),
+        ("styled_short", "warm1"),
+        ("styled_med", "warm1"),
+        ("v5_tagged", "warm1"),
+    ]
+    seq_compact = [
+        ("short", "cold1"),
+        ("short", "warm1"),
+        ("medium", "warm1"),
+        ("long", "warm1"),
+        ("styled_med", "warm1"),
+    ]
+    onnx_opt = dict(irodoriCacheCaption=True, irodoriAsyncSpeakerLock=True)
+    hybrid8 = {"text": "cpu_mlas:8", "dit": "cpu_mlas:8", "spk": "cpu_mlas:8", "dur": "cpu_xnnpack:4", "ctx": "cpu_xnnpack:6", "dec": "cpu_xnnpack:8"}
+
+    def cpp_params(threads: int, precision: str = "int8", fast24k: bool = True, low_mem: bool = False) -> Dict[str, Any]:
+        return {
+            "engineId": "irodori-cpu-native",
+            "backend": "CPU",
+            "cpuThreads": threads,
+            "preferDistilledDecoder": fast24k,
+            "irodoriCpuPrecision": precision,
+            "irodoriCpuLowMemory": low_mem,
+        }
+
+    return [
+        ConfigSpec(
+            config_id="ng_onnx_v41_A1_4st_8t_fast24k",
+            phase="nextgen",
+            division="A_quality_4step",
+            description="[基準 ONNX 部門A1] v4.1-MF 4-step / fast_24k / 8T Hybrid / 逐次15F",
+            launch_params=base_launch_params(**onnx_opt, cpuThreads=8, irodoriUseXnnpack=True, irodoriSteps=4, preferDistilledDecoder=True, irodoriDecoderOverride="fast_24k", streamingDecodeEnabled=True, irodoriStreamChunkFrames=15, irodoriStreamOverlapFrames=4, irodoriSubmodelOverrides=hybrid8),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="ng_onnx_v41_B1_2st_8t_fast24k",
+            phase="nextgen",
+            division="B_speed_tradeoff",
+            description="[基準 ONNX 部門B1] v4.1-MF 2-step / fast_24k / 8T Hybrid / 逐次15F",
+            launch_params=base_launch_params(**onnx_opt, cpuThreads=8, irodoriUseXnnpack=True, irodoriSteps=2, preferDistilledDecoder=True, irodoriDecoderOverride="fast_24k", streamingDecodeEnabled=True, irodoriStreamChunkFrames=15, irodoriStreamOverlapFrames=4, irodoriSubmodelOverrides=hybrid8),
+            utterance_sequence=seq_compact,
+        ),
+        ConfigSpec(
+            config_id="ng_cpp_v5_pdd2_int8_8t_fast24k",
+            phase="nextgen",
+            division="A_quality_4step",
+            description="[新 C++ NDK] irodori-cpu v5-PDD-2step (Q8_0) / fast-24k / int8 / 8T",
+            launch_params=cpp_params(threads=8, precision="int8", fast24k=True),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="ng_cpp_v5_pdd2_int8_bf16attn_8t_fast24k",
+            phase="nextgen",
+            division="A_quality_4step",
+            description="[新 C++ NDK] irodori-cpu v5-PDD-2step (Q8_0) / fast-24k / int8+bf16attn / 8T",
+            launch_params=cpp_params(threads=8, precision="int8,attention=bf16", fast24k=True),
+            utterance_sequence=seq_compact,
+        ),
+        ConfigSpec(
+            config_id="ng_cpp_v5_pdd2_int8_6t_fast24k",
+            phase="nextgen",
+            division="A_quality_4step",
+            description="[新 C++ NDK] irodori-cpu v5-PDD-2step (Q8_0) / fast-24k / int8 / 6T (省電力)",
+            launch_params=cpp_params(threads=6, precision="int8", fast24k=True),
+            utterance_sequence=seq_compact,
+        ),
+        ConfigSpec(
+            config_id="ng_cpp_v5_pdd2_int8_4t_fast24k",
+            phase="nextgen",
+            division="A_quality_4step",
+            description="[新 C++ NDK] irodori-cpu v5-PDD-2step (Q8_0) / fast-24k / int8 / 4T",
+            launch_params=cpp_params(threads=4, precision="int8", fast24k=True),
+            utterance_sequence=seq_compact,
+        ),
+        ConfigSpec(
+            config_id="ng_cpp_v5_pdd2_int8_8t_codec48k",
+            phase="nextgen",
+            division="A_quality_4step",
+            description="[新 C++ NDK] irodori-cpu v5-PDD-2step (Q8_0) / 内蔵48kHz逐次 / int8 / 8T",
+            launch_params=cpp_params(threads=8, precision="int8", fast24k=False),
+            utterance_sequence=seq_compact,
+        ),
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Automated real-device Irodori-TTS benchmark orchestrator")
     parser.add_argument("--device", default=None, help="ADB serial (optional if single device)")
     parser.add_argument("--port", type=int, default=8765, help="Local/remote TTS server port")
-    parser.add_argument("--phase", choices=["1", "2", "3", "4", "fullclock", "all"], default="all")
+    parser.add_argument("--phase", choices=["1", "2", "3", "4", "fullclock", "nextgen", "all"], default="all")
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--resume", type=Path, default=None, help="Existing results.json to append/resume")
     args = parser.parse_args()
@@ -1605,6 +1708,20 @@ def main() -> int:
     keep_screen_awake(args.device)
 
     try:
+        # Next-gen head-to-head mode (C++ irodori-cpu v5-PDD-2step vs ORT ONNX v4.1-MF)
+        if args.phase == "nextgen":
+            for spec in build_nextgen_configs():
+                if spec.config_id in done_cfg_ids:
+                    continue
+                save_ref = spec.config_id == "ng_onnx_v41_A1_4st_8t_fast24k"
+                recs = run_config(
+                    spec, args.device, args.port, out_dir, ref_mels,
+                    save_ref_if_missing=save_ref,
+                    keep_boost_per_utt=True,
+                )
+                records.extend(recs)
+                save_results_and_report(records, out_dir)
+
         # Full-clock head-to-head mode
         if args.phase == "fullclock":
             for spec in build_fullclock_configs():

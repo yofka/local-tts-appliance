@@ -84,6 +84,7 @@ class EngineRegistry(
         guideTtsFactory: (() -> GuideTtsSource)? = null,
         phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
+        irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
     ) : this(
         buildMap {
             put("mock-pcm") { MockPcmTtsEngine() }
@@ -91,6 +92,10 @@ class EngineRegistry(
                 put(GoogleTtsSeedVcEngine.ENGINE_ID) { GoogleTtsSeedVcEngine(guideTts = guideTtsFactory()) }
             }
             put(IrodoriTtsOnnxEngine.ENGINE_ID) { IrodoriTtsOnnxEngine() }
+            put(IrodoriCpuNativeEngine.ENGINE_ID) {
+                IrodoriCpuNativeEngine(backend = irodoriCpuBackendFactory?.invoke() ?: NativeIrodoriCpuRuntimeBackend())
+            }
+            put(RemoteIrodoriServerEngine.ENGINE_ID) { RemoteIrodoriServerEngine() }
             put(PhononTtsEngine.ENGINE_ID) {
                 PhononTtsEngine(backend = phononBackendFactory?.invoke() ?: NativePhononRuntimeBackend())
             }

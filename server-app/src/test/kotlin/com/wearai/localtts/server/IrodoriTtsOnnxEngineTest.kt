@@ -7,6 +7,7 @@ import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.EngineSynthesisRequest
 import com.wearai.localtts.server.engine.HuggingFaceUnigramTokenizer
 import com.wearai.localtts.server.engine.IrodoriExecutionMode
+import com.wearai.localtts.server.engine.IrodoriGraphLayout
 import com.wearai.localtts.server.engine.IrodoriInferenceBackend
 import com.wearai.localtts.server.engine.IrodoriRichContextKv
 import com.wearai.localtts.server.engine.IrodoriSamplerType
@@ -462,10 +463,11 @@ class IrodoriTtsOnnxEngineTest {
                 captionEncoding: IrodoriTextEncoding?,
                 speakerLatent: FloatArray?,
                 speakerEncoding: IrodoriSpeakerEncoding?,
+                styleEncoding: IrodoriTextEncoding?,
             ): IrodoriRichContextKv {
                 seenSpeakers.add(speakerEncoding)
                 ditStepsInLastSeg = 0
-                return super.buildContextKvRich(textEncoding, captionEncoding, speakerLatent, speakerEncoding)
+                return super.buildContextKvRich(textEncoding, captionEncoding, speakerLatent, speakerEncoding, styleEncoding)
             }
             override fun runDitStep(latents: FloatArray, frames: Int, latentDim: Int, tStart: Float, tEnd: Float, contextKv: FloatArray): FloatArray {
                 ditStepsInLastSeg++
@@ -614,6 +616,113 @@ class IrodoriTtsOnnxEngineTest {
         assertNotNull(p2)
         assertEquals(true, p2!!.capCached)
         assertTrue(engine.runtimeDiagnostics.contains("cap=0ms(hit)"))
+        engine.release()
+    }
+
+    @Test
+    fun resolvesWithgumiV5EightModelPackAndSwapsInFastDecoder24k() = runTest {
+        val dir = tempFolder.newFolder("irodori_v5_withgumi")
+        listOf(
+            "text_frontend.int8.onnx",
+            "style_frontend.int8.onnx",
+            "voice_frontend.int8.onnx",
+            "speaker_encoder.int8.onnx",
+            "prefix_encoder.int8.onnx",
+            "duration.int8.onnx",
+            "dit.int8_dyn.onnx",
+            "dacvae_decoder.fp32_dyn.onnx",
+            "dacvae_decoder.int8_dyn.onnx",
+            "fast_decoder_24k.onnx",
+            "tokenizer.json",
+        ).forEach { File(dir, it).writeText("dummy") }
+
+        val resolvedFast = IrodoriTtsOnnxEngine.resolveModelFiles(
+            modelDir = dir,
+            preferredBackend = EngineBackend.CPU,
+            preferDistilledDecoder = true,
+        )
+        assertEquals(IrodoriGraphLayout.V5_EIGHT_MODEL, resolvedFast.graphLayout)
+        assertEquals("text_frontend.int8.onnx", resolvedFast.textEncoder.name)
+        assertEquals("voice_frontend.int8.onnx", resolvedFast.voiceFrontend?.name)
+        assertEquals("style_frontend.int8.onnx", resolvedFast.styleFrontend?.name)
+        assertEquals("prefix_encoder.int8.onnx", resolvedFast.prefixEncoder?.name)
+        assertEquals("duration.int8.onnx", resolvedFast.duration.name)
+        assertEquals("dit.int8_dyn.onnx", resolvedFast.ditStep.name)
+        assertEquals(null, resolvedFast.contextKv)
+        assertEquals("fast_decoder_24k.onnx", resolvedFast.decoder.name)
+        assertEquals("fast-24k", resolvedFast.decoderLabel)
+        assertEquals(24_000, resolvedFast.effectiveSampleRate)
+
+        val resolved48k = IrodoriTtsOnnxEngine.resolveModelFiles(
+            modelDir = dir,
+            preferredBackend = EngineBackend.CPU,
+            preferDistilledDecoder = false,
+        )
+        // Must pick FP32 decoder, never noisy dacvae_decoder.int8_dyn.onnx
+        assertEquals("dacvae_decoder.fp32_dyn.onnx", resolved48k.decoder.name)
+        assertEquals(48_000, resolved48k.effectiveSampleRate)
+    }
+
+    @Test
+    fun v5EightModelRoutesVoiceCaptionToVoiceFrontendWithoutPrependingBracketTag() = runTest {
+        val dir = tempFolder.newFolder("irodori_v5_route")
+        listOf(
+            "text_frontend.int8.onnx",
+            "style_frontend.int8.onnx",
+            "voice_frontend.int8.onnx",
+            "speaker_encoder.int8.onnx",
+            "prefix_encoder.int8.onnx",
+            "duration.int8.onnx",
+            "dit.int8_dyn.onnx",
+            "dacvae_decoder.fp32_dyn.onnx",
+            "fast_decoder_24k.onnx",
+        ).forEach { File(dir, it).writeText("dummy") }
+
+        var textCalls = 0
+        var voiceCalls = 0
+        var styleCalls = 0
+        val backend = object : IrodoriInferenceBackend {
+            override var activeMode = IrodoriExecutionMode.CPU_INT8
+            override var diagnostics = "FakeV5"
+            override fun load(files: ResolvedIrodoriModelFiles, requestedBackend: EngineBackend, cpuThreads: Int, qnnCacheDir: File?) = Unit
+            override fun encodeSpeakerReference(pcmFloat48k: FloatArray) = floatArrayOf(1f)
+            override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray {
+                textCalls++
+                return FloatArray(tokenIds.size * 512) { 0.1f }
+            }
+            override fun encodeVoiceCaptionRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding {
+                voiceCalls++
+                return IrodoriTextEncoding(FloatArray(tokenIds.size * 512) { 0.2f }, null, tokenIds.size, 512, FloatArray(tokenIds.size) { 1f })
+            }
+            override fun encodeStyleInstructRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding {
+                styleCalls++
+                return IrodoriTextEncoding(FloatArray(tokenIds.size * 512) { 0.3f }, null, tokenIds.size, 512, FloatArray(tokenIds.size) { 1f })
+            }
+            override fun predictLatentFrames(textHidden: FloatArray, tokenCount: Int, maxFrames: Int) = 25
+            override fun buildContextKv(textHidden: FloatArray, speakerLatent: FloatArray?) = floatArrayOf(1f)
+            override fun runDitStep(latents: FloatArray, frames: Int, latentDim: Int, tStart: Float, tEnd: Float, contextKv: FloatArray) =
+                FloatArray(frames * latentDim) { 0.05f }
+            override fun decodeWaveform(latents: FloatArray, frames: Int, latentDim: Int) =
+                FloatArray(24_000 / 2) { i -> (0.2 * sin(2.0 * PI * 220.0 * i / 24_000.0)).toFloat() }
+            override fun close() = Unit
+        }
+
+        val engine = IrodoriTtsOnnxEngine(backend = backend)
+        engine.initialize(dir, EngineRuntimeConfig(preferredBackend = EngineBackend.CPU, irodoriSteps = 4))
+        engine.synthesizeStream(
+            EngineSynthesisRequest(
+                uttId = "v5-1",
+                segIndex = 0,
+                text = "[laugh] テスト発話です。",
+                voiceId = "irodori_female_bright",
+                styleInstruct = "style: 優しくゆっくり話す",
+            ),
+            AtomicBoolean(false),
+        ).toList()
+
+        assertEquals(1, textCalls)
+        assertEquals(1, voiceCalls)
+        assertEquals(1, styleCalls)
         engine.release()
     }
 }

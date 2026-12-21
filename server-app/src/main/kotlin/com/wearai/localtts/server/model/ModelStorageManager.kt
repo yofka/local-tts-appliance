@@ -2,6 +2,7 @@ package com.wearai.localtts.server.model
 
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.coroutines.CancellationException
@@ -846,15 +847,28 @@ class ModelStorageManager(
         return when (spec.engineId) {
             IrodoriTtsOnnxEngine.ENGINE_ID -> {
                 val onnxCount = names.count { it.endsWith(".onnx") }
-                val hasText = names.any { it.contains("text_encoder") && it.endsWith(".onnx") }
-                val hasDit = names.any { it.contains("dit_step") && it.endsWith(".onnx") }
+                val hasV4 = names.any { it.contains("text_encoder") && it.endsWith(".onnx") } &&
+                    names.any { it.contains("dit_step") && it.endsWith(".onnx") }
+                val hasV5 = names.any { it.contains("text_frontend") && it.endsWith(".onnx") } &&
+                    names.any { (it.substringAfterLast('/').startsWith("dit.") || it.contains("dit_step")) && it.endsWith(".onnx") }
                 val hasDecoder = names.any {
                     (it.contains("decode") || it.contains("dacvae") || it.contains("vocos")) && it.endsWith(".onnx")
                 }
                 when {
-                    hasText && hasDit && hasDecoder -> ModelReadiness.READY to "ONNX ${onnxCount}個 準備完了"
-                    onnxCount > 0 -> ModelReadiness.INCOMPLETE to "ONNX ${onnxCount}個あり（text_encoder / dit_step / decoder を確認してください）"
+                    hasV5 && hasDecoder -> ModelReadiness.READY to "v5 8モデル構成 ONNX ${onnxCount}個 準備完了"
+                    hasV4 && hasDecoder -> ModelReadiness.READY to "ONNX ${onnxCount}個 準備完了"
+                    onnxCount > 0 -> ModelReadiness.INCOMPLETE to "ONNX ${onnxCount}個あり（text_encoder/text_frontend / dit / decoder を確認してください）"
                     else -> ModelReadiness.INCOMPLETE to "ONNX ファイルが見つかりません（要エクスポート済みONNXパック）"
+                }
+            }
+            IrodoriCpuNativeEngine.ENGINE_ID -> {
+                val ggufs = names.filter { it.endsWith(".gguf") }
+                val hasMain = ggufs.any { !it.contains("fast-24k") && !it.endsWith(".voice.gguf") }
+                val hasFast = ggufs.any { it.contains("fast") && (it.contains("24k") || it.contains("decoder")) }
+                when {
+                    hasMain && hasFast -> ModelReadiness.READY to "GGUF本体 + fast-24k.gguf 準備完了"
+                    hasMain -> ModelReadiness.READY to "GGUF本体 準備完了（fast-24k.gguf 未配置時は内蔵48kHzデコーダ使用）"
+                    else -> ModelReadiness.INCOMPLETE to ".gguf 本体モデルが見つかりません"
                 }
             }
             PhononTtsEngine.ENGINE_ID -> {
@@ -939,8 +953,15 @@ class ModelStorageManager(
                 engineId = IrodoriTtsOnnxEngine.ENGINE_ID,
                 displayName = "Irodori-TTS (ONNX)",
                 defaultSourceUrl = "Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8",
-                sourceHint = "変換済み ONNX パックの HF リポジトリ ID（既定: Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8）または .zip URL を指定",
+                sourceHint = "変換済み ONNX パックの HF リポジトリ ID（v4.1: Ryoppi/Irodori-TTS-v4.1-Small-MF-ONNX-int8 / v5: withgumi/Irodori-TTS-v5-Small-MF-ONNX-int8）または .zip URL を指定",
                 requiredExtensions = setOf(".onnx", ".json"),
+            ),
+            ModelCatalogSpec(
+                engineId = IrodoriCpuNativeEngine.ENGINE_ID,
+                displayName = "Irodori-TTS C++ GGUF (v5 PDD-2step)",
+                defaultSourceUrl = "sakasegawa/Irodori-TTS-v5-Small-PDD-2step-GGUF",
+                sourceHint = "nyosegawa/irodori-cpu ネイティブ C++ エンジン用 Q8_0 GGUF（既定: sakasegawa/Irodori-TTS-v5-Small-PDD-2step-GGUF 約1.76GB + 任意で fast-24k.gguf）",
+                requiredExtensions = setOf(".gguf"),
             ),
             ModelCatalogSpec(
                 engineId = PhononTtsEngine.ENGINE_ID,
@@ -1128,13 +1149,20 @@ class ModelStorageManager(
                     }
                 }
             }
-            // For Irodori ONNX, skip redundant alternate decoders and non-ONNX voice_decoder blobs when primary dacvae_decode.onnx exists
+            // For Irodori ONNX, skip redundant/noisy alternate decoders (dacvae_decode_int8, dacvae_decoder.int8_dyn) when FP32/fast decoder exists
             if (engineId == IrodoriTtsOnnxEngine.ENGINE_ID) {
-                val hasPrimaryDacvae = filtered.any { it.path.lowercase().substringAfterLast('/') == "dacvae_decode.onnx" }
+                val hasPrimaryDacvae = filtered.any {
+                    val b = it.path.lowercase().substringAfterLast('/')
+                    b == "dacvae_decode.onnx" || b == "dacvae_decoder.fp32_dyn.onnx" || b == "fast_decoder_24k.onnx"
+                }
                 val hasOnnx = filtered.any { it.path.lowercase().endsWith(".onnx") }
                 return filtered.filterNot { node ->
                     val baseName = node.path.lowercase().substringAfterLast('/')
-                    (hasPrimaryDacvae && (baseName == "dacvae_decode_int8.onnx" || baseName.startsWith("dacvae_decode_qnn"))) ||
+                    (hasPrimaryDacvae && (
+                        baseName == "dacvae_decode_int8.onnx" ||
+                            baseName == "dacvae_decoder.int8_dyn.onnx" ||
+                            baseName.startsWith("dacvae_decode_qnn")
+                        )) ||
                         (hasOnnx && baseName.startsWith("voice_decoder_") && baseName.endsWith(".bin"))
                 }
             }

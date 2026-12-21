@@ -58,7 +58,9 @@ import com.wearai.localtts.server.client.QualityRating
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ServerUiState
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -636,7 +638,10 @@ private fun DashboardGeneratorPane(
                             onClick = {
                                 val next = if (
                                     draftParams.engineId != id &&
-                                    (id == IrodoriTtsOnnxEngine.ENGINE_ID || id == ChibiTtsEngine.ENGINE_ID)
+                                    (id == IrodoriTtsOnnxEngine.ENGINE_ID ||
+                                        id == IrodoriCpuNativeEngine.ENGINE_ID ||
+                                        id == RemoteIrodoriServerEngine.ENGINE_ID ||
+                                        id == ChibiTtsEngine.ENGINE_ID)
                                 ) {
                                     EngineLaunchParams.recommendedForEngine(id)
                                 } else {
@@ -1019,7 +1024,9 @@ private fun DashboardGeneratorPane(
 private fun engineDisplayName(engineId: String): String = when (engineId) {
     "mock-pcm" -> "テスト音源 (Mock)"
     "google-tts-vc" -> "Google音声 + Seed-VC"
-    "irodori-tts-onnx" -> "Irodori-TTS"
+    "irodori-tts-onnx" -> "Irodori-TTS (ONNX)"
+    "irodori-cpu-native" -> "Irodori-TTS C++ (v5 PDD-2step)"
+    "irodori-remote-server" -> "Irodori-TTS リモート (w-okada)"
     "phonon-40m-ja" -> "Phonon 40M (日本語)"
     "chibi-tts" -> "chibi-tts (yomi / Mecari)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"

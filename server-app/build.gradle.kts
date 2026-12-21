@@ -13,12 +13,15 @@ val localSdkDir: String? = rootProject.file("local.properties").takeIf { it.isFi
 
 val phononStaged = file("src/main/jniLibs/arm64-v8a/libptts_ffi.so").isFile &&
     file("third_party/phonon/include/ptts.h").isFile
+val irodoriCpuStaged = file("third_party/irodori-cpu/android-arm64/lib/arm64-v8a/libirodori.a").isFile &&
+    file("third_party/irodori-cpu/src/synthesizer.h").isFile
 
 val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() == true)
 val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() ?: phononStaged)
+val enableIrodoriCpu = (findProperty("localTtsEnableIrodoriCpu")?.toString()?.toBoolean() ?: irodoriCpuStaged)
 val ndkDirPresent = System.getenv("ANDROID_NDK_HOME")?.let { file(it).exists() } == true ||
     file("${localSdkDir ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
-val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn))
+val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn || enableIrodoriCpu))
 
 android {
     namespace = "com.wearai.localtts.server"
@@ -46,6 +49,7 @@ android {
                         "-DANDROID_STL=c++_shared",
                         "-DLOCAL_TTS_ENABLE_MNN=${if (enableMnn) "ON" else "OFF"}",
                         "-DLOCAL_TTS_ENABLE_PHONON=${if (enablePhonon) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_IRODORI_CPU=${if (enableIrodoriCpu) "ON" else "OFF"}",
                     )
                 }
             }

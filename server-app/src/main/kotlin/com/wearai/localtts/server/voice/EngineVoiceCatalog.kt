@@ -3,6 +3,7 @@ package com.wearai.localtts.server.voice
 import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.serialization.SerialName
@@ -564,7 +565,8 @@ object EngineVoiceCatalog {
         GoogleTtsSeedVcEngine.ENGINE_ID -> AUTO_VOICE_ID
         PhononTtsEngine.ENGINE_ID -> PHONON_DEFAULT_VOICE_ID
         ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
-        IrodoriTtsOnnxEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID
+        IrodoriTtsOnnxEngine.ENGINE_ID,
+        IrodoriCpuNativeEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID
         "mock-pcm" -> MOCK_VOICES.first().id
         else -> ""
     }

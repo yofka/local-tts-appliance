@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,10 +31,13 @@ import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriBenchmarkPreset
 import com.wearai.localtts.server.engine.IrodoriBenchmarkPresets
+import com.wearai.localtts.server.engine.IrodoriCpuBenchmarkPresets
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriPresetDivision
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
 import com.wearai.localtts.server.engine.SamplingConfig
 import kotlin.math.roundToInt
@@ -79,6 +83,8 @@ fun ModelParameterPanel(
 
         when (params.engineId) {
             IrodoriTtsOnnxEngine.ENGINE_ID -> IrodoriParamsSection(params, onChange)
+            IrodoriCpuNativeEngine.ENGINE_ID -> IrodoriCpuNativeParamsSection(params, onChange)
+            RemoteIrodoriServerEngine.ENGINE_ID -> RemoteIrodoriParamsSection(params, onChange)
             GoogleTtsSeedVcEngine.ENGINE_ID -> GoogleSeedVcParamsSection(params, onChange)
             PhononTtsEngine.ENGINE_ID -> PhononParamsSection(params, onChange)
             ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
@@ -205,6 +211,206 @@ private fun IrodoriParamsSection(
     CpuThreadsRow(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IrodoriCpuNativeParamsSection(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    IrodoriCpuBenchmarkPresetSelector(params = params, onChange = onChange)
+    HorizontalDivider()
+
+    Text("演算精度 (irodori-cpu ARM64 NEON/i8mm/BF16)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val precOptions = listOf(
+            "int8" to "INT8 (最速・既定)",
+            "int8,attention=bf16" to "INT8 + BF16 Attn",
+            "bf16" to "BF16",
+            "f32" to "FP32",
+        )
+        precOptions.forEach { (value, label) ->
+            FilterChip(
+                selected = params.irodoriCpuPrecision.equals(value, ignoreCase = true),
+                onClick = { onChange(params.copy(irodoriCpuPrecision = value)) },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    Text("デコーダ・メモリ設定", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FilterChip(
+            selected = params.preferDistilledDecoder,
+            onClick = { onChange(params.copy(preferDistilledDecoder = true)) },
+            label = { Text("fast-24k.gguf (高速24kHz)") },
+        )
+        FilterChip(
+            selected = !params.preferDistilledDecoder,
+            onClick = { onChange(params.copy(preferDistilledDecoder = false)) },
+            label = { Text("内蔵デコーダ (48kHz)") },
+        )
+        FilterChip(
+            selected = params.irodoriCpuLowMemory,
+            onClick = { onChange(params.copy(irodoriCpuLowMemory = !params.irodoriCpuLowMemory)) },
+            label = { Text(if (params.irodoriCpuLowMemory) "省メモリ: ON" else "省メモリ: OFF (常駐最速)") },
+        )
+    }
+
+    CpuThreadsRow(
+        cpuThreads = params.cpuThreads,
+        onSelect = { onChange(params.copy(cpuThreads = it)) },
+    )
+}
+
+@Composable
+private fun IrodoriCpuBenchmarkPresetSelector(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    val activePreset = IrodoriCpuBenchmarkPresets.findMatching(params)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "実測最速プリセット（v5 PDD-2step 上位3組・ワンタッチ選択）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IrodoriCpuBenchmarkPresets.TOP_3.forEach { preset ->
+                val selected = preset.id == activePreset?.id
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onChange(preset.applyTo(params)) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.shortTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.specLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.metricsBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = if (activePreset != null) {
+                "選択中: ${activePreset.shortTitle} — ${activePreset.summary}"
+            } else {
+                "選択中: カスタム設定（手動調整中）"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (activePreset != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RemoteIrodoriParamsSection(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    Text("w-okada/irodori-tts-server 接続先 (LAN / USB)", style = MaterialTheme.typography.labelMedium)
+    OutlinedTextField(
+        value = params.remoteIrodoriBaseUrl,
+        onValueChange = { onChange(params.copy(remoteIrodoriBaseUrl = it)) },
+        label = { Text("サーバーURL (例: http://192.168.1.50:18889)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = params.remoteIrodoriToken,
+        onValueChange = { onChange(params.copy(remoteIrodoriToken = it)) },
+        label = { Text("Bearer トークン (任意)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FilterChip(
+            selected = params.remoteIrodoriSplit,
+            onClick = { onChange(params.copy(remoteIrodoriSplit = !params.remoteIrodoriSplit)) },
+            label = { Text(if (params.remoteIrodoriSplit) "サーバー側文分割: ON" else "サーバー側文分割: OFF") },
+        )
+    }
+    ParameterSliderRow(
+        label = "話速 (Speed)",
+        valueText = "%.2fx".format(params.remoteIrodoriSpeed),
+        value = params.remoteIrodoriSpeed,
+        valueRange = 0.5f..1.8f,
+        steps = 25,
+        onValueChange = {
+            val snapped = ((it * 20f).roundToInt() / 20f).coerceIn(0.5f, 1.8f)
+            onChange(params.copy(remoteIrodoriSpeed = snapped))
+        },
     )
 }
 

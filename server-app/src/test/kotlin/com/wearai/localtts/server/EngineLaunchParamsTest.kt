@@ -4,6 +4,8 @@ import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriBenchmarkPresets
+import com.wearai.localtts.server.engine.IrodoriCpuBenchmarkPresets
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.SamplingConfig
@@ -215,5 +217,39 @@ class EngineLaunchParamsTest {
         assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(irodoriSteps = 5)))
         assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(preferDistilledDecoder = false)))
         assertEquals(null, IrodoriBenchmarkPresets.findMatching(a1.copy(irodoriStreamChunkFrames = 25)))
+    }
+
+    @Test
+    fun irodoriCpuBenchmarkPresetsProvideMutuallyExclusiveTopThreeAndPreserveVoice() {
+        assertEquals(3, IrodoriCpuBenchmarkPresets.TOP_3.size)
+
+        val rec = EngineLaunchParams.recommendedForEngine(IrodoriCpuNativeEngine.ENGINE_ID)
+        assertEquals(IrodoriCpuBenchmarkPresets.C1_FASTEST_8T_FAST24K, IrodoriCpuBenchmarkPresets.findMatching(rec))
+        assertEquals(8, rec.cpuThreads)
+        assertEquals("int8", rec.irodoriCpuPrecision)
+        assertTrue(rec.preferDistilledDecoder)
+        assertFalse(rec.irodoriCpuLowMemory)
+
+        val baseWithVoice = EngineLaunchParams(
+            engineId = IrodoriCpuNativeEngine.ENGINE_ID,
+            backend = EngineBackend.QNN_HTP,
+            cpuThreads = 4,
+            selectedVoiceId = "irodori_female_bright",
+            customVoicePrompt = "明るく元気な若い女性の声",
+        )
+
+        IrodoriCpuBenchmarkPresets.TOP_3.forEach { preset ->
+            val applied = preset.applyTo(baseWithVoice)
+            assertEquals(preset, IrodoriCpuBenchmarkPresets.findMatching(applied))
+            assertEquals(1, IrodoriCpuBenchmarkPresets.TOP_3.count { it.matches(applied) })
+            assertEquals("irodori_female_bright", applied.selectedVoiceId)
+            assertEquals("明るく元気な若い女性の声", applied.customVoicePrompt)
+            assertEquals(EngineBackend.CPU, applied.backend)
+        }
+
+        val c1 = IrodoriCpuBenchmarkPresets.C1_FASTEST_8T_FAST24K.applyTo(baseWithVoice)
+        assertEquals(null, IrodoriCpuBenchmarkPresets.findMatching(c1.copy(cpuThreads = 4)))
+        assertEquals(null, IrodoriCpuBenchmarkPresets.findMatching(c1.copy(irodoriCpuPrecision = "bf16")))
+        assertEquals(null, IrodoriCpuBenchmarkPresets.findMatching(c1.copy(irodoriCpuLowMemory = true)))
     }
 }

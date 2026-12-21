@@ -43,6 +43,11 @@ enum class IrodoriSamplerType {
     PDD,
 }
 
+enum class IrodoriGraphLayout {
+    V4_SIX_MODEL,
+    V5_EIGHT_MODEL,
+}
+
 enum class IrodoriModelVariant(
     val id: String,
     val displayName: String,
@@ -82,6 +87,9 @@ data class IrodoriModelPackManifest(
     val numLayers: Int = 12,
     val hasCaption: Boolean = true,
     val textEncoderFile: String = "text_encoder_int8.onnx",
+    val styleFrontendFile: String? = "style_frontend.int8.onnx",
+    val voiceFrontendFile: String? = "voice_frontend.int8.onnx",
+    val prefixEncoderFile: String? = "prefix_encoder.int8.onnx",
     val durationFile: String = "duration.onnx",
     val contextKvFile: String = "context_kv.onnx",
     val ditStepFile: String = "dit_step_int8.onnx",
@@ -133,12 +141,16 @@ data class ResolvedIrodoriModelFiles(
     val decoderLabel: String,
     val textEncoder: File,
     val duration: File,
-    val contextKv: File,
+    val contextKv: File?,
     val ditStep: File,
     val speakerEncoder: File?,
     val decoder: File,
     val usingLightDecoder: Boolean,
     val tokenizerFile: File? = null,
+    val graphLayout: IrodoriGraphLayout = IrodoriGraphLayout.V4_SIX_MODEL,
+    val styleFrontend: File? = null,
+    val voiceFrontend: File? = null,
+    val prefixEncoder: File? = null,
 )
 
 data class IrodoriTextEncoding(
@@ -168,6 +180,7 @@ data class IrodoriRichContextKv(
     val captionMask: FloatArray,
     val numLayers: Int,
     val legacyFlat: FloatArray = FloatArray(0),
+    val styleMask: FloatArray = floatArrayOf(0.0f),
 )
 
 @Serializable
@@ -267,6 +280,11 @@ interface IrodoriInferenceBackend {
         )
     }
 
+    fun encodeVoiceCaptionRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding =
+        encodeTextRich(tokenIds, attentionMask)
+
+    fun encodeStyleInstructRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding? = null
+
     fun encodeSpeakerFromLatents(
         latents: FloatArray,
         frames: Int,
@@ -279,6 +297,7 @@ interface IrodoriInferenceBackend {
         speakerLatent: FloatArray?,
         maxFrames: Int,
         speakerEncoding: IrodoriSpeakerEncoding? = null,
+        styleEncoding: IrodoriTextEncoding? = null,
     ): Int = predictLatentFrames(textEncoding.textState, textEncoding.tokenCount, maxFrames)
 
     fun buildContextKvRich(
@@ -286,6 +305,7 @@ interface IrodoriInferenceBackend {
         captionEncoding: IrodoriTextEncoding?,
         speakerLatent: FloatArray?,
         speakerEncoding: IrodoriSpeakerEncoding? = null,
+        styleEncoding: IrodoriTextEncoding? = null,
     ): IrodoriRichContextKv {
         val flat = buildContextKv(textEncoding.textState, speakerLatent)
         return IrodoriRichContextKv(
@@ -296,6 +316,7 @@ interface IrodoriInferenceBackend {
             captionMask = captionEncoding?.mask ?: floatArrayOf(0.0f),
             numLayers = 12,
             legacyFlat = flat,
+            styleMask = styleEncoding?.mask ?: floatArrayOf(0.0f),
         )
     }
 
@@ -334,6 +355,9 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
     private var loadedFiles: ResolvedIrodoriModelFiles? = null
     private var loadedConfig: EngineRuntimeConfig = EngineRuntimeConfig()
     private var textEncoderSession: OrtSession? = null
+    private var styleFrontendSession: OrtSession? = null
+    private var voiceFrontendSession: OrtSession? = null
+    private var prefixEncoderSession: OrtSession? = null
     private var durationSession: OrtSession? = null
     private var contextKvSession: OrtSession? = null
     private var ditSession: OrtSession? = null
@@ -384,13 +408,41 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         textEncoderSession = textRes.first
         _submodelProviders["text"] = textRes.second
 
+        if (files.voiceFrontend != null) {
+            val voiceRes = createSubmodelSession(ortEnv, "voice", files.voiceFrontend, config, qnnCacheDir)
+            voiceFrontendSession = voiceRes.first
+            _submodelProviders["voice"] = voiceRes.second
+        } else {
+            _submodelProviders["voice"] = "none"
+        }
+
+        if (files.styleFrontend != null) {
+            val styleRes = createSubmodelSession(ortEnv, "style", files.styleFrontend, config, qnnCacheDir)
+            styleFrontendSession = styleRes.first
+            _submodelProviders["style"] = styleRes.second
+        } else {
+            _submodelProviders["style"] = "none"
+        }
+
+        if (files.prefixEncoder != null) {
+            val prefRes = createSubmodelSession(ortEnv, "prefix", files.prefixEncoder, config, qnnCacheDir)
+            prefixEncoderSession = prefRes.first
+            _submodelProviders["prefix"] = prefRes.second
+        } else {
+            _submodelProviders["prefix"] = "none"
+        }
+
         val durRes = createSubmodelSession(ortEnv, "dur", files.duration, config, qnnCacheDir)
         durationSession = durRes.first
         _submodelProviders["dur"] = durRes.second
 
-        val ctxRes = createSubmodelSession(ortEnv, "ctx", files.contextKv, config, qnnCacheDir)
-        contextKvSession = ctxRes.first
-        _submodelProviders["ctx"] = ctxRes.second
+        if (files.contextKv != null) {
+            val ctxRes = createSubmodelSession(ortEnv, "ctx", files.contextKv, config, qnnCacheDir)
+            contextKvSession = ctxRes.first
+            _submodelProviders["ctx"] = ctxRes.second
+        } else {
+            _submodelProviders["ctx"] = "direct-v5"
+        }
 
         if (files.speakerEncoder != null) {
             val spkRes = createSubmodelSession(ortEnv, "spk", files.speakerEncoder, config, qnnCacheDir)
@@ -476,8 +528,14 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
                 return SubmodelEpSpec(ep = "cpu_mlas", threads = baseThreads)
             }
             return when (role) {
-                "text", "dit", "spk" -> SubmodelEpSpec(ep = "cpu_mlas", threads = baseThreads)
-                "dur" -> SubmodelEpSpec(ep = "cpu_xnnpack", threads = min(4, baseThreads))
+                "text", "voice", "style", "prefix", "dit", "spk" -> SubmodelEpSpec(ep = "cpu_mlas", threads = baseThreads)
+                "dur" -> {
+                    val isInt8 = modelFile.name.contains("int8", ignoreCase = true)
+                    SubmodelEpSpec(
+                        ep = if (isInt8) "cpu_mlas" else "cpu_xnnpack",
+                        threads = min(4, baseThreads),
+                    )
+                }
                 "ctx" -> SubmodelEpSpec(ep = "cpu_xnnpack", threads = min(6, baseThreads))
                 else -> SubmodelEpSpec(ep = "cpu_xnnpack", threads = baseThreads)
             }
@@ -638,8 +696,11 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         val files = checkNotNull(loadedFiles)
         val file = when (role) {
             "text" -> files.textEncoder
+            "voice" -> files.voiceFrontend ?: return
+            "style" -> files.styleFrontend ?: return
+            "prefix" -> files.prefixEncoder ?: return
             "dur" -> files.duration
-            "ctx" -> files.contextKv
+            "ctx" -> files.contextKv ?: return
             "dit" -> files.ditStep
             "dec" -> files.decoder
             "spk" -> files.speakerEncoder ?: return
@@ -658,6 +719,9 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         }
         when (role) {
             "text" -> { runCatching { textEncoderSession?.close() }; textEncoderSession = nextSession }
+            "voice" -> { runCatching { voiceFrontendSession?.close() }; voiceFrontendSession = nextSession }
+            "style" -> { runCatching { styleFrontendSession?.close() }; styleFrontendSession = nextSession }
+            "prefix" -> { runCatching { prefixEncoderSession?.close() }; prefixEncoderSession = nextSession }
             "dur" -> { runCatching { durationSession?.close() }; durationSession = nextSession }
             "ctx" -> { runCatching { contextKvSession?.close() }; contextKvSession = nextSession }
             "dit" -> { runCatching { ditSession?.close() }; ditSession = nextSession }
@@ -699,6 +763,59 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         } else {
             OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(data), shape)
         }
+    }
+
+    private fun createBoolTensor(
+        ortEnv: OrtEnvironment,
+        data: BooleanArray,
+        shape: LongArray,
+    ): OnnxTensor {
+        val bb = ByteBuffer.allocateDirect(data.size)
+        for (b in data) bb.put(if (b) 1.toByte() else 0.toByte())
+        bb.rewind()
+        return OnnxTensor.createTensor(ortEnv, bb, shape, OnnxJavaType.BOOL)
+    }
+
+    private fun createMaskTensorForInput(
+        ortEnv: OrtEnvironment,
+        session: OrtSession,
+        inputName: String,
+        maskFloats: FloatArray,
+        shape: LongArray,
+    ): OnnxTensor {
+        val ti = session.inputInfo[inputName]?.info as? TensorInfo
+        return when (ti?.type) {
+            OnnxJavaType.BOOL -> createBoolTensor(ortEnv, BooleanArray(maskFloats.size) { maskFloats[it] > 0.5f }, shape)
+            OnnxJavaType.INT64 -> OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(LongArray(maskFloats.size) { if (maskFloats[it] > 0.5f) 1L else 0L }), shape)
+            else -> createFloatTensorForInput(ortEnv, session, inputName, maskFloats, shape)
+        }
+    }
+
+    private fun fixedSeqLenFor(session: OrtSession, inputName: String, axis: Int = 1): Int? {
+        val ti = session.inputInfo[inputName]?.info as? TensorInfo ?: return null
+        val dim = ti.shape.getOrNull(axis) ?: return null
+        return if (dim > 0L) dim.toInt() else null
+    }
+
+    private fun padOrTruncateFloatRows(
+        src: FloatArray,
+        srcRows: Int,
+        cols: Int,
+        targetRows: Int,
+    ): FloatArray {
+        if (srcRows == targetRows && src.size == targetRows * cols) return src
+        val out = FloatArray(targetRows * cols)
+        val copyCount = min(src.size, min(srcRows, targetRows) * cols)
+        if (copyCount > 0) System.arraycopy(src, 0, out, 0, copyCount)
+        return out
+    }
+
+    private fun padOrTruncateMask(src: FloatArray, targetLen: Int): FloatArray {
+        if (src.size == targetLen) return src
+        val out = FloatArray(targetLen)
+        val copyCount = min(src.size, targetLen)
+        if (copyCount > 0) System.arraycopy(src, 0, out, 0, copyCount)
+        return out
     }
 
     private fun describeSession(label: String, session: OrtSession?): String {
@@ -770,7 +887,7 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
 
                     val maskName = inputNames.firstOrNull { it != refName }
                     if (maskName != null) {
-                        val maskTensor = createFloatTensorForInput(
+                        val maskTensor = createMaskTensorForInput(
                             ortEnv,
                             session,
                             maskName,
@@ -819,19 +936,48 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
     override fun encodeText(tokenIds: LongArray, attentionMask: LongArray): FloatArray =
         encodeTextRich(tokenIds, attentionMask).textState
 
-    override fun encodeTextRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding {
-        val ortEnv = checkNotNull(env)
-        val maskFloats = FloatArray(tokenIds.size) { i ->
-            if (attentionMask.getOrElse(i) { 1L } != 0L) 1.0f else 0.0f
+    override fun encodeTextRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding =
+        runFrontendSession("text", checkNotNull(textEncoderSession), tokenIds, attentionMask)
+
+    override fun encodeVoiceCaptionRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding {
+        val voiceSess = voiceFrontendSession
+        return if (voiceSess != null) {
+            runFrontendSession("voice", voiceSess, tokenIds, attentionMask)
+        } else {
+            encodeTextRich(tokenIds, attentionMask)
         }
-        return runWithQnnFallback("text") {
-            val session = checkNotNull(textEncoderSession)
-            val inputInfos = session.inputInfo
-            val names = session.inputNames.toList()
+    }
+
+    override fun encodeStyleInstructRich(tokenIds: LongArray, attentionMask: LongArray): IrodoriTextEncoding? {
+        val styleSess = styleFrontendSession ?: return null
+        return runFrontendSession("style", styleSess, tokenIds, attentionMask)
+    }
+
+    private fun runFrontendSession(
+        role: String,
+        session: OrtSession,
+        tokenIds: LongArray,
+        attentionMask: LongArray,
+    ): IrodoriTextEncoding {
+        val ortEnv = checkNotNull(env)
+        val names = session.inputNames.toList()
+        val idName = names.firstOrNull { it.contains("id", ignoreCase = true) } ?: names.getOrElse(0) { "input_ids" }
+        val fixedLen = fixedSeqLenFor(session, idName, axis = 1)
+        val seqLen = fixedLen ?: tokenIds.size
+        val paddedIds = if (seqLen == tokenIds.size) {
+            tokenIds
+        } else {
+            LongArray(seqLen).also { dst ->
+                System.arraycopy(tokenIds, 0, dst, 0, min(tokenIds.size, seqLen))
+            }
+        }
+        val maskFloats = FloatArray(seqLen) { i ->
+            if (i < tokenIds.size && attentionMask.getOrElse(i) { 1L } != 0L) 1.0f else 0.0f
+        }
+        return runWithQnnFallback(role) {
             val created = ArrayList<OnnxTensor>(2)
             try {
-                val idName = names.firstOrNull { it.contains("id", ignoreCase = true) } ?: names.getOrElse(0) { "input_ids" }
-                val idTensor = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(tokenIds), longArrayOf(1L, tokenIds.size.toLong()))
+                val idTensor = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(paddedIds), longArrayOf(1L, seqLen.toLong()))
                 created.add(idTensor)
 
                 val feed = LinkedHashMap<String, OnnxTensor>()
@@ -839,13 +985,13 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
 
                 val maskName = names.firstOrNull { it != idName }
                 if (maskName != null) {
-                    val maskInfo = inputInfos[maskName]?.info as? TensorInfo
-                    val maskTensor = when (maskInfo?.type) {
-                        OnnxJavaType.FLOAT, OnnxJavaType.FLOAT16 ->
-                            createFloatTensorForInput(ortEnv, session, maskName, maskFloats, longArrayOf(1L, maskFloats.size.toLong()))
-                        else ->
-                            OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(attentionMask), longArrayOf(1L, attentionMask.size.toLong()))
-                    }
+                    val maskTensor = createMaskTensorForInput(
+                        ortEnv = ortEnv,
+                        session = session,
+                        inputName = maskName,
+                        maskFloats = maskFloats,
+                        shape = longArrayOf(1L, seqLen.toLong()),
+                    )
                     created.add(maskTensor)
                     feed[maskName] = maskTensor
                 }
@@ -857,19 +1003,19 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
                     val hiddenDim = if (textShape != null && textShape.size >= 3 && textShape[2] > 0L) {
                         textShape[2].toInt()
                     } else {
-                        (textData.size / tokenIds.size.coerceAtLeast(1)).coerceAtLeast(1)
+                        (textData.size / seqLen.coerceAtLeast(1)).coerceAtLeast(1)
                     }
                     val captionData = if (result.size() > 1) extractTensorFloats(result[1]) else null
                     IrodoriTextEncoding(
                         textState = textData,
                         captionState = captionData,
-                        tokenCount = tokenIds.size,
+                        tokenCount = seqLen,
                         hiddenDim = hiddenDim,
                         mask = maskFloats,
                     )
                 }
             } catch (t: Throwable) {
-                throw IllegalStateException("encodeText failed: ${t.message} | ${describeSession("text", session)}", t)
+                throw IllegalStateException("encode($role) failed: ${t.message} | ${describeSession(role, session)}", t)
             } finally {
                 created.forEach { runCatching { it.close() } }
             }
@@ -893,13 +1039,14 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         speakerLatent: FloatArray?,
         maxFrames: Int,
         speakerEncoding: IrodoriSpeakerEncoding?,
+        styleEncoding: IrodoriTextEncoding?,
     ): Int {
         val ortEnv = checkNotNull(env)
         return runWithQnnFallback("dur") {
             val session = checkNotNull(durationSession)
             val inputNames = session.inputNames.toSet()
             val outputName = session.outputNames.firstOrNull().orEmpty()
-            val created = ArrayList<OnnxTensor>(8)
+            val created = ArrayList<OnnxTensor>(12)
             try {
                 val feed = LinkedHashMap<String, OnnxTensor>()
                 fun addFloat(name: String, data: FloatArray, shape: LongArray) {
@@ -909,40 +1056,116 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
                         feed[name] = t
                     }
                 }
-
-                val textInputName = session.inputNames.firstOrNull { it.contains("text_state", ignoreCase = true) }
-                    ?: session.inputNames.first()
-                addFloat(
-                    textInputName,
-                    textEncoding.textState,
-                    longArrayOf(1L, textEncoding.tokenCount.toLong(), textEncoding.hiddenDim.toLong()),
-                )
-                addFloat("text_mask", textEncoding.mask, longArrayOf(1L, textEncoding.tokenCount.toLong()))
-
-                val spkDim = speakerEncoding?.hiddenDim ?: loadedManifest.speakerDim.coerceAtLeast(1)
-                val hasSpeaker = speakerEncoding != null || (speakerLatent != null && speakerLatent.size >= spkDim)
-                val spkFrames = when {
-                    speakerEncoding != null -> speakerEncoding.frameCount
-                    hasSpeaker -> (speakerLatent!!.size / spkDim).coerceAtLeast(1)
-                    else -> 1
+                fun addMask(name: String, data: FloatArray, shape: LongArray) {
+                    if (name in inputNames) {
+                        val t = createMaskTensorForInput(ortEnv, session, name, data, shape)
+                        created.add(t)
+                        feed[name] = t
+                    }
                 }
-                val spkData = when {
-                    speakerEncoding != null -> speakerEncoding.speakerState
-                    hasSpeaker -> speakerLatent!!
-                    else -> FloatArray(spkDim)
-                }
-                addFloat("speaker_state", spkData, longArrayOf(1L, spkFrames.toLong(), spkDim.toLong()))
-                addFloat("has_speaker", floatArrayOf(if (hasSpeaker) 1.0f else 0.0f), longArrayOf(1L))
 
-                val capDim = loadedManifest.captionDim.coerceAtLeast(1)
-                val capState = captionEncoding?.captionState ?: captionEncoding?.textState
-                val hasCaption = captionEncoding != null && capState != null && capState.isNotEmpty()
-                val capTokens = if (hasCaption) captionEncoding!!.tokenCount else 1
-                val capData = if (hasCaption) capState!! else FloatArray(capDim)
-                val capMask = if (hasCaption) captionEncoding!!.mask else floatArrayOf(0.0f)
-                addFloat("caption_state", capData, longArrayOf(1L, capTokens.toLong(), capDim.toLong()))
-                addFloat("caption_mask", capMask, longArrayOf(1L, capTokens.toLong()))
-                addFloat("has_caption", floatArrayOf(if (hasCaption) 1.0f else 0.0f), longArrayOf(1L))
+                // v5 8-model layout (`withgumi` / PDD-2step): text, speaker, speaker_mask, voice, voice_mask, style, style_mask, silent, unit, scope_source
+                val isV5Duration = "voice" in inputNames || "silent" in inputNames || "scope_source" in inputNames
+                if (isV5Duration) {
+                    val textLen = fixedSeqLenFor(session, "text", axis = 1) ?: textEncoding.tokenCount
+                    val textData = padOrTruncateFloatRows(textEncoding.textState, textEncoding.tokenCount, textEncoding.hiddenDim, textLen)
+                    val textMask = padOrTruncateMask(textEncoding.mask, textLen)
+                    addFloat("text", textData, longArrayOf(1L, textLen.toLong(), textEncoding.hiddenDim.toLong()))
+
+                    val spkLen = fixedSeqLenFor(session, "speaker", axis = 1) ?: 64
+                    val spkDim = speakerEncoding?.hiddenDim ?: loadedManifest.speakerDim.coerceAtLeast(1)
+                    val hasSpeaker = speakerEncoding != null || (speakerLatent != null && speakerLatent.size >= spkDim)
+                    val rawSpkFrames = when {
+                        speakerEncoding != null -> speakerEncoding.frameCount
+                        hasSpeaker -> (speakerLatent!!.size / spkDim).coerceAtLeast(1)
+                        else -> 0
+                    }
+                    val rawSpkData = when {
+                        speakerEncoding != null -> speakerEncoding.speakerState
+                        hasSpeaker -> speakerLatent!!
+                        else -> FloatArray(0)
+                    }
+                    val rawSpkMask = speakerEncoding?.speakerMask ?: FloatArray(rawSpkFrames) { 1.0f }
+                    addFloat("speaker", padOrTruncateFloatRows(rawSpkData, rawSpkFrames, spkDim, spkLen), longArrayOf(1L, spkLen.toLong(), spkDim.toLong()))
+                    addMask("speaker_mask", padOrTruncateMask(rawSpkMask, spkLen), longArrayOf(1L, spkLen.toLong()))
+
+                    val voiceLen = fixedSeqLenFor(session, "voice", axis = 1) ?: 64
+                    val voiceDim = captionEncoding?.hiddenDim ?: loadedManifest.captionDim.coerceAtLeast(1)
+                    val voiceData = if (captionEncoding != null) {
+                        padOrTruncateFloatRows(captionEncoding.textState, captionEncoding.tokenCount, voiceDim, voiceLen)
+                    } else {
+                        FloatArray(voiceLen * voiceDim)
+                    }
+                    val voiceMask = if (captionEncoding != null) padOrTruncateMask(captionEncoding.mask, voiceLen) else FloatArray(voiceLen)
+                    addFloat("voice", voiceData, longArrayOf(1L, voiceLen.toLong(), voiceDim.toLong()))
+                    addMask("voice_mask", voiceMask, longArrayOf(1L, voiceLen.toLong()))
+
+                    val styleLen = fixedSeqLenFor(session, "style", axis = 1) ?: 64
+                    val styleDim = styleEncoding?.hiddenDim ?: loadedManifest.captionDim.coerceAtLeast(1)
+                    val styleData = if (styleEncoding != null) {
+                        padOrTruncateFloatRows(styleEncoding.textState, styleEncoding.tokenCount, styleDim, styleLen)
+                    } else {
+                        FloatArray(styleLen * styleDim)
+                    }
+                    val styleMask = if (styleEncoding != null) padOrTruncateMask(styleEncoding.mask, styleLen) else FloatArray(styleLen)
+                    addFloat("style", styleData, longArrayOf(1L, styleLen.toLong(), styleDim.toLong()))
+                    addMask("style_mask", styleMask, longArrayOf(1L, styleLen.toLong()))
+
+                    if ("silent" in inputNames) {
+                        // Padding positions are marked silent=true so padded slots contribute zero duration
+                        val silentArr = BooleanArray(textLen) { i -> textMask[i] <= 0.5f }
+                        val t = createBoolTensor(ortEnv, silentArr, longArrayOf(textLen.toLong()))
+                        created.add(t)
+                        feed["silent"] = t
+                    }
+                    if ("unit" in inputNames) {
+                        val unitArr = LongArray(textLen) { -1L }
+                        val t = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(unitArr), longArrayOf(textLen.toLong()))
+                        created.add(t)
+                        feed["unit"] = t
+                    }
+                    if ("scope_source" in inputNames) {
+                        val scopeCols = fixedSeqLenFor(session, "scope_source", axis = 1) ?: 7
+                        val scopeArr = LongArray(textLen * scopeCols) { -1L }
+                        val t = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(scopeArr), longArrayOf(textLen.toLong(), scopeCols.toLong()))
+                        created.add(t)
+                        feed["scope_source"] = t
+                    }
+                } else {
+                    val textInputName = session.inputNames.firstOrNull { it.contains("text_state", ignoreCase = true) }
+                        ?: session.inputNames.first()
+                    addFloat(
+                        textInputName,
+                        textEncoding.textState,
+                        longArrayOf(1L, textEncoding.tokenCount.toLong(), textEncoding.hiddenDim.toLong()),
+                    )
+                    addFloat("text_mask", textEncoding.mask, longArrayOf(1L, textEncoding.tokenCount.toLong()))
+
+                    val spkDim = speakerEncoding?.hiddenDim ?: loadedManifest.speakerDim.coerceAtLeast(1)
+                    val hasSpeaker = speakerEncoding != null || (speakerLatent != null && speakerLatent.size >= spkDim)
+                    val spkFrames = when {
+                        speakerEncoding != null -> speakerEncoding.frameCount
+                        hasSpeaker -> (speakerLatent!!.size / spkDim).coerceAtLeast(1)
+                        else -> 1
+                    }
+                    val spkData = when {
+                        speakerEncoding != null -> speakerEncoding.speakerState
+                        hasSpeaker -> speakerLatent!!
+                        else -> FloatArray(spkDim)
+                    }
+                    addFloat("speaker_state", spkData, longArrayOf(1L, spkFrames.toLong(), spkDim.toLong()))
+                    addFloat("has_speaker", floatArrayOf(if (hasSpeaker) 1.0f else 0.0f), longArrayOf(1L))
+
+                    val capDim = loadedManifest.captionDim.coerceAtLeast(1)
+                    val capState = captionEncoding?.captionState ?: captionEncoding?.textState
+                    val hasCaption = captionEncoding != null && capState != null && capState.isNotEmpty()
+                    val capTokens = if (hasCaption) captionEncoding!!.tokenCount else 1
+                    val capData = if (hasCaption) capState!! else FloatArray(capDim)
+                    val capMask = if (hasCaption) captionEncoding!!.mask else floatArrayOf(0.0f)
+                    addFloat("caption_state", capData, longArrayOf(1L, capTokens.toLong(), capDim.toLong()))
+                    addFloat("caption_mask", capMask, longArrayOf(1L, capTokens.toLong()))
+                    addFloat("has_caption", floatArrayOf(if (hasCaption) 1.0f else 0.0f), longArrayOf(1L))
+                }
 
                 session.run(feed).use { result ->
                     val raw = extractTensorFloats(result[0])
@@ -980,7 +1203,50 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
         captionEncoding: IrodoriTextEncoding?,
         speakerLatent: FloatArray?,
         speakerEncoding: IrodoriSpeakerEncoding?,
+        styleEncoding: IrodoriTextEncoding?,
     ): IrodoriRichContextKv {
+        // V5 8-model layout (`withgumi` / PDD-2step) feeds conditioning tensors directly to `dit.int8_dyn.onnx`
+        if (contextKvSession == null) {
+            val spkDim = speakerEncoding?.hiddenDim ?: loadedManifest.speakerDim.coerceAtLeast(1)
+            val hasSpeaker = speakerEncoding != null || (speakerLatent != null && speakerLatent.size >= spkDim)
+            val spkFrames = when {
+                speakerEncoding != null -> speakerEncoding.frameCount
+                hasSpeaker -> (speakerLatent!!.size / spkDim).coerceAtLeast(1)
+                else -> 1
+            }
+            val spkData = when {
+                speakerEncoding != null -> speakerEncoding.speakerState
+                hasSpeaker -> speakerLatent!!
+                else -> FloatArray(spkDim)
+            }
+            val spkMask = speakerEncoding?.speakerMask
+                ?: FloatArray(spkFrames) { if (hasSpeaker) 1.0f else 0.0f }
+
+            val voiceDim = captionEncoding?.hiddenDim ?: loadedManifest.captionDim.coerceAtLeast(1)
+            val voiceTokens = captionEncoding?.tokenCount ?: 1
+            val voiceData = captionEncoding?.textState ?: FloatArray(voiceDim)
+            val voiceMask = captionEncoding?.mask ?: floatArrayOf(0.0f)
+
+            val styleDim = styleEncoding?.hiddenDim ?: loadedManifest.captionDim.coerceAtLeast(1)
+            val styleTokens = styleEncoding?.tokenCount ?: 1
+            val styleData = styleEncoding?.textState ?: FloatArray(styleDim)
+            val styleMask = styleEncoding?.mask ?: floatArrayOf(0.0f)
+
+            val directTensors = linkedMapOf(
+                "text" to IrodoriNamedTensor(textEncoding.textState, longArrayOf(1L, textEncoding.tokenCount.toLong(), textEncoding.hiddenDim.toLong())),
+                "speaker" to IrodoriNamedTensor(spkData, longArrayOf(1L, spkFrames.toLong(), spkDim.toLong())),
+                "voice" to IrodoriNamedTensor(voiceData, longArrayOf(1L, voiceTokens.toLong(), voiceDim.toLong())),
+                "style" to IrodoriNamedTensor(styleData, longArrayOf(1L, styleTokens.toLong(), styleDim.toLong())),
+            )
+            return IrodoriRichContextKv(
+                tensors = directTensors,
+                textMask = textEncoding.mask,
+                speakerMask = spkMask,
+                captionMask = voiceMask,
+                numLayers = loadedManifest.numLayers,
+                styleMask = styleMask,
+            )
+        }
         val ortEnv = checkNotNull(env)
         return runWithQnnFallback("ctx") {
             val session = checkNotNull(contextKvSession)
@@ -1112,7 +1378,16 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
                 for (name in names) {
                     val kvEntry = contextKv.tensors[name]
                     when {
-                        kvEntry != null -> putFloat(name, kvEntry.data, kvEntry.shape)
+                        kvEntry != null -> {
+                            val fixedRows = fixedSeqLenFor(session, name, axis = 1)
+                            if (fixedRows != null && kvEntry.shape.size == 3 && kvEntry.shape[1].toInt() != fixedRows) {
+                                val cols = kvEntry.shape[2].toInt()
+                                val padded = padOrTruncateFloatRows(kvEntry.data, kvEntry.shape[1].toInt(), cols, fixedRows)
+                                putFloat(name, padded, longArrayOf(1L, fixedRows.toLong(), cols.toLong()))
+                            } else {
+                                putFloat(name, kvEntry.data, kvEntry.shape)
+                            }
+                        }
                         name == "x_t" || name == "x" || name == "latents" ->
                             putFloat(name, latents, longArrayOf(1L, frames.toLong(), latentDim.toLong()))
                         name == "t" || name == "timestep" ->
@@ -1121,12 +1396,54 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
                             putFloat(name, floatArrayOf(deltaT), longArrayOf(1L))
                         name == "r" || name == "t_end" ->
                             putFloat(name, floatArrayOf(tEnd), longArrayOf(1L))
-                        name == "text_mask" ->
-                            putFloat(name, contextKv.textMask, longArrayOf(1L, contextKv.textMask.size.toLong()))
-                        name == "speaker_mask" ->
-                            putFloat(name, contextKv.speakerMask, longArrayOf(1L, contextKv.speakerMask.size.toLong()))
-                        name == "caption_mask" ->
-                            putFloat(name, contextKv.captionMask, longArrayOf(1L, contextKv.captionMask.size.toLong()))
+                        name == "text_mask" -> {
+                            val len = fixedSeqLenFor(session, name, axis = 1) ?: contextKv.textMask.size
+                            val m = padOrTruncateMask(contextKv.textMask, len)
+                            val t = createMaskTensorForInput(ortEnv, session, name, m, longArrayOf(1L, len.toLong()))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "speaker_mask" -> {
+                            val len = fixedSeqLenFor(session, name, axis = 1) ?: contextKv.speakerMask.size
+                            val m = padOrTruncateMask(contextKv.speakerMask, len)
+                            val t = createMaskTensorForInput(ortEnv, session, name, m, longArrayOf(1L, len.toLong()))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "caption_mask" || name == "voice_mask" -> {
+                            val len = fixedSeqLenFor(session, name, axis = 1) ?: contextKv.captionMask.size
+                            val m = padOrTruncateMask(contextKv.captionMask, len)
+                            val t = createMaskTensorForInput(ortEnv, session, name, m, longArrayOf(1L, len.toLong()))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "style_mask" -> {
+                            val len = fixedSeqLenFor(session, name, axis = 1) ?: contextKv.styleMask.size
+                            val m = padOrTruncateMask(contextKv.styleMask, len)
+                            val t = createMaskTensorForInput(ortEnv, session, name, m, longArrayOf(1L, len.toLong()))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "prefix" -> {
+                            val pLen = fixedSeqLenFor(session, name, axis = 1) ?: 25
+                            val pDim = fixedSeqLenFor(session, name, axis = 2) ?: loadedManifest.speakerDim.coerceAtLeast(1)
+                            putFloat(name, FloatArray(pLen * pDim), longArrayOf(1L, pLen.toLong(), pDim.toLong()))
+                        }
+                        name == "prefix_mask" -> {
+                            val pLen = fixedSeqLenFor(session, name, axis = 1) ?: 25
+                            val t = createMaskTensorForInput(ortEnv, session, name, FloatArray(pLen), longArrayOf(1L, pLen.toLong()))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "prefix_positions" -> {
+                            val pLen = fixedSeqLenFor(session, name, axis = 1) ?: 25
+                            val t = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(LongArray(pLen) { it.toLong() }), longArrayOf(1L, pLen.toLong()))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "target_start" -> {
+                            val t = OnnxTensor.createTensor(ortEnv, LongBuffer.wrap(longArrayOf(0L)), longArrayOf(1L))
+                            created.add(t); feed[name] = t
+                        }
+                        name == "latent_mask" -> {
+                            val m = FloatArray(frames) { 1.0f }
+                            val t = createMaskTensorForInput(ortEnv, session, name, m, longArrayOf(1L, frames.toLong()))
+                            created.add(t); feed[name] = t
+                        }
                         name == "speaker_kv_scales" -> {
                             val ti = inputInfos[name]?.info as? TensorInfo
                             val scaleLen = ti?.shape?.firstOrNull()?.toInt()?.takeIf { it > 0 } ?: contextKv.numLayers
@@ -1275,12 +1592,18 @@ class OrtIrodoriInferenceBackend : IrodoriInferenceBackend {
 
     override fun close() {
         runCatching { textEncoderSession?.close() }
+        runCatching { styleFrontendSession?.close() }
+        runCatching { voiceFrontendSession?.close() }
+        runCatching { prefixEncoderSession?.close() }
         runCatching { durationSession?.close() }
         runCatching { contextKvSession?.close() }
         runCatching { ditSession?.close() }
         runCatching { speakerEncoderSession?.close() }
         runCatching { decoderSession?.close() }
         textEncoderSession = null
+        styleFrontendSession = null
+        voiceFrontendSession = null
+        prefixEncoderSession = null
         durationSession = null
         contextKvSession = null
         ditSession = null
@@ -1410,6 +1733,7 @@ class IrodoriTtsOnnxEngine(
     private var lastStageSummary: String = ""
 
     private val captionEncodingCache = ConcurrentHashMap<String, IrodoriTextEncoding>()
+    private val styleEncodingCache = ConcurrentHashMap<String, IrodoriTextEncoding>()
     private val sessionGeneration = AtomicLong(0L)
     private var backgroundScope: CoroutineScope? = null
 
@@ -1484,6 +1808,7 @@ class IrodoriTtsOnnxEngine(
         autoSessionSpeaker = null
         autoSessionSpeakerKey = null
         captionEncodingCache.clear()
+        styleEncodingCache.clear()
         _lastStageProfile = null
         lastStageSummary = ""
         resolvedFiles = files
@@ -1534,12 +1859,13 @@ class IrodoriTtsOnnxEngine(
             autoSessionSpeakerKey = speakerKey
         }
 
+        val isV5EightModel = files.graphLayout == IrodoriGraphLayout.V5_EIGHT_MODEL
         val tokStartNs = System.nanoTime()
         val preparedText = prepareInputText(
             rawText = request.text,
-            styleInstruct = styleCaption.ifEmpty { null },
+            styleInstruct = if (isV5EightModel) null else styleCaption.ifEmpty { null },
             enableNormalization = cfg.enableJapaneseNormalization,
-            supportsV5Tags = manifest.modelVersion.contains("v5", ignoreCase = true),
+            supportsV5Tags = !isV5EightModel && manifest.modelVersion.contains("v5", ignoreCase = true),
         )
 
         val activeTokenizer = tokenizer
@@ -1561,7 +1887,7 @@ class IrodoriTtsOnnxEngine(
         val captionEncoding = if (
             manifest.hasCaption &&
             styleCaption.isNotEmpty() &&
-            !manifest.modelVersion.contains("v5", ignoreCase = true)
+            (isV5EightModel || !manifest.modelVersion.contains("v5", ignoreCase = true))
         ) {
             val cached = if (cfg.irodoriCacheCaption) captionEncodingCache[styleCaption] else null
             if (cached != null) {
@@ -1574,12 +1900,38 @@ class IrodoriTtsOnnxEngine(
                 } else {
                     tokenizeFallbackUtf8(styleCaption)
                 }
-                val encoded = backend.encodeTextRich(capIds, LongArray(capIds.size) { 1L })
+                val encoded = if (isV5EightModel) {
+                    backend.encodeVoiceCaptionRich(capIds, LongArray(capIds.size) { 1L })
+                } else {
+                    backend.encodeTextRich(capIds, LongArray(capIds.size) { 1L })
+                }
                 capMs = (System.nanoTime() - capStartNs) / 1_000_000L
                 if (cfg.irodoriCacheCaption) {
                     captionEncodingCache[styleCaption] = encoded
                 }
                 encoded
+            }
+        } else {
+            null
+        }
+        val styleEncoding = if (isV5EightModel && files.styleFrontend != null && request.styleInstruct?.contains("style:", ignoreCase = true) == true) {
+            val styText = request.styleInstruct.lineSequence()
+                .firstOrNull { it.startsWith("style:", ignoreCase = true) }
+                ?.substringAfter(':')?.trim().orEmpty()
+            if (styText.isNotEmpty()) {
+                val cached = if (cfg.irodoriCacheCaption) styleEncodingCache[styText] else null
+                cached ?: run {
+                    val styIds = if (activeTokenizer != null) {
+                        activeTokenizer.encode(styText, addBos = manifest.textAddBos)
+                    } else {
+                        tokenizeFallbackUtf8(styText)
+                    }
+                    backend.encodeStyleInstructRich(styIds, LongArray(styIds.size) { 1L })?.also {
+                        if (cfg.irodoriCacheCaption) styleEncodingCache[styText] = it
+                    }
+                }
+            } else {
+                null
             }
         } else {
             null
@@ -1600,6 +1952,7 @@ class IrodoriTtsOnnxEngine(
             speakerLatent = cachedSpeakerLatent,
             maxFrames = boundedMaxFrames,
             speakerEncoding = activeSpeakerEncoding,
+            styleEncoding = styleEncoding,
         )
         val durMs = (System.nanoTime() - durStartNs) / 1_000_000L
 
@@ -1609,6 +1962,7 @@ class IrodoriTtsOnnxEngine(
             captionEncoding = captionEncoding,
             speakerLatent = cachedSpeakerLatent,
             speakerEncoding = activeSpeakerEncoding,
+            styleEncoding = styleEncoding,
         )
         val ctxMs = (System.nanoTime() - ctxStartNs) / 1_000_000L
         if (cancelFlag.get()) return@flow
@@ -1882,6 +2236,7 @@ class IrodoriTtsOnnxEngine(
         autoSessionSpeaker = null
         autoSessionSpeakerKey = null
         captionEncodingCache.clear()
+        styleEncodingCache.clear()
         _lastStageProfile = null
         lastStageSummary = ""
         activeVoicePresetId = EngineVoiceCatalog.IRODORI_AUTO_VOICE_ID
@@ -2124,62 +2479,108 @@ class IrodoriTtsOnnxEngine(
                 return null
             }
 
+            val isV5EightModel = optionalModel("text_frontend.int8.onnx") != null ||
+                optionalModel("dit.int8_dyn.onnx") != null
+
+            val effectiveManifest = if (isV5EightModel && !manifestFile.isFile) {
+                manifest.copy(
+                    modelVersion = if (manifest.samplerType.equals("pdd", ignoreCase = true)) "v5-pdd-2step" else "v5-small-mf",
+                    hasCaption = true,
+                    textEncoderFile = "text_frontend.int8.onnx",
+                    styleFrontendFile = "style_frontend.int8.onnx",
+                    voiceFrontendFile = "voice_frontend.int8.onnx",
+                    prefixEncoderFile = "prefix_encoder.int8.onnx",
+                    durationFile = "duration.int8.onnx",
+                    ditStepFile = "dit.int8_dyn.onnx",
+                    speakerEncoderFile = "speaker_encoder.int8.onnx",
+                    decoderFile = "dacvae_decoder.fp32_dyn.onnx",
+                )
+            } else {
+                manifest
+            }
+
             val textEncoder = modelFileOverrides["text"]?.let { optionalModel(it) }
-                ?: requireModel(manifest.textEncoderFile, "text_encoder.onnx")
-            val duration = modelFileOverrides["dur"]?.let { optionalModel(it) }
-                ?: requireModel(manifest.durationFile)
-            val contextKv = modelFileOverrides["ctx"]?.let { optionalModel(it) }
-                ?: requireModel(manifest.contextKvFile)
-            val ditOverride = modelFileOverrides["dit"]?.let { optionalModel(it) }
-            val ditQdq = if (ditOverride == null && preferredBackend == EngineBackend.QNN_HTP) {
-                optionalModel(manifest.ditQdqFile)
+                ?: if (isV5EightModel) {
+                    requireModel(effectiveManifest.textEncoderFile, "text_frontend.onnx")
+                } else {
+                    requireModel(effectiveManifest.textEncoderFile, "text_encoder.onnx")
+                }
+            val styleFrontend = if (isV5EightModel) {
+                modelFileOverrides["style"]?.let { optionalModel(it) } ?: optionalModel(effectiveManifest.styleFrontendFile)
             } else {
                 null
             }
-            val ditStep = ditOverride ?: ditQdq ?: requireModel(manifest.ditStepFile, "dit_step.onnx")
+            val voiceFrontend = if (isV5EightModel) {
+                modelFileOverrides["voice"]?.let { optionalModel(it) } ?: optionalModel(effectiveManifest.voiceFrontendFile)
+            } else {
+                null
+            }
+            val prefixEncoder = if (isV5EightModel) {
+                modelFileOverrides["prefix"]?.let { optionalModel(it) } ?: optionalModel(effectiveManifest.prefixEncoderFile)
+            } else {
+                null
+            }
+            val duration = modelFileOverrides["dur"]?.let { optionalModel(it) }
+                ?: requireModel(effectiveManifest.durationFile, "duration.onnx")
+            val contextKv = if (isV5EightModel) {
+                modelFileOverrides["ctx"]?.let { optionalModel(it) } ?: optionalModel(effectiveManifest.contextKvFile)
+            } else {
+                modelFileOverrides["ctx"]?.let { optionalModel(it) } ?: requireModel(effectiveManifest.contextKvFile)
+            }
+            val ditOverride = modelFileOverrides["dit"]?.let { optionalModel(it) }
+            val ditQdq = if (ditOverride == null && preferredBackend == EngineBackend.QNN_HTP) {
+                optionalModel(effectiveManifest.ditQdqFile)
+            } else {
+                null
+            }
+            val ditStep = ditOverride ?: ditQdq ?: if (isV5EightModel) {
+                requireModel(effectiveManifest.ditStepFile, "dit.onnx")
+            } else {
+                requireModel(effectiveManifest.ditStepFile, "dit_step.onnx")
+            }
             val speakerEncoder = modelFileOverrides["spk"]?.let { optionalModel(it) }
-                ?: optionalModel(manifest.speakerEncoderFile)
+                ?: optionalModel(effectiveManifest.speakerEncoderFile)
 
             // Resolve decoder honoring explicit override first, then fast/distilled decoder if enabled
             val decOverrideClean = (modelFileOverrides["dec"] ?: decoderOverride).trim()
             val (decoder, effectiveSr, decoderLabel, usingLight) = when {
                 decOverrideClean.equals("dacvae", ignoreCase = true) ->
-                    Quad(requireModel(manifest.decoderFile), manifest.sampleRate, "dacvae", false)
+                    Quad(requireModel(effectiveManifest.decoderFile, "dacvae_decode.onnx"), effectiveManifest.sampleRate, "dacvae", false)
                 decOverrideClean.equals("fast_24k", ignoreCase = true) ->
-                    Quad(requireModel(manifest.fastDecoderFile ?: "fast_decoder_24k.onnx"), manifest.fastDecoderSampleRate, "fast-24k", true)
+                    Quad(requireModel(effectiveManifest.fastDecoderFile ?: "fast_decoder_24k.onnx"), effectiveManifest.fastDecoderSampleRate, "fast-24k", true)
                 decOverrideClean.equals("qnn_fp16_f64", ignoreCase = true) ->
-                    Quad(requireModel(manifest.qnnFp16DecoderFile ?: "dacvae_decode_qnn_fp16_f64.onnx"), manifest.sampleRate, "dacvae-qnn-fp16", false)
+                    Quad(requireModel(effectiveManifest.qnnFp16DecoderFile ?: "dacvae_decode_qnn_fp16_f64.onnx"), effectiveManifest.sampleRate, "dacvae-qnn-fp16", false)
                 decOverrideClean.equals("dacvae_int8", ignoreCase = true) ->
-                    Quad(requireModel("dacvae_decode_int8.onnx"), manifest.sampleRate, "dacvae-int8", false)
+                    Quad(requireModel("dacvae_decode_int8.onnx"), effectiveManifest.sampleRate, "dacvae-int8", false)
                 decOverrideClean.equals("distilled", ignoreCase = true) ->
-                    Quad(requireModel(manifest.distilledDecoderFile ?: "distilled_decoder.onnx"), manifest.distilledDecoderSampleRate, "dena-distilled", true)
+                    Quad(requireModel(effectiveManifest.distilledDecoderFile ?: "distilled_decoder.onnx"), effectiveManifest.distilledDecoderSampleRate, "dena-distilled", true)
                 decOverrideClean.isNotEmpty() -> {
                     val customFile = requireModel(decOverrideClean)
-                    val sr = if (customFile.name.contains("24k", ignoreCase = true)) 24_000 else manifest.sampleRate
-                    Quad(customFile, sr, customFile.nameWithoutExtension, sr < manifest.sampleRate)
+                    val sr = if (customFile.name.contains("24k", ignoreCase = true)) 24_000 else effectiveManifest.sampleRate
+                    Quad(customFile, sr, customFile.nameWithoutExtension, sr < effectiveManifest.sampleRate)
                 }
                 else -> {
-                    val distilledDec = if (preferDistilledDecoder) optionalModel(manifest.distilledDecoderFile) else null
-                    val fastDec = if (preferDistilledDecoder) optionalModel(manifest.fastDecoderFile) else null
-                    val vocosDec = if (preferDistilledDecoder) optionalModel(manifest.lightDecoderFile) else null
+                    val distilledDec = if (preferDistilledDecoder) optionalModel(effectiveManifest.distilledDecoderFile) else null
+                    val fastDec = if (preferDistilledDecoder) optionalModel(effectiveManifest.fastDecoderFile) else null
+                    val vocosDec = if (preferDistilledDecoder) optionalModel(effectiveManifest.lightDecoderFile) else null
                     when {
-                        distilledDec != null -> Quad(distilledDec, manifest.distilledDecoderSampleRate, "dena-distilled", true)
-                        fastDec != null -> Quad(fastDec, manifest.fastDecoderSampleRate, "fast-24k", true)
-                        vocosDec != null -> Quad(vocosDec, manifest.sampleRate, "vocos-light", true)
-                        else -> Quad(requireModel(manifest.decoderFile), manifest.sampleRate, "dacvae", false)
+                        distilledDec != null -> Quad(distilledDec, effectiveManifest.distilledDecoderSampleRate, "dena-distilled", true)
+                        fastDec != null -> Quad(fastDec, effectiveManifest.fastDecoderSampleRate, "fast-24k", true)
+                        vocosDec != null -> Quad(vocosDec, effectiveManifest.sampleRate, "vocos-light", true)
+                        else -> Quad(requireModel(effectiveManifest.decoderFile, "dacvae_decode.onnx"), effectiveManifest.sampleRate, "dacvae", false)
                     }
                 }
             }
 
-            val samplerType = if (manifest.samplerType.equals("pdd", ignoreCase = true)) {
+            val samplerType = if (effectiveManifest.samplerType.equals("pdd", ignoreCase = true)) {
                 IrodoriSamplerType.PDD
             } else {
                 IrodoriSamplerType.MEANFLOW
             }
-            val tokenizerFile = optionalModel(manifest.tokenizerFile) ?: optionalModel("tokenizer.json")
+            val tokenizerFile = optionalModel(effectiveManifest.tokenizerFile) ?: optionalModel("tokenizer.json")
 
             return ResolvedIrodoriModelFiles(
-                manifest = manifest,
+                manifest = effectiveManifest,
                 samplerType = samplerType,
                 effectiveSampleRate = effectiveSr,
                 decoderLabel = decoderLabel,
@@ -2191,6 +2592,10 @@ class IrodoriTtsOnnxEngine(
                 decoder = decoder,
                 usingLightDecoder = usingLight,
                 tokenizerFile = tokenizerFile,
+                graphLayout = if (isV5EightModel) IrodoriGraphLayout.V5_EIGHT_MODEL else IrodoriGraphLayout.V4_SIX_MODEL,
+                styleFrontend = styleFrontend,
+                voiceFrontend = voiceFrontend,
+                prefixEncoder = prefixEncoder,
             )
         }
 

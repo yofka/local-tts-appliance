@@ -51,6 +51,14 @@ data class EngineRuntimeConfig(
     val irodoriDecoderOverride: String = "",
     val irodoriSubmodelOverrides: Map<String, String> = emptyMap(),
     val irodoriModelFileOverrides: Map<String, String> = emptyMap(),
+    // irodori-cpu native C++ GGUF specific
+    val irodoriCpuPrecision: String = "int8",
+    val irodoriCpuLowMemory: Boolean = false,
+    // w-okada/irodori-tts-server remote engine specific
+    val remoteIrodoriBaseUrl: String = "http://127.0.0.1:18889",
+    val remoteIrodoriToken: String = "",
+    val remoteIrodoriSpeed: Float = 1.0f,
+    val remoteIrodoriSplit: Boolean = false,
     // Google TTS + Seed-VC specific
     val enableVcFilter: Boolean = true,
     val vcPreserveF0: Boolean = false,
@@ -100,6 +108,14 @@ data class EngineLaunchParams(
     val irodoriDecoderOverride: String = "",
     val irodoriSubmodelOverrides: Map<String, String> = emptyMap(),
     val irodoriModelFileOverrides: Map<String, String> = emptyMap(),
+    // irodori-cpu native C++ GGUF
+    val irodoriCpuPrecision: String = "int8",
+    val irodoriCpuLowMemory: Boolean = false,
+    // w-okada/irodori-tts-server remote engine
+    val remoteIrodoriBaseUrl: String = "http://127.0.0.1:18889",
+    val remoteIrodoriToken: String = "",
+    val remoteIrodoriSpeed: Float = 1.0f,
+    val remoteIrodoriSplit: Boolean = false,
     // Google TTS + Seed-VC
     val vcFilterEnabled: Boolean = true,
     val vcPreserveF0: Boolean = false,
@@ -155,6 +171,12 @@ data class EngineLaunchParams(
         irodoriDecoderOverride = irodoriDecoderOverride.trim(),
         irodoriSubmodelOverrides = irodoriSubmodelOverrides,
         irodoriModelFileOverrides = irodoriModelFileOverrides,
+        irodoriCpuPrecision = irodoriCpuPrecision.trim().ifEmpty { "int8" },
+        irodoriCpuLowMemory = irodoriCpuLowMemory,
+        remoteIrodoriBaseUrl = remoteIrodoriBaseUrl.trim().ifEmpty { "http://127.0.0.1:18889" },
+        remoteIrodoriToken = remoteIrodoriToken.trim(),
+        remoteIrodoriSpeed = remoteIrodoriSpeed.coerceIn(0.5f, 2.0f),
+        remoteIrodoriSplit = remoteIrodoriSplit,
         enableVcFilter = vcFilterEnabled,
         vcPreserveF0 = vcPreserveF0,
         vcSteps = vcSteps.coerceIn(2, 30),
@@ -198,6 +220,19 @@ data class EngineLaunchParams(
                 }
                 if (!irodoriUseXnnpack) append("/mlas")
                 if (cpuThreads != 4) append("/T").append(cpuThreads)
+            }
+            IrodoriCpuNativeEngine.ENGINE_ID -> {
+                append("/").append(irodoriCpuPrecision.ifBlank { "int8" })
+                append(if (preferDistilledDecoder) "/fast24k" else "/48k")
+                if (irodoriCpuLowMemory) append("/lowmem")
+                append("/T").append(cpuThreads)
+            }
+            "irodori-remote-server" -> {
+                append("/ws")
+                if (kotlin.math.abs(remoteIrodoriSpeed - 1.0f) >= 0.05f) {
+                    append("/").append("%.1fx".format(remoteIrodoriSpeed))
+                }
+                if (remoteIrodoriSplit) append("/split")
             }
             GoogleTtsSeedVcEngine.ENGINE_ID -> {
                 if (vcFilterEnabled) {
@@ -248,6 +283,14 @@ data class EngineLaunchParams(
         ): EngineLaunchParams = when (engineId) {
             IrodoriTtsOnnxEngine.ENGINE_ID -> IrodoriBenchmarkPresets.A1_FASTEST_TTFA.applyTo(
                 EngineLaunchParams(engineId = IrodoriTtsOnnxEngine.ENGINE_ID),
+            )
+            IrodoriCpuNativeEngine.ENGINE_ID -> IrodoriCpuBenchmarkPresets.C1_FASTEST_8T_FAST24K.applyTo(
+                EngineLaunchParams(engineId = IrodoriCpuNativeEngine.ENGINE_ID),
+            )
+            "irodori-remote-server" -> EngineLaunchParams(
+                engineId = "irodori-remote-server",
+                backend = EngineBackend.CPU,
+                remoteIrodoriBaseUrl = "http://127.0.0.1:18889",
             )
             ChibiTtsEngine.ENGINE_ID -> EngineLaunchParams(
                 engineId = ChibiTtsEngine.ENGINE_ID,
@@ -442,6 +485,91 @@ object IrodoriBenchmarkPresets {
         ALL.firstOrNull { it.matches(params) }
 }
 
+data class IrodoriCpuBenchmarkPreset(
+    val id: String,
+    val rank: Int,
+    val shortTitle: String,
+    val specLine: String,
+    val metricsBadge: String,
+    val summary: String,
+    val backend: EngineBackend = EngineBackend.CPU,
+    val cpuThreads: Int,
+    val irodoriCpuPrecision: String = "int8",
+    val preferDistilledDecoder: Boolean = true,
+    val irodoriCpuLowMemory: Boolean = false,
+) {
+    /**
+     * Applies this preset's `irodori-cpu-native` parameters while preserving the user's
+     * selected voice, custom voice caption, and other engine settings.
+     */
+    fun applyTo(base: EngineLaunchParams): EngineLaunchParams = base.copy(
+        engineId = IrodoriCpuNativeEngine.ENGINE_ID,
+        backend = backend,
+        cpuThreads = cpuThreads,
+        irodoriCpuPrecision = irodoriCpuPrecision,
+        preferDistilledDecoder = preferDistilledDecoder,
+        irodoriCpuLowMemory = irodoriCpuLowMemory,
+    )
+
+    fun matches(params: EngineLaunchParams): Boolean =
+        params.engineId == IrodoriCpuNativeEngine.ENGINE_ID &&
+            params.backend == backend &&
+            params.cpuThreads == cpuThreads &&
+            params.irodoriCpuPrecision.trim().ifEmpty { "int8" }.equals(irodoriCpuPrecision, ignoreCase = true) &&
+            params.preferDistilledDecoder == preferDistilledDecoder &&
+            params.irodoriCpuLowMemory == irodoriCpuLowMemory
+}
+
+object IrodoriCpuBenchmarkPresets {
+    val C1_FASTEST_8T_FAST24K = IrodoriCpuBenchmarkPreset(
+        id = "c1_fastest_8t_fast24k",
+        rank = 1,
+        shortTitle = "1位 最速8T",
+        specLine = "int8/8T/24k",
+        metricsBadge = "239ms・0.07x",
+        summary = "総合最速・v5 PDD 2-step（短文239ms / 中文418ms・RTF 0.07・途切れ0）",
+        cpuThreads = 8,
+        irodoriCpuPrecision = "int8",
+        preferDistilledDecoder = true,
+        irodoriCpuLowMemory = false,
+    )
+
+    val C2_ECO_6T_FAST24K = IrodoriCpuBenchmarkPreset(
+        id = "c2_eco_6t_fast24k",
+        rank = 2,
+        shortTitle = "2位 省電力6T",
+        specLine = "int8/6T/24k",
+        metricsBadge = "246ms・0.08x",
+        summary = "発熱控えめ省電力（短文246ms / 中文553ms・RTF 0.08〜0.09・途切れ0）",
+        cpuThreads = 6,
+        irodoriCpuPrecision = "int8",
+        preferDistilledDecoder = true,
+        irodoriCpuLowMemory = false,
+    )
+
+    val C3_HQ_8T_48K = IrodoriCpuBenchmarkPreset(
+        id = "c3_hq_8t_48k",
+        rank = 3,
+        shortTitle = "3位 高音質48k",
+        specLine = "int8/8T/48k",
+        metricsBadge = "321ms・0.14x",
+        summary = "内蔵48kHz逐次デコーダ高音質（短文321ms / 中文529ms・RTF 0.14・途切れ0）",
+        cpuThreads = 8,
+        irodoriCpuPrecision = "int8",
+        preferDistilledDecoder = false,
+        irodoriCpuLowMemory = false,
+    )
+
+    val TOP_3: List<IrodoriCpuBenchmarkPreset> = listOf(
+        C1_FASTEST_8T_FAST24K,
+        C2_ECO_6T_FAST24K,
+        C3_HQ_8T_48K,
+    )
+
+    fun findMatching(params: EngineLaunchParams): IrodoriCpuBenchmarkPreset? =
+        TOP_3.firstOrNull { it.matches(params) }
+}
+
 data class EngineCapabilities(
     val supportedLanguages: Set<String>,
     val nativeSampleRate: Int = TtsProtocolConstants.DEFAULT_SAMPLE_RATE,
@@ -474,6 +602,8 @@ data class EngineSynthesisRequest(
     val voiceId: String = "default",
     val styleInstruct: String? = null,
     val maxFrames: Int = 256,
+    val speechRate: Float? = null,
+    val pitch: Float? = null,
 )
 
 data class PcmAudioChunk(

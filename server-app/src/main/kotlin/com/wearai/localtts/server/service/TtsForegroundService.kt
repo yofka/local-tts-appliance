@@ -21,11 +21,13 @@ import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.EngineRegistry
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
 import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.engine.VoiceProfile
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
@@ -77,6 +79,8 @@ data class ServerUiState(
         "mock-pcm",
         GoogleTtsSeedVcEngine.ENGINE_ID,
         IrodoriTtsOnnxEngine.ENGINE_ID,
+        IrodoriCpuNativeEngine.ENGINE_ID,
+        RemoteIrodoriServerEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",
@@ -283,6 +287,8 @@ class TtsForegroundService : Service() {
 
                     val diagnostics = when (engine) {
                         is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                        is IrodoriCpuNativeEngine -> engine.runtimeDiagnostics
+                        is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
                         is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                         is PhononTtsEngine -> engine.runtimeDiagnostics
                         is ChibiTtsEngine -> engine.runtimeDiagnostics
@@ -317,6 +323,8 @@ class TtsForegroundService : Service() {
                             val currentSnap = watchdog.snapshot()
                             val latestDiag = when (val eng = activeEngine) {
                                 is IrodoriTtsOnnxEngine -> eng.runtimeDiagnostics
+                                is IrodoriCpuNativeEngine -> eng.runtimeDiagnostics
+                                is RemoteIrodoriServerEngine -> eng.runtimeDiagnostics
                                 is GoogleTtsSeedVcEngine -> eng.runtimeDiagnostics
                                 is PhononTtsEngine -> eng.runtimeDiagnostics
                                 is ChibiTtsEngine -> eng.runtimeDiagnostics
@@ -417,6 +425,20 @@ class TtsForegroundService : Service() {
                 )
                 engine.setActiveVoiceAndStyle(params.selectedVoiceId, caption)
             }
+            is IrodoriCpuNativeEngine -> {
+                val caption = EngineVoiceCatalog.resolveIrodoriCaption(
+                    params.selectedVoiceId,
+                    params.customVoicePrompt,
+                )
+                engine.setActiveVoiceAndStyle(params.selectedVoiceId, caption)
+            }
+            is RemoteIrodoriServerEngine -> {
+                val caption = EngineVoiceCatalog.resolveIrodoriCaption(
+                    params.selectedVoiceId,
+                    params.customVoicePrompt,
+                )
+                engine.setActiveVoiceAndStyle(params.selectedVoiceId, caption)
+            }
             is MockPcmTtsEngine -> {
                 if (params.selectedVoiceId.isNotBlank()) {
                     engine.setActiveVoice(params.selectedVoiceId)
@@ -443,6 +465,12 @@ class TtsForegroundService : Service() {
                 EngineVoiceCatalog.buildChibiVoices(engine.availableVoiceIds()).map { it.toVoiceInfo() }
             is IrodoriTtsOnnxEngine ->
                 EngineVoiceCatalog.IRODORI_CAPTION_VOICES.map { it.toVoiceInfo() }
+            is IrodoriCpuNativeEngine ->
+                EngineVoiceCatalog.IRODORI_CAPTION_VOICES.map { it.toVoiceInfo() }
+            is RemoteIrodoriServerEngine ->
+                engine.availableRemoteVoices().ifEmpty {
+                    EngineVoiceCatalog.IRODORI_CAPTION_VOICES.map { it.toVoiceInfo() }
+                }
             is MockPcmTtsEngine ->
                 EngineVoiceCatalog.MOCK_VOICES.map { it.toVoiceInfo() }
             else -> voiceStore.listVoiceInfos()
@@ -490,6 +518,12 @@ class TtsForegroundService : Service() {
                     is IrodoriTtsOnnxEngine -> {
                         engine.setActiveVoiceAndStyle(voiceId, styleInstruct)
                     }
+                    is IrodoriCpuNativeEngine -> {
+                        engine.setActiveVoiceAndStyle(voiceId, styleInstruct)
+                    }
+                    is RemoteIrodoriServerEngine -> {
+                        engine.setActiveVoiceAndStyle(voiceId, styleInstruct)
+                    }
                     is MockPcmTtsEngine -> {
                         engine.setActiveVoice(voiceId)
                     }
@@ -502,6 +536,8 @@ class TtsForegroundService : Service() {
                 }
                 val latestDiag = when (engine) {
                     is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                    is IrodoriCpuNativeEngine -> engine.runtimeDiagnostics
+                    is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                     is PhononTtsEngine -> engine.runtimeDiagnostics
                     is ChibiTtsEngine -> engine.runtimeDiagnostics

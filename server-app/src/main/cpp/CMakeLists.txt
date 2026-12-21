@@ -78,3 +78,38 @@ else()
         ${log-lib}
     )
 endif()
+
+option(LOCAL_TTS_ENABLE_IRODORI_CPU "Link against prebuilt nyosegawa/irodori-cpu libirodori.a for Irodori-TTS C++ GGUF" OFF)
+
+add_library(localtts_irodori_jni SHARED
+    irodori_cpu_jni.cpp
+)
+target_link_options(localtts_irodori_jni PRIVATE "-Wl,-z,max-page-size=16384")
+
+if(LOCAL_TTS_ENABLE_IRODORI_CPU)
+    set(IRODORI_CPU_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/irodori-cpu")
+    set(IRODORI_CPU_INCLUDE_DIR "${IRODORI_CPU_ROOT}/src")
+    set(IRODORI_CPU_LIB "${IRODORI_CPU_ROOT}/android-arm64/lib/${ANDROID_ABI}/libirodori.a")
+
+    if(NOT EXISTS "${IRODORI_CPU_INCLUDE_DIR}/synthesizer.h" OR NOT EXISTS "${IRODORI_CPU_LIB}")
+        message(FATAL_ERROR
+            "LOCAL_TTS_ENABLE_IRODORI_CPU=ON requires synthesizer.h in ${IRODORI_CPU_INCLUDE_DIR} "
+            "and libirodori.a at ${IRODORI_CPU_LIB}. Run server-app/scripts/build_irodori_cpu_android.ps1 (or .sh) first.")
+    endif()
+
+    target_compile_definitions(localtts_irodori_jni PRIVATE LOCAL_TTS_ENABLE_IRODORI_CPU=1)
+    target_include_directories(localtts_irodori_jni PRIVATE "${IRODORI_CPU_INCLUDE_DIR}")
+
+    add_library(irodori_cpu_core STATIC IMPORTED)
+    set_target_properties(irodori_cpu_core PROPERTIES IMPORTED_LOCATION "${IRODORI_CPU_LIB}")
+
+    target_link_libraries(localtts_irodori_jni PRIVATE
+        irodori_cpu_core
+        m
+        ${log-lib}
+    )
+else()
+    target_link_libraries(localtts_irodori_jni PRIVATE
+        ${log-lib}
+    )
+endif()

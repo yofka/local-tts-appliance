@@ -16,11 +16,13 @@ import com.wearai.localtts.protocol.TtsJson
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.protocol.VoicesResponse
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriStageProfile
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.serialization.Serializable
@@ -194,12 +196,18 @@ class TtsWebSocketServer(
                 val snap = telemetryProvider()
                 val diag = when (engine) {
                     is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                    is IrodoriCpuNativeEngine -> engine.runtimeDiagnostics
+                    is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                     is PhononTtsEngine -> engine.runtimeDiagnostics
                     is ChibiTtsEngine -> engine.runtimeDiagnostics
                     else -> ""
                 }
-                val profile = (engine as? IrodoriTtsOnnxEngine)?.lastStageProfile
+                val profile = when (engine) {
+                    is IrodoriTtsOnnxEngine -> engine.lastStageProfile
+                    is IrodoriCpuNativeEngine -> engine.lastStageProfile
+                    else -> null
+                }
                 call.respond(
                     DiagnosticsResponse(
                         status = if (engine.isReady) "ok" else "initializing",
