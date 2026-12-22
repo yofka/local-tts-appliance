@@ -15,9 +15,29 @@ enum class ChibiReaderMode(val id: String, val label: String) {
     }
 }
 
+enum class ChibiBackendMode(val id: String, val chipLabel: String, val summary: String) {
+    NATIVE_ARM64(
+        id = "native-arm64",
+        chipLabel = "ARM64 ネイティブ (超省メモリ)",
+        summary = "Rust JNI 直接実行・V8 なし (0 MB)・超高速起動",
+    ),
+    WASM_V8(
+        id = "wasm-v8",
+        chipLabel = "Wasm / V8 (従来互換)",
+        summary = "WebView V8 サンドボックス実行 (互換モード)",
+    ),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): ChibiBackendMode =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: NATIVE_ARM64
+    }
+}
+
 @Serializable
 data class ChibiConfig(
     val voiceId: String = DEFAULT_VOICE_ID,
+    val backendMode: ChibiBackendMode = ChibiBackendMode.NATIVE_ARM64,
     val speechSpeed: Float = 1.0f,
     val idleUnloadSec: Int = DEFAULT_IDLE_UNLOAD_SEC,
     val preferredTtsFileName: String = "",

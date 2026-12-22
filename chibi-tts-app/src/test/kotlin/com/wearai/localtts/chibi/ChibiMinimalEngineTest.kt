@@ -66,11 +66,48 @@ class ChibiMinimalEngineTest {
     }
 
     @Test
-    fun defaultConfigUsesAggressive15SecUnload() {
+    fun defaultConfigUsesNativeArm64AndAggressive15SecUnload() {
         val cfg = ChibiConfig()
+        assertEquals(ChibiBackendMode.NATIVE_ARM64, cfg.backendMode)
         assertEquals(15, cfg.idleUnloadSec)
         assertEquals("yamato", cfg.voiceId)
         assertEquals(96L * 1024L * 1024L, V8ChibiWasmBackend.V8_MAX_HEAP_BYTES)
+        assertEquals(ChibiBackendMode.WASM_V8, ChibiBackendMode.fromId("wasm-v8"))
+        assertEquals(ChibiBackendMode.NATIVE_ARM64, ChibiBackendMode.fromId("native-arm64"))
+        assertEquals(ChibiBackendMode.NATIVE_ARM64, ChibiBackendMode.fromId("unknown"))
+    }
+
+    @Test
+    fun kotlinFrontendMatchesSentenceSplitAndDevoiceRules() {
+        assertEquals("こんにちは。", ChibiFrontend.finished("こんにちは"))
+        assertEquals("元気ですか？", ChibiFrontend.finished("元気ですか？"))
+        assertEquals("「行こう！」", ChibiFrontend.finished("「行こう！」"))
+
+        val sentsInQuotes = ChibiFrontend.sentences(ChibiFrontend.finished("今日は１．５時間歩いた。「楽しかった！」また行こう"))
+        assertEquals(listOf("今日は１．５時間歩いた。", "「楽しかった！」また行こう。"), sentsInQuotes)
+
+        val sentsOutside = ChibiFrontend.sentences(ChibiFrontend.finished("楽しかった！また行こう"))
+        assertEquals(listOf("楽しかった！", "また行こう。"), sentsOutside)
+
+        val inventory = listOf("<pad>", "<bos>", "<eos>", "<sp>", "<unk>", "_", "?", "!", "d", "e", "s", "u", "U", "k", "i", "I", "t", "a")
+        val conv = ChibiFrontend.Layer1Converter(inventory)
+        // "desu" at utterance end -> 'u' devoiced to 'U'
+        val desu = conv.fromLayer1(
+            listOf("<bos>", "d", "e", "s", "u", "<eos>"),
+            listOf(0, 1, 1, 1, 1, 0),
+            pitchLevels = 4,
+        )
+        assertNotNull(desu)
+        assertEquals(listOf("<bos>", "d", "e", "s", "U", "<eos>"), desu!!.symbols)
+
+        // "kita" (k-i-t-a) with pitch 1 -> 'i' between voiceless k and t devoiced to 'I'
+        val kita = conv.fromLayer1(
+            listOf("<bos>", "k", "i", "t", "a", "<eos>"),
+            listOf(0, 1, 1, 2, 2, 0),
+            pitchLevels = 3,
+        )
+        assertNotNull(kita)
+        assertEquals(listOf("<bos>", "k", "I", "t", "a", "<eos>"), kita!!.symbols)
     }
 
     @Test

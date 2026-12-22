@@ -2,6 +2,8 @@ package com.wearai.localtts.chibi
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Debug
 import android.provider.Settings
@@ -39,6 +41,8 @@ class ChibiSettingsActivity : Activity() {
     private var testTts: TextToSpeech? = null
 
     private lateinit var preferredStatusView: TextView
+    private lateinit var backendChipSummaryView: TextView
+    private val backendChipButtons = LinkedHashMap<ChibiBackendMode, TextView>()
     private lateinit var modelStatusView: TextView
     private lateinit var downloadProgressBar: ProgressBar
     private lateinit var downloadCoreBtn: Button
@@ -95,8 +99,38 @@ class ChibiSettingsActivity : Activity() {
             },
         )
 
-        // 2. Models (~10 MB Apache-2.0) + Custom add-voice .gguf
-        col.addView(sectionHeader("2. モデルデータ (約10MB・オフライン動作)"))
+        // 2. Runtime Backend Chip Selector (Native ARM64 vs Wasm/V8)
+        col.addView(sectionHeader("2. 実行エンジン方式 (モデル選択チップ)"))
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        ChibiBackendMode.entries.forEachIndexed { idx, mode ->
+            val chip = TextView(this).apply {
+                text = mode.chipLabel
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    prefs.save(prefs.load().copy(backendMode = mode))
+                    requestServiceUnload()
+                    refreshStatus()
+                }
+            }
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx > 0) leftMargin = dp(8)
+            }
+            chipRow.addView(chip, lp)
+            backendChipButtons[mode] = chip
+        }
+        col.addView(chipRow)
+        backendChipSummaryView = bodyText("")
+        col.addView(backendChipSummaryView)
+
+        // 3. Models (~10 MB Apache-2.0) + Custom add-voice .gguf
+        col.addView(sectionHeader("3. モデルデータ (約10MB・オフライン動作)"))
         modelStatusView = bodyText("")
         col.addView(modelStatusView)
         downloadProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -114,8 +148,8 @@ class ChibiSettingsActivity : Activity() {
         modelFileGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         col.addView(modelFileGroup)
 
-        // 3. Voice & Speed & Idle Unload
-        col.addView(sectionHeader("3. 話者・省メモリ設定"))
+        // 4. Voice & Speed & Idle Unload
+        col.addView(sectionHeader("4. 話者・省メモリ設定"))
         col.addView(bodyText("話者 (24 kHz・カスタム声は初回読み上げ後に自動検出)"))
         voiceGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         col.addView(voiceGroup)
@@ -140,7 +174,7 @@ class ChibiSettingsActivity : Activity() {
         }
         col.addView(speedGroup)
 
-        col.addView(bodyText("無操作時の自動 V8 メモリ解放"))
+        col.addView(bodyText("無操作時の自動メモリ解放"))
         val idleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
         val idleChoices = listOf(10 to "10秒", 15 to "15秒(推奨)", 60 to "60秒", 0 to "常駐")
         idleChoices.forEach { (sec, label) ->
@@ -160,8 +194,8 @@ class ChibiSettingsActivity : Activity() {
         }
         col.addView(idleGroup)
 
-        // 4. Test speech & Memory
-        col.addView(sectionHeader("4. 動作確認・メモリ状態"))
+        // 5. Test speech & Memory
+        col.addView(sectionHeader("5. 動作確認・メモリ状態"))
         sampleInput = EditText(this).apply {
             setText("こんにちは。チビティーティーエス専用エンジンのテストです。")
         }
@@ -179,7 +213,7 @@ class ChibiSettingsActivity : Activity() {
         )
         btnRow.addView(
             Button(this).apply {
-                text = "V8 メモリを今すぐ解放"
+                text = "エンジンメモリを今すぐ解放"
                 setOnClickListener {
                     requestServiceUnload()
                     scope.launch {
@@ -227,6 +261,7 @@ class ChibiSettingsActivity : Activity() {
         }
 
         val cfg = prefs.load()
+        updateBackendChips(cfg.backendMode)
         val dirs = ChibiModelManager.candidateModelDirs(applicationContext)
         val resolved = ChibiModelManager.resolveModels(dirs, cfg.preferredTtsFileName)
         val ttsFiles = ChibiModelManager.listTtsModelFiles(dirs)
@@ -259,7 +294,32 @@ class ChibiSettingsActivity : Activity() {
                 append("未起動 (0 MB)")
             }
             append(" | 設定画面(:ui) PSS: ${"%.1f".format(uiPssMb)} MB")
-            append("\n設定: voice=${cfg.voiceId}, speed=${"%.1fx".format(cfg.speechSpeed)}, 自動解放=${if (cfg.idleUnloadSec == 0) "常駐" else "${cfg.idleUnloadSec}s"}")
+            append("\n設定: mode=${cfg.backendMode.id}, voice=${cfg.voiceId}, speed=${"%.1fx".format(cfg.speechSpeed)}, 自動解放=${if (cfg.idleUnloadSec == 0) "常駐" else "${cfg.idleUnloadSec}s"}")
+        }
+    }
+
+    private fun updateBackendChips(selected: ChibiBackendMode) {
+        val nativeOk = ChibiNativeBridge.isAvailable()
+        backendChipButtons.forEach { (mode, chip) ->
+            val isSelected = mode == selected
+            val bg = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                if (isSelected) {
+                    setColor(Color.parseColor("#1B6EF3"))
+                    setStroke(dp(1), Color.parseColor("#1B6EF3"))
+                } else {
+                    setColor(Color.parseColor("#22888888"))
+                    setStroke(dp(1), Color.parseColor("#66888888"))
+                }
+            }
+            chip.background = bg
+            chip.setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#CCCCCC"))
+        }
+        backendChipSummaryView.text = buildString {
+            append("選択中: ").append(selected.summary)
+            if (selected == ChibiBackendMode.NATIVE_ARM64 && !nativeOk) {
+                append("\n※ この端末 ABI ではネイティブ .so 非対応のため Wasm/V8 へ自動フォールバックします")
+            }
         }
     }
 

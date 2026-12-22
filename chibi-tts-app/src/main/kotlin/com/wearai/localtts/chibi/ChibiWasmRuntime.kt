@@ -245,11 +245,22 @@ class ChibiModelMissingException(message: String) : IllegalStateException(messag
  */
 class ChibiEngineHost(
     private val context: Context,
-    private val backend: ChibiRuntimeBackend = V8ChibiWasmBackend(context),
+    private val backendFactory: (ChibiBackendMode) -> ChibiRuntimeBackend = { mode ->
+        when (mode) {
+            ChibiBackendMode.NATIVE_ARM64 -> if (ChibiNativeBridge.isAvailable()) {
+                NativeChibiBackend()
+            } else {
+                V8ChibiWasmBackend(context)
+            }
+            ChibiBackendMode.WASM_V8 -> V8ChibiWasmBackend(context)
+        }
+    },
     private val prefs: ChibiPrefs = ChibiPrefs(context),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val synthMutex = Mutex()
+    private var activeBackend: ChibiRuntimeBackend? = null
+    private var loadedBackendMode: ChibiBackendMode? = null
     private var loadedTtsFilePath: String? = null
     private var idleUnloadJob: Job? = null
 
@@ -261,14 +272,14 @@ class ChibiEngineHost(
     var lastSynthSummary: String? = null
         private set
 
-    val isLoaded: Boolean get() = backend.isLoaded
+    val isLoaded: Boolean get() = activeBackend?.isLoaded == true
     val diagnostics: String
         get() = buildString {
-            append(backend.diagnostics)
+            append(activeBackend?.diagnostics ?: "待機中 (未ロード)")
             lastSynthSummary?.let { append("\n直近合成: ").append(it) }
             lastError?.let { append("\n直近エラー: ").append(it) }
         }
-    val availableVoices: List<String> get() = backend.availableVoices
+    val availableVoices: List<String> get() = activeBackend?.availableVoices ?: ChibiConfig.BUILTIN_VOICES
 
     fun recordError(t: Throwable) {
         lastError = "${t::class.simpleName}: ${t.message ?: "(no message)"}"
@@ -292,7 +303,7 @@ class ChibiEngineHost(
         try {
             synthMutex.withLock {
                 if (cancelFlag.get()) return
-                ensureLoaded(config.preferredTtsFileName)
+                val backend = ensureLoaded(config.backendMode, config.preferredTtsFileName)
                 if (cancelFlag.get()) return
 
                 val voices = backend.availableVoices.ifEmpty { ChibiConfig.BUILTIN_VOICES }
@@ -331,16 +342,29 @@ class ChibiEngineHost(
         scheduleIdleUnload(config.idleUnloadSec)
     }
 
-    private suspend fun ensureLoaded(preferredTtsFileName: String) {
+    private suspend fun ensureLoaded(
+        backendMode: ChibiBackendMode,
+        preferredTtsFileName: String,
+    ): ChibiRuntimeBackend {
         val models = ChibiModelManager.resolveModels(
             ChibiModelManager.candidateModelDirs(context),
             preferredTtsFileName,
         ) ?: throw ChibiModelMissingException("chibi-tts / chibi-yomi モデル (約10MB) が未配置です")
         val targetPath = models.ttsFile.absolutePath
-        if (backend.isLoaded && loadedTtsFilePath == targetPath) return
+        val existing = activeBackend
+        if (existing != null && existing.isLoaded && loadedBackendMode == backendMode && loadedTtsFilePath == targetPath) {
+            return existing
+        }
+        if (existing != null && loadedBackendMode != backendMode) {
+            runCatching { existing.close() }
+            activeBackend = null
+        }
+        val backend = activeBackend ?: backendFactory(backendMode).also { activeBackend = it }
         backend.initialize(models)
+        loadedBackendMode = backendMode
         loadedTtsFilePath = targetPath
         publishStatus()
+        return backend
     }
 
     private fun scheduleIdleUnload(idleSec: Int) {
@@ -349,7 +373,7 @@ class ChibiEngineHost(
         idleUnloadJob = scope.launch {
             delay(idleSec * 1_000L)
             synthMutex.withLock {
-                backend.close()
+                activeBackend?.close()
                 loadedTtsFilePath = null
                 publishStatus()
             }
@@ -360,7 +384,7 @@ class ChibiEngineHost(
         idleUnloadJob?.cancel()
         scope.launch {
             synthMutex.withLock {
-                backend.close()
+                activeBackend?.close()
                 loadedTtsFilePath = null
                 publishStatus()
             }
@@ -378,11 +402,13 @@ class ChibiEngineHost(
             val mem = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
             mem.totalPss / 1024.0
         }.getOrDefault(0.0)
+        val backend = activeBackend
         prefs.saveStatus(
             ChibiRuntimeStatus(
-                diagnostics = backend.diagnostics,
-                loaded = backend.isLoaded,
-                availableVoices = backend.availableVoices.ifEmpty { ChibiConfig.BUILTIN_VOICES },
+                diagnostics = backend?.diagnostics ?: "待機中 (未ロード)",
+                loaded = backend?.isLoaded == true,
+                availableVoices = backend?.availableVoices?.ifEmpty { ChibiConfig.BUILTIN_VOICES }
+                    ?: ChibiConfig.BUILTIN_VOICES,
                 servicePssMb = pssMb,
                 lastSynthSummary = lastSynthSummary,
                 lastError = lastError,
