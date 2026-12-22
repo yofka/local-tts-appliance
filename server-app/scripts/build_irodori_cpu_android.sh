@@ -33,6 +33,12 @@ if [[ ! -d "${SRC_DIR}/.git" ]]; then
     git clone --depth 1 https://github.com/nyosegawa/irodori-cpu.git "${SRC_DIR}"
 fi
 
+PERF_PATCH="${SCRIPT_DIR}/patches/irodori_cpu_android_perf.patch"
+if [[ -f "${PERF_PATCH}" ]] && git -C "${SRC_DIR}" apply --check "${PERF_PATCH}" 2>/dev/null; then
+    echo "Applying Android perf patch (resident cache + TextEncoder precision/fusion)..."
+    git -C "${SRC_DIR}" apply "${PERF_PATCH}"
+fi
+
 cmake -S "${SRC_DIR}" -B "${BUILD_DIR}" \
     -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="${NDK_DIR}/build/cmake/android.toolchain.cmake" \

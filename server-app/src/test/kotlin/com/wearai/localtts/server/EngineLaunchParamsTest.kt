@@ -226,7 +226,7 @@ class EngineLaunchParamsTest {
         val rec = EngineLaunchParams.recommendedForEngine(IrodoriCpuNativeEngine.ENGINE_ID)
         assertEquals(IrodoriCpuBenchmarkPresets.C1_FASTEST_8T_FAST24K, IrodoriCpuBenchmarkPresets.findMatching(rec))
         assertEquals(8, rec.cpuThreads)
-        assertEquals("int8", rec.irodoriCpuPrecision)
+        assertEquals("int8,text=bf16", rec.irodoriCpuPrecision)
         assertTrue(rec.preferDistilledDecoder)
         assertFalse(rec.irodoriCpuLowMemory)
 

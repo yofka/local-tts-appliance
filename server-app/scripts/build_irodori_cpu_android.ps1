@@ -15,6 +15,16 @@ if (-not (Test-Path (Join-Path $SrcDir "CMakeLists.txt"))) {
     if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
 }
 
+$PerfPatch = Join-Path $PSScriptRoot "patches\irodori_cpu_android_perf.patch"
+if (Test-Path $PerfPatch) {
+    git -C $SrcDir apply --check $PerfPatch 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "[irodori-cpu] Applying Android perf patch (resident cache + TextEncoder precision/fusion)..."
+        git -C $SrcDir apply $PerfPatch
+        if ($LASTEXITCODE -ne 0) { throw "git apply failed" }
+    }
+}
+
 # Locate Android SDK, NDK, CMake, Ninja
 $LocalProps = Join-Path $RepoRoot "local.properties"
 $SdkDir = $env:ANDROID_HOME

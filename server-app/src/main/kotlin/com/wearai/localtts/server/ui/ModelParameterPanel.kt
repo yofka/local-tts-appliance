@@ -229,7 +229,9 @@ private fun IrodoriCpuNativeParamsSection(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val precOptions = listOf(
-            "int8" to "INT8 (最速・既定)",
+            "int8,text=bf16" to "INT8 + Text BF16 (最速・推奨)",
+            "int8" to "INT8 (Text FP32)",
+            "int8,text=int8" to "INT8 + Text INT8",
             "int8,attention=bf16" to "INT8 + BF16 Attn",
             "bf16" to "BF16",
             "f32" to "FP32",

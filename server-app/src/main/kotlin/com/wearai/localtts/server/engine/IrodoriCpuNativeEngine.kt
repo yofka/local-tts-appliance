@@ -590,7 +590,7 @@ class IrodoriCpuNativeEngine(
 
     companion object {
         const val ENGINE_ID = "irodori-cpu-native"
-        const val DEFAULT_PRECISION = "int8"
+        const val DEFAULT_PRECISION = "int8,text=bf16"
         private const val DEFAULT_SESSION_SEED = 42L
         private const val DIGITAL_SILENCE_RMS_THRESHOLD = 1e-4
 

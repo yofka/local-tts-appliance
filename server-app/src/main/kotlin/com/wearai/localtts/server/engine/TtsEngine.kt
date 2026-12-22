@@ -52,7 +52,7 @@ data class EngineRuntimeConfig(
     val irodoriSubmodelOverrides: Map<String, String> = emptyMap(),
     val irodoriModelFileOverrides: Map<String, String> = emptyMap(),
     // irodori-cpu native C++ GGUF specific
-    val irodoriCpuPrecision: String = "int8",
+    val irodoriCpuPrecision: String = "int8,text=bf16",
     val irodoriCpuLowMemory: Boolean = false,
     // w-okada/irodori-tts-server remote engine specific
     val remoteIrodoriBaseUrl: String = "http://127.0.0.1:18889",
@@ -109,7 +109,7 @@ data class EngineLaunchParams(
     val irodoriSubmodelOverrides: Map<String, String> = emptyMap(),
     val irodoriModelFileOverrides: Map<String, String> = emptyMap(),
     // irodori-cpu native C++ GGUF
-    val irodoriCpuPrecision: String = "int8",
+    val irodoriCpuPrecision: String = "int8,text=bf16",
     val irodoriCpuLowMemory: Boolean = false,
     // w-okada/irodori-tts-server remote engine
     val remoteIrodoriBaseUrl: String = "http://127.0.0.1:18889",
@@ -171,7 +171,7 @@ data class EngineLaunchParams(
         irodoriDecoderOverride = irodoriDecoderOverride.trim(),
         irodoriSubmodelOverrides = irodoriSubmodelOverrides,
         irodoriModelFileOverrides = irodoriModelFileOverrides,
-        irodoriCpuPrecision = irodoriCpuPrecision.trim().ifEmpty { "int8" },
+        irodoriCpuPrecision = irodoriCpuPrecision.trim().ifEmpty { "int8,text=bf16" },
         irodoriCpuLowMemory = irodoriCpuLowMemory,
         remoteIrodoriBaseUrl = remoteIrodoriBaseUrl.trim().ifEmpty { "http://127.0.0.1:18889" },
         remoteIrodoriToken = remoteIrodoriToken.trim(),
@@ -222,7 +222,7 @@ data class EngineLaunchParams(
                 if (cpuThreads != 4) append("/T").append(cpuThreads)
             }
             IrodoriCpuNativeEngine.ENGINE_ID -> {
-                append("/").append(irodoriCpuPrecision.ifBlank { "int8" })
+                append("/").append(irodoriCpuPrecision.ifBlank { "int8,text=bf16" })
                 append(if (preferDistilledDecoder) "/fast24k" else "/48k")
                 if (irodoriCpuLowMemory) append("/lowmem")
                 append("/T").append(cpuThreads)
@@ -515,7 +515,7 @@ data class IrodoriCpuBenchmarkPreset(
         params.engineId == IrodoriCpuNativeEngine.ENGINE_ID &&
             params.backend == backend &&
             params.cpuThreads == cpuThreads &&
-            params.irodoriCpuPrecision.trim().ifEmpty { "int8" }.equals(irodoriCpuPrecision, ignoreCase = true) &&
+            params.irodoriCpuPrecision.trim().ifEmpty { "int8,text=bf16" }.equals(irodoriCpuPrecision, ignoreCase = true) &&
             params.preferDistilledDecoder == preferDistilledDecoder &&
             params.irodoriCpuLowMemory == irodoriCpuLowMemory
 }
@@ -525,11 +525,11 @@ object IrodoriCpuBenchmarkPresets {
         id = "c1_fastest_8t_fast24k",
         rank = 1,
         shortTitle = "1位 最速8T",
-        specLine = "int8/8T/24k",
-        metricsBadge = "239ms・0.07x",
-        summary = "総合最速・v5 PDD 2-step（短文239ms / 中文418ms・RTF 0.07・途切れ0）",
+        specLine = "i8+tBF16/8T/24k",
+        metricsBadge = "176ms・0.04x",
+        summary = "総合最速・品質劣化なし(sim 0.996)・短文176ms / 中文233ms / 長文439ms・途切れ0",
         cpuThreads = 8,
-        irodoriCpuPrecision = "int8",
+        irodoriCpuPrecision = "int8,text=bf16",
         preferDistilledDecoder = true,
         irodoriCpuLowMemory = false,
     )
@@ -538,11 +538,11 @@ object IrodoriCpuBenchmarkPresets {
         id = "c2_eco_6t_fast24k",
         rank = 2,
         shortTitle = "2位 省電力6T",
-        specLine = "int8/6T/24k",
-        metricsBadge = "246ms・0.08x",
-        summary = "発熱控えめ省電力（短文246ms / 中文553ms・RTF 0.08〜0.09・途切れ0）",
+        specLine = "i8+tBF16/6T/24k",
+        metricsBadge = "190ms・0.06x",
+        summary = "発熱控えめ省電力6スレッド・品質劣化なし(Text BF16 + キャプションキャッシュ)",
         cpuThreads = 6,
-        irodoriCpuPrecision = "int8",
+        irodoriCpuPrecision = "int8,text=bf16",
         preferDistilledDecoder = true,
         irodoriCpuLowMemory = false,
     )
@@ -551,11 +551,11 @@ object IrodoriCpuBenchmarkPresets {
         id = "c3_hq_8t_48k",
         rank = 3,
         shortTitle = "3位 高音質48k",
-        specLine = "int8/8T/48k",
-        metricsBadge = "321ms・0.14x",
-        summary = "内蔵48kHz逐次デコーダ高音質（短文321ms / 中文529ms・RTF 0.14・途切れ0）",
+        specLine = "i8+tBF16/8T/48k",
+        metricsBadge = "202ms・0.08x",
+        summary = "内蔵48kHz逐次デコーダ高音質（短文約200ms / 中文約300ms・RTF 0.08・途切れ0）",
         cpuThreads = 8,
-        irodoriCpuPrecision = "int8",
+        irodoriCpuPrecision = "int8,text=bf16",
         preferDistilledDecoder = false,
         irodoriCpuLowMemory = false,
     )

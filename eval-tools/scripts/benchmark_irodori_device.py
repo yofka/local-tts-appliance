@@ -1672,11 +1672,91 @@ def build_nextgen_configs() -> List[ConfigSpec]:
     ]
 
 
+def build_cpp_opt_configs() -> List[ConfigSpec]:
+    """
+    A502ZT head-to-head comparison for irodori-cpu optimizations #1 & #2:
+      - #1: Resident caption/style cache (styled_short -> styled_med -> styled_med2 hit!)
+      - #2: TextEncoder precision (`f32` baseline vs `bf16` vs `int8`) + QKV/FFN apply_group fusion
+    Reference acoustic baseline = `opt_cpp_int8_text_f32_8t` so `sim` measures exact Log-Mel parity!
+    """
+    seq = [
+        ("short", "cold1"),
+        ("short", "warm1"),
+        ("medium", "warm1"),
+        ("long", "warm1"),
+        ("styled_short", "warm1"),   # caption miss (first time)
+        ("styled_med", "warm1"),     # caption HIT! (same style_instruct!)
+        ("styled_short", "warm2"),   # caption HIT!
+        ("v5_tagged", "warm1"),
+    ]
+
+    def cpp(threads: int, precision: str, fast24k: bool = True) -> Dict[str, Any]:
+        return {
+            "engineId": "irodori-cpu-native",
+            "backend": "CPU",
+            "cpuThreads": threads,
+            "preferDistilledDecoder": fast24k,
+            "irodoriCpuPrecision": precision,
+            "irodoriCpuLowMemory": False,
+        }
+
+    return [
+        ConfigSpec(
+            config_id="opt_cpp_int8_text_f32_8t",
+            phase="cpp_opt",
+            division="A_quality_4step",
+            description="[#1 キャッシュ+融合のみ] int8 (Text FP32) / fast-24k / 8T",
+            launch_params=cpp(8, "int8"),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="opt_cpp_int8_text_bf16_8t",
+            phase="cpp_opt",
+            division="A_quality_4step",
+            description="[#1+#2a Text BF16] int8,text=bf16 / fast-24k / 8T",
+            launch_params=cpp(8, "int8,text=bf16"),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="opt_cpp_int8_text_int8_8t",
+            phase="cpp_opt",
+            division="A_quality_4step",
+            description="[#1+#2b Text INT8] int8,text=int8 / fast-24k / 8T",
+            launch_params=cpp(8, "int8,text=int8"),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="opt_cpp_int8_attn_bf16_text_bf16_8t",
+            phase="cpp_opt",
+            division="A_quality_4step",
+            description="[#1+#2c Attn+Text BF16] int8,attention=bf16,text=bf16 / fast-24k / 8T",
+            launch_params=cpp(8, "int8,attention=bf16,text=bf16"),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="opt_cpp_int8_text_int8_6t",
+            phase="cpp_opt",
+            division="A_quality_4step",
+            description="[#1+#2b 省電力6T] int8,text=int8 / fast-24k / 6T",
+            launch_params=cpp(6, "int8,text=int8"),
+            utterance_sequence=seq,
+        ),
+        ConfigSpec(
+            config_id="opt_cpp_int8_text_int8_8t_48k",
+            phase="cpp_opt",
+            division="A_quality_4step",
+            description="[#1+#2b 高音質48kHz] int8,text=int8 / 内蔵48kHz / 8T",
+            launch_params=cpp(8, "int8,text=int8", fast24k=False),
+            utterance_sequence=seq,
+        ),
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Automated real-device Irodori-TTS benchmark orchestrator")
     parser.add_argument("--device", default=None, help="ADB serial (optional if single device)")
     parser.add_argument("--port", type=int, default=8765, help="Local/remote TTS server port")
-    parser.add_argument("--phase", choices=["1", "2", "3", "4", "fullclock", "nextgen", "all"], default="all")
+    parser.add_argument("--phase", choices=["1", "2", "3", "4", "fullclock", "nextgen", "cpp_opt", "all"], default="all")
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--resume", type=Path, default=None, help="Existing results.json to append/resume")
     args = parser.parse_args()
@@ -1708,6 +1788,20 @@ def main() -> int:
     keep_screen_awake(args.device)
 
     try:
+        # C++ irodori-cpu #1+#2 optimization benchmark mode
+        if args.phase == "cpp_opt":
+            for spec in build_cpp_opt_configs():
+                if spec.config_id in done_cfg_ids:
+                    continue
+                save_ref = spec.config_id == "opt_cpp_int8_text_f32_8t"
+                recs = run_config(
+                    spec, args.device, args.port, out_dir, ref_mels,
+                    save_ref_if_missing=save_ref,
+                    keep_boost_per_utt=True,
+                )
+                records.extend(recs)
+                save_results_and_report(records, out_dir)
+
         # Next-gen head-to-head mode (C++ irodori-cpu v5-PDD-2step vs ORT ONNX v4.1-MF)
         if args.phase == "nextgen":
             for spec in build_nextgen_configs():
