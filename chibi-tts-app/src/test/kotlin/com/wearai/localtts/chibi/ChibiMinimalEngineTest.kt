@@ -29,6 +29,7 @@ class ChibiMinimalEngineTest {
     fun voiceNameEncodingAndSpeechRateMapping() {
         assertEquals("chibi-ja-yamato", ChibiSystemTtsService.encodeVoiceName("yamato"))
         assertEquals("mio", ChibiSystemTtsService.decodeVoiceName("chibi-ja-mio"))
+        assertEquals("my_custom_voice", ChibiSystemTtsService.decodeVoiceName("chibi-ja-my_custom_voice"))
         assertEquals("yamato", ChibiSystemTtsService.decodeVoiceName("yamato"))
         assertNull(ChibiSystemTtsService.decodeVoiceName("   "))
 
@@ -40,33 +41,43 @@ class ChibiMinimalEngineTest {
     }
 
     @Test
-    fun modelResolutionChecksRequiredReaderFiles() {
+    fun modelResolutionSupportsDefaultAndCustomAddVoiceGguf() {
         val dir = tempFolder.newFolder("chibi_models")
         File(dir, "chibi-tts-int4.gguf").writeBytes(ByteArray(32))
-        // Without yomi or mecari, neither mode is ready
-        assertNull(ChibiModelManager.resolveInDir(dir, ChibiReaderMode.CHIBI_YOMI))
-        assertNull(ChibiModelManager.resolveInDir(dir, ChibiReaderMode.MECARI))
+        // Without yomi, not ready
+        assertNull(ChibiModelManager.resolveInDir(dir))
 
         File(dir, "chibi-yomi-int4.gguf").writeBytes(ByteArray(32))
         File(dir, "words.tsv").writeText("test\tテスト\n")
-        val yomiModels = ChibiModelManager.resolveInDir(dir, ChibiReaderMode.CHIBI_YOMI)
-        assertNotNull(yomiModels)
-        assertEquals("chibi-tts-int4.gguf", yomiModels!!.ttsFile.name)
-        assertEquals("chibi-yomi-int4.gguf", yomiModels.yomiFile?.name)
-        assertEquals("words.tsv", yomiModels.wordsFile?.name)
-        assertNull(ChibiModelManager.resolveInDir(dir, ChibiReaderMode.MECARI))
+        val defaultModels = ChibiModelManager.resolveInDir(dir)
+        assertNotNull(defaultModels)
+        assertEquals("chibi-tts-int4.gguf", defaultModels!!.ttsFile.name)
+        assertEquals("chibi-yomi-int4.gguf", defaultModels.yomiFile.name)
+        assertEquals("words.tsv", defaultModels.wordsFile?.name)
 
-        File(dir, "mecari_prons_pitch.bin.xz").writeBytes(ByteArray(32))
-        val mecariModels = ChibiModelManager.resolveInDir(dir, ChibiReaderMode.MECARI)
-        assertNotNull(mecariModels)
-        assertEquals("mecari_prons_pitch.bin.xz", mecariModels!!.mecariFile?.name)
+        // Add custom chibi-tts add-voice model and select it explicitly
+        File(dir, "chibi-tts-custom-alice.gguf").writeBytes(ByteArray(64))
+        val listed = ChibiModelManager.listTtsModelFiles(listOf(dir)).map { it.name }
+        assertEquals(listOf("chibi-tts-custom-alice.gguf", "chibi-tts-int4.gguf"), listed)
+
+        val customModels = ChibiModelManager.resolveInDir(dir, "chibi-tts-custom-alice.gguf")
+        assertNotNull(customModels)
+        assertEquals("chibi-tts-custom-alice.gguf", customModels!!.ttsFile.name)
+    }
+
+    @Test
+    fun defaultConfigUsesAggressive15SecUnload() {
+        val cfg = ChibiConfig()
+        assertEquals(15, cfg.idleUnloadSec)
+        assertEquals("yamato", cfg.voiceId)
+        assertEquals(96L * 1024L * 1024L, V8ChibiWasmBackend.V8_MAX_HEAP_BYTES)
     }
 
     @Test
     fun voiceIdResolutionPrefersOverrideThenConfiguredThenFallback() {
-        val available = listOf("yamato", "mio")
-        assertEquals("mio", ChibiEngineHost.resolveVoiceId("mio", "yamato", available))
-        assertEquals("yamato", ChibiEngineHost.resolveVoiceId("unknown", "yamato", available))
+        val available = listOf("yamato", "mio", "alice")
+        assertEquals("alice", ChibiEngineHost.resolveVoiceId("alice", "yamato", available))
+        assertEquals("mio", ChibiEngineHost.resolveVoiceId("unknown", "mio", available))
         assertEquals("yamato", ChibiEngineHost.resolveVoiceId(null, "missing", available))
     }
 
@@ -75,9 +86,9 @@ class ChibiMinimalEngineTest {
         var calls = 0
         val fakeBackend = object : ChibiRuntimeBackend {
             override var isLoaded: Boolean = true
-            override val availableVoices: List<String> = listOf("yamato", "mio")
+            override val availableVoices: List<String> = listOf("yamato", "mio", "alice")
             override val diagnostics: String = "FakeChibi"
-            override suspend fun initialize(models: ChibiResolvedModels, readerMode: ChibiReaderMode) {
+            override suspend fun initialize(models: ChibiResolvedModels) {
                 isLoaded = true
             }
             override suspend fun splitSentences(text: String): List<String> = text.split("。").filter { it.isNotBlank() }
@@ -96,7 +107,7 @@ class ChibiMinimalEngineTest {
         val collected = mutableListOf<ByteArray>()
         for (s in sentences) {
             if (cancel.get()) break
-            val seg = fakeBackend.synthesizeSentence(s, "mio", 1.1f)
+            val seg = fakeBackend.synthesizeSentence(s, "alice", 1.1f)
             collected.add(seg.pcm16Le)
         }
         assertEquals(2, calls)

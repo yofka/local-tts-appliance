@@ -13,9 +13,8 @@ import java.net.URL
 
 data class ChibiResolvedModels(
     val ttsFile: File,
-    val yomiFile: File?,
+    val yomiFile: File,
     val wordsFile: File?,
-    val mecariFile: File?,
 )
 
 data class ChibiDownloadAsset(
@@ -52,12 +51,6 @@ object ChibiModelManager {
         ),
     )
 
-    val MECARI_ASSET = ChibiDownloadAsset(
-        url = "https://huggingface.co/simulacra-inc/mecari-web/resolve/41b8a8faf84375525da1f8103066c6da9a260897/models/mecari_prons_pitch.bin.xz",
-        localName = "mecari_prons_pitch.bin.xz",
-        expectedBytes = 25_312_888L,
-    )
-
     fun primaryModelDir(context: Context): File {
         val ext = context.getExternalFilesDir(null)?.let { File(it, "models") }
         val target = ext ?: File(context.filesDir, "models")
@@ -70,39 +63,64 @@ object ChibiModelManager {
         add(File(context.filesDir, "models"))
     }
 
-    fun resolveModels(modelDirs: List<File>, readerMode: ChibiReaderMode): ChibiResolvedModels? {
+    /**
+     * Lists all readable TTS `.gguf` files (standard `chibi-tts-int4.gguf` plus any custom
+     * `chibi-tts add-voice` `.gguf` weights placed in the models directory).
+     */
+    fun listTtsModelFiles(modelDirs: List<File>): List<File> {
+        val seen = LinkedHashMap<String, File>()
         for (dir in modelDirs) {
-            val found = resolveInDir(dir, readerMode)
+            if (!dir.isDirectory) continue
+            dir.listFiles()
+                ?.filter {
+                    it.isFile &&
+                        it.canRead() &&
+                        it.extension.equals("gguf", ignoreCase = true) &&
+                        !it.name.contains("yomi", ignoreCase = true)
+                }
+                ?.sortedBy { it.name.lowercase() }
+                ?.forEach { file -> seen.putIfAbsent(file.name, file) }
+        }
+        return seen.values.toList()
+    }
+
+    fun resolveModels(
+        modelDirs: List<File>,
+        preferredTtsFileName: String = "",
+    ): ChibiResolvedModels? {
+        for (dir in modelDirs) {
+            val found = resolveInDir(dir, preferredTtsFileName)
             if (found != null) return found
         }
         return null
     }
 
-    fun resolveInDir(dir: File, readerMode: ChibiReaderMode): ChibiResolvedModels? {
+    fun resolveInDir(
+        dir: File,
+        preferredTtsFileName: String = "",
+    ): ChibiResolvedModels? {
         if (!dir.isDirectory) return null
         val files = dir.listFiles()?.filter { it.isFile && it.canRead() }.orEmpty()
-        val tts = files.firstOrNull { it.name.equals("chibi-tts-int4.gguf", ignoreCase = true) }
-            ?: files.firstOrNull { it.name.equals("chibi-tts-int8.gguf", ignoreCase = true) }
-            ?: files.firstOrNull { it.extension.equals("gguf", ignoreCase = true) && !it.name.contains("yomi", ignoreCase = true) }
+        val ttsCandidates = files.filter {
+            it.extension.equals("gguf", ignoreCase = true) && !it.name.contains("yomi", ignoreCase = true)
+        }
+        val preferred = preferredTtsFileName.trim()
+        val tts = (if (preferred.isNotEmpty()) ttsCandidates.firstOrNull { it.name.equals(preferred, ignoreCase = true) } else null)
+            ?: ttsCandidates.firstOrNull { it.name.equals("chibi-tts-int4.gguf", ignoreCase = true) }
+            ?: ttsCandidates.firstOrNull { it.name.equals("chibi-tts-int8.gguf", ignoreCase = true) }
+            ?: ttsCandidates.firstOrNull()
             ?: return null
 
         val yomi = files.firstOrNull { it.name.equals("chibi-yomi-int4.gguf", ignoreCase = true) }
             ?: files.firstOrNull { it.name.equals("chibi-yomi-int8.gguf", ignoreCase = true) }
             ?: files.firstOrNull { it.extension.equals("gguf", ignoreCase = true) && it.name.contains("yomi", ignoreCase = true) }
+            ?: return null
         val words = files.firstOrNull { it.name.equals("words.tsv", ignoreCase = true) }
-        val mecari = files.firstOrNull { it.name.equals("mecari_prons_pitch.bin.xz", ignoreCase = true) }
-            ?: files.firstOrNull { it.name.endsWith(".bin.xz", ignoreCase = true) }
 
-        val ready = when (readerMode) {
-            ChibiReaderMode.CHIBI_YOMI -> yomi != null
-            ChibiReaderMode.MECARI -> mecari != null
-        }
-        if (!ready) return null
         return ChibiResolvedModels(
             ttsFile = tts,
             yomiFile = yomi,
             wordsFile = words,
-            mecariFile = mecari,
         )
     }
 
@@ -118,7 +136,7 @@ object ChibiModelManager {
         assets.forEachIndexed { idx, asset ->
             if (!currentCoroutineContext().isActive) throw CancellationException("Cancelled")
             val dest = File(targetDir, asset.localName)
-            if (dest.isFile && asset.expectedBytes > 0L && dest.length() == asset.expectedBytes) {
+            if (dest.isFile && dest.canRead() && asset.expectedBytes > 0L && dest.length() == asset.expectedBytes) {
                 doneSoFar += dest.length()
                 onProgress(ChibiDownloadProgress(asset.localName, idx + 1, assets.size, doneSoFar, totalBytes))
                 return@forEachIndexed
@@ -163,7 +181,7 @@ object ChibiModelManager {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "ChibiTtsMinimalEngine/0.1")
+                setRequestProperty("User-Agent", "ChibiTtsMinimalEngine/0.2")
             }
             try {
                 val code = conn.responseCode

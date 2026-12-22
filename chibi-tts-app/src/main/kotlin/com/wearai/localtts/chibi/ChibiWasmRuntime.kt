@@ -2,6 +2,7 @@ package com.wearai.localtts.chibi
 
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.os.Debug
 import androidx.javascriptengine.IsolateStartupParameters
 import androidx.javascriptengine.JavaScriptIsolate
 import androidx.javascriptengine.JavaScriptSandbox
@@ -19,7 +20,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ExecutionException
@@ -40,7 +40,7 @@ interface ChibiRuntimeBackend {
     val availableVoices: List<String>
     val diagnostics: String
 
-    suspend fun initialize(models: ChibiResolvedModels, readerMode: ChibiReaderMode)
+    suspend fun initialize(models: ChibiResolvedModels)
     suspend fun splitSentences(text: String): List<String>
     suspend fun synthesizeSentence(sentence: String, voiceId: String, speed: Float): ChibiAudioSegment
     suspend fun close()
@@ -85,12 +85,12 @@ class V8ChibiWasmBackend(
     override val availableVoices: List<String> get() = _voices
 
     @Volatile
-    private var _diagnostics: String = "未ロード (待機中)"
+    private var _diagnostics: String = "待機中 (V8解放済み)"
     override val diagnostics: String get() = _diagnostics
 
     override val isLoaded: Boolean get() = isolate != null && sandbox != null
 
-    override suspend fun initialize(models: ChibiResolvedModels, readerMode: ChibiReaderMode) = withContext(Dispatchers.IO) {
+    override suspend fun initialize(models: ChibiResolvedModels) = withContext(Dispatchers.IO) {
         mutex.withLock {
             closeInternal()
             if (!JavaScriptSandbox.isSupported()) {
@@ -107,15 +107,11 @@ class V8ChibiWasmBackend(
 
                 val params = IsolateStartupParameters().apply {
                     if (sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
-                        val maxHeap = if (readerMode == ChibiReaderMode.MECARI) {
-                            512L * 1024L * 1024L
-                        } else {
-                            256L * 1024L * 1024L
-                        }
-                        setMaxHeapSizeBytes(maxHeap)
+                        // chibi-tts + chibi-yomi Wasm linear memory is ~14 MB; cap V8 heap tightly at 96 MB.
+                        setMaxHeapSizeBytes(V8_MAX_HEAP_BYTES)
                     }
                     if (sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) {
-                        setMaxEvaluationReturnSizeBytes(32 * 1024 * 1024)
+                        setMaxEvaluationReturnSizeBytes(24 * 1024 * 1024)
                     }
                 }
                 val iso = sb.createIsolate(params)
@@ -133,40 +129,23 @@ class V8ChibiWasmBackend(
                     iso.evaluateJavaScriptAsync("__chibiInitTts('tts_wasm', 'tts_model')").awaitSuspend(),
                 )
 
-                val readerInit = when (readerMode) {
-                    ChibiReaderMode.CHIBI_YOMI -> {
-                        val yomiFile = requireNotNull(models.yomiFile) { "chibi-yomi モデルが見つかりません" }
-                        iso.evaluateJavaScriptAsync(readAssetText("chibi/chibi_yomi.js")).awaitSuspend()
-                        val yomiWasm = if (relaxedSimd) "chibi/chibi_yomi_relaxed.wasm" else "chibi/chibi_yomi_simd.wasm"
-                        provideRequiredData(iso, "yomi_wasm", readAssetBytes(yomiWasm))
-                        provideRequiredData(iso, "yomi_model", yomiFile.readBytes())
-                        val wordsKey = if (models.wordsFile != null && models.wordsFile.isFile) {
-                            provideRequiredData(iso, "yomi_words", models.wordsFile.readBytes())
-                            "'yomi_words'"
-                        } else {
-                            "''"
-                        }
-                        json.decodeFromString<JsReaderInitResp>(
-                            iso.evaluateJavaScriptAsync("__chibiInitYomi('yomi_wasm', 'yomi_model', $wordsKey)").awaitSuspend(),
-                        )
-                    }
-
-                    ChibiReaderMode.MECARI -> {
-                        val mecariFile = requireNotNull(models.mecariFile) { "Mecari モデルが見つかりません" }
-                        iso.evaluateJavaScriptAsync(readAssetText("chibi/layer1.js")).awaitSuspend()
-                        iso.evaluateJavaScriptAsync(readAssetText("chibi/mecari_wasm_wrapper.js")).awaitSuspend()
-                        provideRequiredData(iso, "mecari_wasm", readAssetBytes("chibi/mecari_wasm_wrapper.wasm"))
-                        val keys = provideFileInChunks(iso, "mecari_model", mecariFile, CHUNK_BYTES)
-                        val keysJson = json.encodeToString(keys)
-                        json.decodeFromString<JsReaderInitResp>(
-                            iso.evaluateJavaScriptAsync("__chibiInitMecari('mecari_wasm', ${json.encodeToString(keysJson)})").awaitSuspend(),
-                        )
-                    }
+                iso.evaluateJavaScriptAsync(readAssetText("chibi/chibi_yomi.js")).awaitSuspend()
+                val yomiWasm = if (relaxedSimd) "chibi/chibi_yomi_relaxed.wasm" else "chibi/chibi_yomi_simd.wasm"
+                provideRequiredData(iso, "yomi_wasm", readAssetBytes(yomiWasm))
+                provideRequiredData(iso, "yomi_model", models.yomiFile.readBytes())
+                val wordsKey = if (models.wordsFile != null && models.wordsFile.isFile && models.wordsFile.canRead()) {
+                    provideRequiredData(iso, "yomi_words", models.wordsFile.readBytes())
+                    "'yomi_words'"
+                } else {
+                    "''"
                 }
+                val readerInit = json.decodeFromString<JsReaderInitResp>(
+                    iso.evaluateJavaScriptAsync("__chibiInitYomi('yomi_wasm', 'yomi_model', $wordsKey)").awaitSuspend(),
+                )
 
                 _voices = ttsInit.voices.ifEmpty { ChibiConfig.BUILTIN_VOICES }
                 val simdTag = if (relaxedSimd) "relaxed-simd" else "simd"
-                _diagnostics = "稼働中 ($simdTag) | ${readerMode.id} | Wasm=${"%.1f".format(ttsInit.wasmMemoryMb + readerInit.wasmMemoryMb)}MB"
+                _diagnostics = "稼働中 (V8/$simdTag) | ${models.ttsFile.name} | Wasm=${"%.1f".format(ttsInit.wasmMemoryMb + readerInit.wasmMemoryMb)}MB"
             } catch (t: Throwable) {
                 closeInternal()
                 _diagnostics = "初期化エラー: ${t::class.simpleName}: ${t.message}"
@@ -227,28 +206,6 @@ class V8ChibiWasmBackend(
         }
     }
 
-    private fun provideFileInChunks(iso: JavaScriptIsolate, prefix: String, file: File, chunkSize: Int): List<String> {
-        val keys = ArrayList<String>()
-        val buf = ByteArray(chunkSize)
-        var idx = 0
-        file.inputStream().buffered().use { input ->
-            while (true) {
-                var filled = 0
-                while (filled < chunkSize) {
-                    val n = input.read(buf, filled, chunkSize - filled)
-                    if (n <= 0) break
-                    filled += n
-                }
-                if (filled <= 0) break
-                val key = "${prefix}_$idx"
-                provideRequiredData(iso, key, if (filled == chunkSize) buf.copyOf() else buf.copyOf(filled))
-                keys.add(key)
-                idx++
-            }
-        }
-        return keys
-    }
-
     private fun readAssetText(path: String): String =
         context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
 
@@ -256,7 +213,7 @@ class V8ChibiWasmBackend(
         context.assets.open(path).use { it.readBytes() }
 
     companion object {
-        private const val CHUNK_BYTES = 4 * 1024 * 1024
+        internal const val V8_MAX_HEAP_BYTES = 96L * 1024L * 1024L
         private val DIRECT_EXECUTOR = Executor { it.run() }
 
         private suspend fun <T> ListenableFuture<T>.awaitSuspend(): T =
@@ -281,18 +238,19 @@ class V8ChibiWasmBackend(
 class ChibiModelMissingException(message: String) : IllegalStateException(message)
 
 /**
- * Process-wide host managing the single lightweight Chibi-TTS Wasm runtime with:
+ * Service-process host managing the lightweight Chibi-TTS runtime with:
  *  - Lazy on-demand loading (0 MB V8 footprint until first speech request)
- *  - Automatic idle unload (closes V8 sandbox after [ChibiConfig.idleUnloadSec] seconds)
- *  - Immediate memory release on [onTrimMemory]
+ *  - Aggressive idle auto-unload (15 s default) + immediate release on [onTrimMemory]
+ *  - Automatic custom `.gguf` voice discovery (`chibi-tts add-voice`) published to `:ui` via [ChibiPrefs]
  */
 class ChibiEngineHost(
     private val context: Context,
     private val backend: ChibiRuntimeBackend = V8ChibiWasmBackend(context),
+    private val prefs: ChibiPrefs = ChibiPrefs(context),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val synthMutex = Mutex()
-    private var loadedReaderMode: ChibiReaderMode? = null
+    private var loadedTtsFilePath: String? = null
     private var idleUnloadJob: Job? = null
 
     @Volatile
@@ -314,6 +272,7 @@ class ChibiEngineHost(
 
     fun recordError(t: Throwable) {
         lastError = "${t::class.simpleName}: ${t.message ?: "(no message)"}"
+        publishStatus()
     }
 
     suspend fun synthesize(
@@ -326,7 +285,6 @@ class ChibiEngineHost(
     ) {
         idleUnloadJob?.cancel()
         lastError = null
-        val t0 = System.nanoTime()
         var totalPcmBytes = 0
         var totalReaderMs = 0.0
         var totalTtsMs = 0.0
@@ -334,7 +292,7 @@ class ChibiEngineHost(
         try {
             synthMutex.withLock {
                 if (cancelFlag.get()) return
-                ensureLoaded(config.readerMode)
+                ensureLoaded(config.preferredTtsFileName)
                 if (cancelFlag.get()) return
 
                 val voices = backend.availableVoices.ifEmpty { ChibiConfig.BUILTIN_VOICES }
@@ -361,9 +319,11 @@ class ChibiEngineHost(
                     }
                 }
             }
-            val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+            val inferMs = totalReaderMs + totalTtsMs
             val audioSec = totalPcmBytes / (2.0 * sampleRate.coerceAtLeast(1))
-            lastSynthSummary = "${elapsedMs}ms (reader=${"%.0f".format(totalReaderMs)}ms, tts=${"%.0f".format(totalTtsMs)}ms, audio=${"%.2f".format(audioSec)}s)"
+            val rtf = if (audioSec > 0.001) (inferMs / 1000.0) / audioSec else 0.0
+            lastSynthSummary = "推論 ${"%.0f".format(inferMs)}ms (reader=${"%.0f".format(totalReaderMs)}ms, tts=${"%.0f".format(totalTtsMs)}ms) / 音声 ${"%.2f".format(audioSec)}s (RTF=${"%.3f".format(rtf)})"
+            publishStatus()
         } catch (t: Throwable) {
             recordError(t)
             throw t
@@ -371,20 +331,16 @@ class ChibiEngineHost(
         scheduleIdleUnload(config.idleUnloadSec)
     }
 
-    private suspend fun ensureLoaded(requestedMode: ChibiReaderMode) {
-        val dirs = ChibiModelManager.candidateModelDirs(context)
-        val fallbackMode = if (requestedMode == ChibiReaderMode.MECARI) ChibiReaderMode.CHIBI_YOMI else ChibiReaderMode.MECARI
-        val directModels = ChibiModelManager.resolveModels(dirs, requestedMode)
-        val (effectiveMode, models) = if (directModels != null) {
-            requestedMode to directModels
-        } else {
-            val fbModels = ChibiModelManager.resolveModels(dirs, fallbackMode)
-                ?: throw ChibiModelMissingException("chibi-tts モデルが未配置です (${requestedMode.id})")
-            fallbackMode to fbModels
-        }
-        if (backend.isLoaded && loadedReaderMode == effectiveMode) return
-        backend.initialize(models, effectiveMode)
-        loadedReaderMode = effectiveMode
+    private suspend fun ensureLoaded(preferredTtsFileName: String) {
+        val models = ChibiModelManager.resolveModels(
+            ChibiModelManager.candidateModelDirs(context),
+            preferredTtsFileName,
+        ) ?: throw ChibiModelMissingException("chibi-tts / chibi-yomi モデル (約10MB) が未配置です")
+        val targetPath = models.ttsFile.absolutePath
+        if (backend.isLoaded && loadedTtsFilePath == targetPath) return
+        backend.initialize(models)
+        loadedTtsFilePath = targetPath
+        publishStatus()
     }
 
     private fun scheduleIdleUnload(idleSec: Int) {
@@ -394,7 +350,8 @@ class ChibiEngineHost(
             delay(idleSec * 1_000L)
             synthMutex.withLock {
                 backend.close()
-                loadedReaderMode = null
+                loadedTtsFilePath = null
+                publishStatus()
             }
         }
     }
@@ -404,7 +361,8 @@ class ChibiEngineHost(
         scope.launch {
             synthMutex.withLock {
                 backend.close()
-                loadedReaderMode = null
+                loadedTtsFilePath = null
+                publishStatus()
             }
         }
     }
@@ -413,6 +371,24 @@ class ChibiEngineHost(
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             unloadNowAsync()
         }
+    }
+
+    fun publishStatus() {
+        val pssMb = runCatching {
+            val mem = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+            mem.totalPss / 1024.0
+        }.getOrDefault(0.0)
+        prefs.saveStatus(
+            ChibiRuntimeStatus(
+                diagnostics = backend.diagnostics,
+                loaded = backend.isLoaded,
+                availableVoices = backend.availableVoices.ifEmpty { ChibiConfig.BUILTIN_VOICES },
+                servicePssMb = pssMb,
+                lastSynthSummary = lastSynthSummary,
+                lastError = lastError,
+                updatedAtMs = System.currentTimeMillis(),
+            ),
+        )
     }
 
     companion object {

@@ -1,5 +1,6 @@
 package com.wearai.localtts.chibi
 
+import android.content.Intent
 import android.media.AudioFormat
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
@@ -13,11 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
 /**
- * Ultra-minimal Android system [TextToSpeechService] dedicated exclusively to `chibi-tts`
- * (3.1 MB int4 TTS + 6.8 MB `chibi-yomi` or optional 25 MB Google Mecari).
- *
- * Designed to appear as its own lightweight Preferred Engine in Android Settings without
- * pulling in ONNX Runtime, QNN NPU libraries, Ktor HTTP server, or Jetpack Compose.
+ * Ultra-minimal Android system [TextToSpeechService] dedicated exclusively to `chibi-tts` + `chibi-yomi`.
+ * Runs in the lean default process (`com.wearai.localtts.chibi`), isolated from the `:ui` settings process.
  */
 class ChibiSystemTtsService : TextToSpeechService() {
 
@@ -45,8 +43,17 @@ class ChibiSystemTtsService : TextToSpeechService() {
     override fun onCreate() {
         // TextToSpeechService.onCreate() synchronously invokes onLoadLanguage(); initialize first.
         prefs()
-        host()
+        host().publishStatus()
         super.onCreate()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_UNLOAD_NOW) {
+            host().unloadNowAsync()
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onDestroy() {
@@ -58,6 +65,12 @@ class ChibiSystemTtsService : TextToSpeechService() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         hostOrNull?.onTrimMemory(level)
+    }
+
+    private fun discoveredVoices(): List<String> {
+        val live = hostOrNull?.availableVoices
+        if (!live.isNullOrEmpty()) return live
+        return prefs().loadStatus().availableVoices.ifEmpty { ChibiConfig.BUILTIN_VOICES }
     }
 
     override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int =
@@ -77,10 +90,8 @@ class ChibiSystemTtsService : TextToSpeechService() {
         return rc
     }
 
-    override fun onGetVoices(): List<Voice> {
-        val voices = hostOrNull?.availableVoices?.ifEmpty { ChibiConfig.BUILTIN_VOICES }
-            ?: ChibiConfig.BUILTIN_VOICES
-        return voices.map { id ->
+    override fun onGetVoices(): List<Voice> =
+        discoveredVoices().map { id ->
             Voice(
                 encodeVoiceName(id),
                 Locale.JAPAN,
@@ -90,16 +101,13 @@ class ChibiSystemTtsService : TextToSpeechService() {
                 emptySet(),
             )
         }
-    }
 
     override fun onGetDefaultVoiceNameFor(lang: String?, country: String?, variant: String?): String =
         encodeVoiceName(prefs().load().voiceId)
 
     override fun onIsValidVoiceName(voiceName: String?): Int {
         val id = decodeVoiceName(voiceName) ?: return TextToSpeech.ERROR
-        val voices = hostOrNull?.availableVoices?.ifEmpty { ChibiConfig.BUILTIN_VOICES }
-            ?: ChibiConfig.BUILTIN_VOICES
-        return if (id in voices) TextToSpeech.SUCCESS else TextToSpeech.ERROR
+        return if (id in discoveredVoices()) TextToSpeech.SUCCESS else TextToSpeech.ERROR
     }
 
     override fun onLoadVoice(voiceName: String?): Int {
@@ -197,6 +205,7 @@ class ChibiSystemTtsService : TextToSpeechService() {
 
     companion object {
         const val DEFAULT_SAMPLE_RATE = 24_000
+        const val ACTION_UNLOAD_NOW = "com.wearai.localtts.chibi.ACTION_UNLOAD_NOW"
         private const val VOICE_PREFIX = "chibi-ja-"
 
         fun encodeVoiceName(voiceId: String): String = "$VOICE_PREFIX${voiceId.trim().lowercase(Locale.ROOT)}"

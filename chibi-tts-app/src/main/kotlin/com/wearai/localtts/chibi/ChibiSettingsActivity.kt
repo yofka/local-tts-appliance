@@ -7,9 +7,9 @@ import android.os.Debug
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -23,28 +23,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * Ultra-lightweight pure-Android-View settings & setup screen (zero Jetpack Compose overhead).
- * Serves as both the launcher setup activity and Android TTS Settings' `settingsActivity`.
+ * Pure Android Views settings & setup screen running in isolated `:ui` process so UI/Graphics
+ * memory never inflates the resident [ChibiSystemTtsService] background process.
  */
 class ChibiSettingsActivity : Activity() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var prefs: ChibiPrefs
     private var downloadJob: Job? = null
     private var testTts: TextToSpeech? = null
 
     private lateinit var preferredStatusView: TextView
     private lateinit var modelStatusView: TextView
-    private lateinit var runtimeStatusView: TextView
     private lateinit var downloadProgressBar: ProgressBar
     private lateinit var downloadCoreBtn: Button
-    private lateinit var downloadMecariBtn: Button
+    private lateinit var modelFileGroup: RadioGroup
+    private lateinit var voiceGroup: RadioGroup
+    private lateinit var runtimeStatusView: TextView
     private lateinit var sampleInput: EditText
+
+    private var renderedModelFiles: List<String> = emptyList()
+    private var renderedVoices: List<String> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,24 +70,21 @@ class ChibiSettingsActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun dp(v: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun buildContentView(): View {
         val cfg = prefs.load()
-        val root = ScrollView(this).apply {
-            isFillViewport = true
-        }
+        val root = ScrollView(this)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(24))
+            setPadding(dp(16), dp(20), dp(16), dp(28))
         }
-        root.addView(col)
+        root.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         col.addView(titleText("Chibi-TTS 超軽量オフライン音声エンジン"))
-        col.addView(bodyText("Android の「テキスト読み上げの優先エンジン」専用モジュールです（ONNX/Compose/HTTP サーバー非搭載）。"))
+        col.addView(bodyText("chibi-yomi 専業・UI/:ui プロセス分離・ONNX/Compose/Mecari 非搭載の最小システム TTS です。"))
 
-        // 1. Preferred Engine status
+        // 1. System Preferred Engine
         col.addView(sectionHeader("1. Android 優先エンジン設定"))
         preferredStatusView = bodyText("")
         col.addView(preferredStatusView)
@@ -94,8 +95,8 @@ class ChibiSettingsActivity : Activity() {
             },
         )
 
-        // 2. Models
-        col.addView(sectionHeader("2. モデルデータ (Apache-2.0・オフライン動作)"))
+        // 2. Models (~10 MB Apache-2.0) + Custom add-voice .gguf
+        col.addView(sectionHeader("2. モデルデータ (約10MB・オフライン動作)"))
         modelStatusView = bodyText("")
         col.addView(modelStatusView)
         downloadProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -108,44 +109,18 @@ class ChibiSettingsActivity : Activity() {
             setOnClickListener { startDownload(ChibiModelManager.CORE_YOMI_BUNDLE) }
         }
         col.addView(downloadCoreBtn)
-        downloadMecariBtn = Button(this).apply {
-            text = "任意: Google Mecari 辞書を追加ダウンロード (約25MB)"
-            setOnClickListener { startDownload(listOf(ChibiModelManager.MECARI_ASSET)) }
-        }
-        col.addView(downloadMecariBtn)
 
-        // 3. Voice & Reader & Speed & Idle Unload
-        col.addView(sectionHeader("3. 話者・読みフロントエンド・省メモリ設定"))
-        col.addView(bodyText("話者 (24 kHz)"))
-        val voiceGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val yamatoRb = RadioButton(this).apply { id = View.generateViewId(); text = "Yamato (男性)" }
-        val mioRb = RadioButton(this).apply { id = View.generateViewId(); text = "Mio (女性)" }
-        voiceGroup.addView(yamatoRb)
-        voiceGroup.addView(mioRb)
-        voiceGroup.check(if (cfg.voiceId == "mio") mioRb.id else yamatoRb.id)
-        voiceGroup.setOnCheckedChangeListener { _, checkedId ->
-            val v = if (checkedId == mioRb.id) "mio" else "yamato"
-            prefs.save(prefs.load().copy(voiceId = v))
-            refreshStatus()
-        }
+        col.addView(bodyText("使用する TTS モデル (.gguf / chibi-tts add-voice 追加モデル対応)"))
+        modelFileGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        col.addView(modelFileGroup)
+
+        // 3. Voice & Speed & Idle Unload
+        col.addView(sectionHeader("3. 話者・省メモリ設定"))
+        col.addView(bodyText("話者 (24 kHz・カスタム声は初回読み上げ後に自動検出)"))
+        voiceGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         col.addView(voiceGroup)
 
-        col.addView(bodyText("読み解析"))
-        val readerGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        val yomiRb = RadioButton(this).apply { id = View.generateViewId(); text = ChibiReaderMode.CHIBI_YOMI.label }
-        val mecariRb = RadioButton(this).apply { id = View.generateViewId(); text = ChibiReaderMode.MECARI.label }
-        readerGroup.addView(yomiRb)
-        readerGroup.addView(mecariRb)
-        readerGroup.check(if (cfg.readerMode == ChibiReaderMode.MECARI) mecariRb.id else yomiRb.id)
-        readerGroup.setOnCheckedChangeListener { _, checkedId ->
-            val m = if (checkedId == mecariRb.id) ChibiReaderMode.MECARI else ChibiReaderMode.CHIBI_YOMI
-            prefs.save(prefs.load().copy(readerMode = m))
-            refreshStatus()
-        }
-        col.addView(readerGroup)
-
         col.addView(bodyText("標準話速"))
-        val speedRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val speedGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
         val speeds = listOf(0.8f to "0.8x", 1.0f to "1.0x", 1.2f to "1.2x", 1.4f to "1.4x")
         speeds.forEach { (spd, label) ->
@@ -163,13 +138,12 @@ class ChibiSettingsActivity : Activity() {
             prefs.save(prefs.load().copy(speechSpeed = spd))
             refreshStatus()
         }
-        speedRow.addView(speedGroup)
-        col.addView(speedRow)
+        col.addView(speedGroup)
 
         col.addView(bodyText("無操作時の自動 V8 メモリ解放"))
         val idleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val idleOptions = listOf(30 to "30秒", 60 to "60秒(推奨)", 180 to "3分", 0 to "常駐")
-        idleOptions.forEach { (sec, label) ->
+        val idleChoices = listOf(10 to "10秒", 15 to "15秒(推奨)", 60 to "60秒", 0 to "常駐")
+        idleChoices.forEach { (sec, label) ->
             val rb = RadioButton(this).apply {
                 id = View.generateViewId()
                 text = label
@@ -180,7 +154,7 @@ class ChibiSettingsActivity : Activity() {
         }
         idleGroup.setOnCheckedChangeListener { group, checkedId ->
             val rb = group.findViewById<RadioButton>(checkedId)
-            val sec = (rb?.tag as? Int) ?: 60
+            val sec = (rb?.tag as? Int) ?: ChibiConfig.DEFAULT_IDLE_UNLOAD_SEC
             prefs.save(prefs.load().copy(idleUnloadSec = sec))
             refreshStatus()
         }
@@ -207,9 +181,9 @@ class ChibiSettingsActivity : Activity() {
             Button(this).apply {
                 text = "V8 メモリを今すぐ解放"
                 setOnClickListener {
-                    ChibiEngineHost.getInstance(applicationContext).unloadNowAsync()
+                    requestServiceUnload()
                     scope.launch {
-                        kotlinx.coroutines.delay(250)
+                        delay(350)
                         refreshStatus()
                     }
                 }
@@ -252,28 +226,131 @@ class ChibiSettingsActivity : Activity() {
             "状態: 未設定（現在の優先エンジン: ${currentDefault.ifBlank { "不明" }}）\n下のボタンから「Chibi-TTS (超軽量オフライン)」を選択してください。"
         }
 
+        val cfg = prefs.load()
         val dirs = ChibiModelManager.candidateModelDirs(applicationContext)
-        val yomiReady = ChibiModelManager.resolveModels(dirs, ChibiReaderMode.CHIBI_YOMI) != null
-        val mecariReady = ChibiModelManager.resolveModels(dirs, ChibiReaderMode.MECARI) != null
+        val resolved = ChibiModelManager.resolveModels(dirs, cfg.preferredTtsFileName)
+        val ttsFiles = ChibiModelManager.listTtsModelFiles(dirs)
         val dirPath = ChibiModelManager.primaryModelDir(applicationContext).absolutePath
         modelStatusView.text = buildString {
-            append("chibi-yomi (10MB): ").append(if (yomiReady) "✅ 配置済み" else "❌ 未配置")
-            append("\nGoogle Mecari (25MB): ").append(if (mecariReady) "✅ 配置済み" else "未配置 (任意)")
+            append("chibi-tts + chibi-yomi (10MB): ").append(if (resolved != null) "✅ 配置済み (${resolved.ttsFile.name})" else "❌ 未配置")
             append("\n配置先: ").append(dirPath)
+            append("\n※ chibi-tts add-voice で作った .gguf を上記フォルダに置くと選択できます")
         }
 
-        val mem = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
-        val pssMb = mem.totalPss / 1024.0
-        val host = ChibiEngineHost.getInstance(applicationContext)
-        val cfg = prefs.load()
-        runtimeStatusView.text = "エンジン状態: ${host.diagnostics}\n" +
-            "アプリ本体 PSS: ${"%.1f".format(pssMb)} MB | 設定: voice=${cfg.voiceId}, reader=${cfg.readerMode.id}, speed=${"%.1fx".format(cfg.speechSpeed)}, 自動解放=${cfg.idleUnloadSec}s"
+        rebuildModelFileChoices(ttsFiles.map { it.name }, cfg.preferredTtsFileName)
+
+        val status = prefs.loadStatus()
+        val voices = status.availableVoices.ifEmpty { ChibiConfig.BUILTIN_VOICES }
+        rebuildVoiceChoices(voices, cfg.voiceId)
+
+        val uiPssMb = runCatching {
+            val mem = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+            mem.totalPss / 1024.0
+        }.getOrDefault(0.0)
+
+        runtimeStatusView.text = buildString {
+            append("エンジン状態: ").append(status.diagnostics)
+            status.lastSynthSummary?.let { append("\n直近合成: ").append(it) }
+            status.lastError?.let { append("\n直近エラー: ").append(it) }
+            append("\nサービス本体 PSS: ")
+            if (status.servicePssMb > 0.0) {
+                append("${"%.1f".format(status.servicePssMb)} MB")
+            } else {
+                append("未起動 (0 MB)")
+            }
+            append(" | 設定画面(:ui) PSS: ${"%.1f".format(uiPssMb)} MB")
+            append("\n設定: voice=${cfg.voiceId}, speed=${"%.1fx".format(cfg.speechSpeed)}, 自動解放=${if (cfg.idleUnloadSec == 0) "常駐" else "${cfg.idleUnloadSec}s"}")
+        }
+    }
+
+    private fun rebuildModelFileChoices(fileNames: List<String>, selectedName: String) {
+        val normalized = if (fileNames.isEmpty()) listOf("(モデル未配置)") else fileNames
+        if (normalized == renderedModelFiles && modelFileGroup.childCount > 0) return
+        renderedModelFiles = normalized
+        modelFileGroup.setOnCheckedChangeListener(null)
+        modelFileGroup.removeAllViews()
+        if (fileNames.isEmpty()) {
+            modelFileGroup.addView(
+                RadioButton(this).apply {
+                    id = View.generateViewId()
+                    text = "(未配置 — 上のボタンからダウンロードしてください)"
+                    isEnabled = false
+                },
+            )
+            return
+        }
+        val activeName = selectedName.ifBlank { fileNames.first() }
+        var checkedId = -1
+        fileNames.forEach { name ->
+            val rb = RadioButton(this).apply {
+                id = View.generateViewId()
+                text = name
+                tag = name
+            }
+            modelFileGroup.addView(rb)
+            if (name.equals(activeName, ignoreCase = true)) checkedId = rb.id
+        }
+        if (checkedId != -1) {
+            modelFileGroup.check(checkedId)
+        } else if (modelFileGroup.childCount > 0) {
+            modelFileGroup.check(modelFileGroup.getChildAt(0).id)
+        }
+        modelFileGroup.setOnCheckedChangeListener { group, id ->
+            val rb = group.findViewById<RadioButton>(id)
+            val chosen = (rb?.tag as? String).orEmpty()
+            if (chosen.isNotEmpty()) {
+                prefs.save(prefs.load().copy(preferredTtsFileName = chosen))
+                requestServiceUnload()
+                refreshStatus()
+            }
+        }
+    }
+
+    private fun rebuildVoiceChoices(voices: List<String>, selectedVoice: String) {
+        if (voices == renderedVoices && voiceGroup.childCount > 0) return
+        renderedVoices = voices
+        voiceGroup.setOnCheckedChangeListener(null)
+        voiceGroup.removeAllViews()
+        var checkedId = -1
+        voices.forEach { id ->
+            val label = when (id.lowercase(Locale.ROOT)) {
+                "yamato" -> "yamato (男性・標準)"
+                "mio" -> "mio (女性・標準)"
+                else -> "$id (カスタム声)"
+            }
+            val rb = RadioButton(this).apply {
+                this.id = View.generateViewId()
+                text = label
+                tag = id
+            }
+            voiceGroup.addView(rb)
+            if (id.equals(selectedVoice, ignoreCase = true)) checkedId = rb.id
+        }
+        if (checkedId != -1) {
+            voiceGroup.check(checkedId)
+        } else if (voiceGroup.childCount > 0) {
+            voiceGroup.check(voiceGroup.getChildAt(0).id)
+        }
+        voiceGroup.setOnCheckedChangeListener { group, cid ->
+            val rb = group.findViewById<RadioButton>(cid)
+            val v = (rb?.tag as? String) ?: ChibiConfig.DEFAULT_VOICE_ID
+            prefs.save(prefs.load().copy(voiceId = v))
+            refreshStatus()
+        }
+    }
+
+    private fun requestServiceUnload() {
+        runCatching {
+            val intent = Intent(this, ChibiSystemTtsService::class.java).apply {
+                action = ChibiSystemTtsService.ACTION_UNLOAD_NOW
+            }
+            startService(intent)
+        }
     }
 
     private fun startDownload(assets: List<ChibiDownloadAsset>) {
         downloadJob?.cancel()
         downloadCoreBtn.isEnabled = false
-        downloadMecariBtn.isEnabled = false
         downloadProgressBar.visibility = View.VISIBLE
         downloadProgressBar.progress = 0
 
@@ -287,13 +364,13 @@ class ChibiSettingsActivity : Activity() {
                         modelStatusView.text = "ダウンロード中 (${p.fileIndex + 1}/${p.totalFiles}): ${p.fileName} ($pct%)"
                     }
                 }
+                renderedModelFiles = emptyList()
                 refreshStatus()
             } catch (t: Throwable) {
                 modelStatusView.text = "ダウンロードエラー: ${t.message ?: t::class.simpleName}"
             } finally {
                 downloadProgressBar.visibility = View.GONE
                 downloadCoreBtn.isEnabled = true
-                downloadMecariBtn.isEnabled = true
             }
         }
     }
@@ -315,7 +392,8 @@ class ChibiSettingsActivity : Activity() {
                                 override fun onStart(utteranceId: String?) {
                                     val ttfa = System.currentTimeMillis() - startedAtMs
                                     scope.launch {
-                                        runtimeStatusView.text = "再生中 (開始まで ${ttfa}ms)\n${ChibiEngineHost.getInstance(applicationContext).diagnostics}"
+                                        val st = prefs.loadStatus()
+                                        runtimeStatusView.text = "再生中 (開始まで ${ttfa}ms)\n${st.diagnostics}"
                                     }
                                 }
 
@@ -326,13 +404,15 @@ class ChibiSettingsActivity : Activity() {
                                 @Deprecated("Deprecated in Java")
                                 override fun onError(utteranceId: String?) {
                                     scope.launch {
-                                        runtimeStatusView.text = "再生エラー\n${ChibiEngineHost.getInstance(applicationContext).diagnostics}"
+                                        val st = prefs.loadStatus()
+                                        runtimeStatusView.text = "再生エラー\n${st.lastError ?: st.diagnostics}"
                                     }
                                 }
 
                                 override fun onError(utteranceId: String?, errorCode: Int) {
                                     scope.launch {
-                                        runtimeStatusView.text = "再生エラー (code=$errorCode)\n${ChibiEngineHost.getInstance(applicationContext).diagnostics}"
+                                        val st = prefs.loadStatus()
+                                        runtimeStatusView.text = "再生エラー (code=$errorCode)\n${st.lastError ?: st.diagnostics}"
                                     }
                                 }
                             },

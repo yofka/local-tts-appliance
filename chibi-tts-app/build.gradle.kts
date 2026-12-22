@@ -30,8 +30,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            // Reuse shared chibi Wasm/JS assets without duplicating binaries in git
-            assets.srcDirs("../server-app/src/main/assets")
+            // Copy ONLY chibi-tts + chibi-yomi Wasm/JS assets (~400 KB compressed), excluding 3.8 MB Mecari
+            assets.srcDirs(layout.buildDirectory.dir("generated/chibi-minimal-assets"))
         }
     }
 
@@ -65,4 +65,25 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+}
+
+val syncChibiMinimalAssets by tasks.registering(Sync::class) {
+    from(rootProject.file("server-app/src/main/assets/chibi")) {
+        include(
+            "chibi_bridge.js",
+            "frontend.js",
+            "chibi_tts.js",
+            "chibi_tts_relaxed.wasm",
+            "chibi_tts_simd.wasm",
+            "chibi_yomi.js",
+            "chibi_yomi_relaxed.wasm",
+            "chibi_yomi_simd.wasm",
+            "LICENSE_CHIBI_RUNTIME",
+        )
+    }
+    into(layout.buildDirectory.dir("generated/chibi-minimal-assets/chibi"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncChibiMinimalAssets)
 }
