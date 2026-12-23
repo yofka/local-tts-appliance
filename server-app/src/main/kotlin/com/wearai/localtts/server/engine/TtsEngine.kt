@@ -72,6 +72,10 @@ data class EngineRuntimeConfig(
     val phononLanguage: String = "ja",
     val phononTemperature: Float = 0.7f,
     val phononSpeed: Float = 1.0f,
+    // Neuphonic NeuTTS Mini 1 specific
+    val neuTtsLanguage: String = "ja",
+    val neuTtsAutoThreads: Boolean = true,
+    val neuTtsSeed: Long = 0L,
     // chibi-tts (Wasm/V8: chibi-yomi / Google Mecari) specific
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
@@ -129,6 +133,10 @@ data class EngineLaunchParams(
     val phononLanguage: String = "ja",
     val phononTemperature: Float = 0.7f,
     val phononSpeed: Float = 1.0f,
+    // NeuTTS Mini 1
+    val neuTtsLanguage: String = "ja",
+    val neuTtsAutoThreads: Boolean = true,
+    val neuTtsSeed: Long = 0L,
     // chibi-tts (chibi-yomi / Google Mecari)
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
@@ -188,6 +196,9 @@ data class EngineLaunchParams(
         phononLanguage = phononLanguage,
         phononTemperature = phononTemperature.coerceIn(0.1f, 1.5f),
         phononSpeed = phononSpeed.coerceIn(0.5f, 1.8f),
+        neuTtsLanguage = neuTtsLanguage.ifBlank { "ja" },
+        neuTtsAutoThreads = neuTtsAutoThreads,
+        neuTtsSeed = neuTtsSeed.coerceAtLeast(0L),
         chibiReaderMode = chibiReaderMode,
         chibiUseInt8 = chibiUseInt8,
         chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
@@ -255,6 +266,11 @@ data class EngineLaunchParams(
                     append("/").append("%.1fx".format(phononSpeed))
                 }
             }
+            NeuTtsMiniEngine.ENGINE_ID -> {
+                append("/").append(neuTtsLanguage.ifBlank { "ja" })
+                append(if (neuTtsAutoThreads) "/Tauto" else "/T$cpuThreads")
+                if (neuTtsSeed > 0L) append("/s$neuTtsSeed")
+            }
             ChibiTtsEngine.ENGINE_ID -> {
                 append("/").append(chibiReaderMode.tag)
                 append(if (chibiUseInt8) "/q8" else "/q4")
@@ -291,6 +307,15 @@ data class EngineLaunchParams(
                 engineId = "irodori-remote-server",
                 backend = EngineBackend.CPU,
                 remoteIrodoriBaseUrl = "http://127.0.0.1:18889",
+            )
+            NeuTtsMiniEngine.ENGINE_ID -> EngineLaunchParams(
+                engineId = NeuTtsMiniEngine.ENGINE_ID,
+                backend = EngineBackend.CPU,
+                cpuThreads = 4,
+                enableJapaneseNormalization = false,
+                neuTtsLanguage = "ja",
+                neuTtsAutoThreads = true,
+                neuTtsSeed = 0L,
             )
             ChibiTtsEngine.ENGINE_ID -> EngineLaunchParams(
                 engineId = ChibiTtsEngine.ENGINE_ID,

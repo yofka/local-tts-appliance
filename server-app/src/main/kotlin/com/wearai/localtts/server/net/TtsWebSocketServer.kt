@@ -21,6 +21,7 @@ import com.wearai.localtts.server.engine.IrodoriStageProfile
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
@@ -202,6 +203,7 @@ class TtsWebSocketServer(
                     is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                     is PhononTtsEngine -> engine.runtimeDiagnostics
+                    is NeuTtsMiniEngine -> engine.runtimeDiagnostics
                     is ChibiTtsEngine -> engine.runtimeDiagnostics
                     else -> ""
                 }

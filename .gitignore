@@ -18,6 +18,7 @@ captures/
 third_party/
 server-app/src/main/jniLibs/**/*.so
 server-app/src/main/cpp/third_party/
+server-app/src/main/assets/neutts/
 eval-tools/output/
 *.mnn
 *.gguf

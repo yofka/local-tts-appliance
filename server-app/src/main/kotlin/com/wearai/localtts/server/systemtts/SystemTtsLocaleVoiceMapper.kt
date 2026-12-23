@@ -6,6 +6,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
@@ -54,6 +55,8 @@ object SystemTtsLocaleVoiceMapper {
         "deu" to "de",
         "ger" to "de",
         "spa" to "es",
+        "por" to "pt",
+        "ita" to "it",
     )
 
     private val iso2ToIso3Map = mapOf(
@@ -64,6 +67,8 @@ object SystemTtsLocaleVoiceMapper {
         "fr" to "fra",
         "de" to "deu",
         "es" to "spa",
+        "pt" to "por",
+        "it" to "ita",
     )
 
     private val iso3CountryToIso2Map = mapOf(
@@ -112,6 +117,7 @@ object SystemTtsLocaleVoiceMapper {
         ChibiTtsEngine.ENGINE_ID,
         -> setOf("ja")
         PhononTtsEngine.ENGINE_ID -> setOf("ja", "en")
+        NeuTtsMiniEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es", "pt", "it")
         GoogleTtsSeedVcEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es")
         "qwen3-tts-mnn", "mock-pcm" -> setOf("ja", "en", "zh", "ko")
         else -> setOf("ja")
@@ -197,6 +203,7 @@ object SystemTtsLocaleVoiceMapper {
             RemoteIrodoriServerEngine.ENGINE_ID,
             -> EngineVoiceCatalog.IRODORI_CAPTION_VOICES
             ChibiTtsEngine.ENGINE_ID -> EngineVoiceCatalog.CHIBI_VOICES
+            NeuTtsMiniEngine.ENGINE_ID -> EngineVoiceCatalog.buildNeuTtsVoices(modelDir)
             PhononTtsEngine.ENGINE_ID -> EngineVoiceCatalog.buildPhononVoices(modelDir)
                 .filter { it.isInstalled }
                 .ifEmpty {
@@ -242,6 +249,7 @@ object SystemTtsLocaleVoiceMapper {
             RemoteIrodoriServerEngine.ENGINE_ID,
             -> Voice.QUALITY_VERY_HIGH
             PhononTtsEngine.ENGINE_ID,
+            NeuTtsMiniEngine.ENGINE_ID,
             ChibiTtsEngine.ENGINE_ID,
             GoogleTtsSeedVcEngine.ENGINE_ID,
             "qwen3-tts-mnn",
@@ -250,6 +258,7 @@ object SystemTtsLocaleVoiceMapper {
         }
         val latency = when (engineId) {
             ChibiTtsEngine.ENGINE_ID,
+            NeuTtsMiniEngine.ENGINE_ID,
             PhononTtsEngine.ENGINE_ID,
             "mock-pcm",
             -> Voice.LATENCY_LOW

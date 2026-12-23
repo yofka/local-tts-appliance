@@ -5,6 +5,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -22,6 +23,7 @@ enum class VoiceSourceKind {
     REFERENCE_WAV,
     QWEN3_SPEAKER,
     CHIBI_SPEAKER,
+    NEUTTS_VOICE,
     MOCK_PRESET,
 }
 
@@ -84,6 +86,53 @@ object EngineVoiceCatalog {
     const val CHIBI_DEFAULT_VOICE_ID = ChibiTtsEngine.DEFAULT_VOICE_ID
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun buildNeuTtsVoices(modelDir: File? = null): List<EngineVoiceOption> {
+        val result = ArrayList<EngineVoiceOption>()
+        val seenIds = HashSet<String>()
+        NeuTtsMiniEngine.BUILTIN_VOICES.forEach { spec ->
+            seenIds.add(spec.id)
+            result.add(
+                EngineVoiceOption(
+                    id = spec.id,
+                    displayName = spec.displayName,
+                    language = spec.language,
+                    locale = spec.locale,
+                    gender = spec.gender,
+                    description = spec.description,
+                    kind = VoiceSourceKind.NEUTTS_VOICE,
+                    isInstalled = true,
+                    isOffline = true,
+                ),
+            )
+        }
+        if (modelDir != null && modelDir.isDirectory) {
+            listOf(File(modelDir, "voices"), modelDir).forEach { dir ->
+                if (!dir.isDirectory) return@forEach
+                dir.listFiles { f -> f.isFile && f.extension.equals("mtv", ignoreCase = true) }
+                    ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                    ?.forEach { mtv ->
+                        val stem = mtv.nameWithoutExtension.lowercase(Locale.ROOT)
+                        if (seenIds.add(stem)) {
+                            result.add(
+                                EngineVoiceOption(
+                                    id = stem,
+                                    displayName = "$stem (カスタム .mtv)",
+                                    language = "ja",
+                                    locale = "ja-JP",
+                                    description = "カスタムボイスクローン (${mtv.name})",
+                                    kind = VoiceSourceKind.NEUTTS_VOICE,
+                                    isInstalled = true,
+                                    isOffline = true,
+                                    filePath = mtv.absolutePath,
+                                ),
+                            )
+                        }
+                    }
+            }
+        }
+        return result
+    }
 
     val CHIBI_VOICES: List<EngineVoiceOption> = listOf(
         EngineVoiceOption(
@@ -564,6 +613,7 @@ object EngineVoiceCatalog {
     fun defaultVoiceIdFor(engineId: String): String = when (engineId) {
         GoogleTtsSeedVcEngine.ENGINE_ID -> AUTO_VOICE_ID
         PhononTtsEngine.ENGINE_ID -> PHONON_DEFAULT_VOICE_ID
+        NeuTtsMiniEngine.ENGINE_ID -> NeuTtsMiniEngine.DEFAULT_VOICE_ID
         ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
         IrodoriTtsOnnxEngine.ENGINE_ID,
         IrodoriCpuNativeEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID

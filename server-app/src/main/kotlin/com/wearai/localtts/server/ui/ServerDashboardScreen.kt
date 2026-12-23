@@ -1,6 +1,7 @@
 package com.wearai.localtts.server.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,14 +22,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -59,8 +63,11 @@ import com.wearai.localtts.server.client.QualityRating
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
+import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ServerUiState
@@ -726,6 +733,7 @@ private fun DashboardGeneratorPane(
                                     (id == IrodoriTtsOnnxEngine.ENGINE_ID ||
                                         id == IrodoriCpuNativeEngine.ENGINE_ID ||
                                         id == RemoteIrodoriServerEngine.ENGINE_ID ||
+                                        id == NeuTtsMiniEngine.ENGINE_ID ||
                                         id == ChibiTtsEngine.ENGINE_ID)
                                 ) {
                                     EngineLaunchParams.recommendedForEngine(id)
@@ -751,7 +759,74 @@ private fun DashboardGeneratorPane(
                     onRefreshVoices = onRefreshVoices,
                 )
 
-                Text("演算バックエンド (S26 Ultra)", style = MaterialTheme.typography.labelLarge)
+                var showBackendInfoDialog by remember { mutableStateOf(false) }
+                val backendGuide = remember(draftParams.engineId) {
+                    engineBackendGuide(draftParams.engineId)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "演算バックエンド (S26 Ultra)",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    IconButton(
+                        onClick = { showBackendInfoDialog = true },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.size(20.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "i",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "推奨: ${backendGuide.recommendedLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (showBackendInfoDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showBackendInfoDialog = false },
+                        title = { Text(backendGuide.title) },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "推奨設定: ${backendGuide.recommendedLabel}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = backendGuide.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showBackendInfoDialog = false }) {
+                                Text("閉じる")
+                            }
+                        },
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1106,6 +1181,68 @@ private fun DashboardGeneratorPane(
     }
 }
 
+internal data class BackendGuideInfo(
+    val title: String,
+    val recommendedLabel: String,
+    val body: String,
+)
+
+internal fun engineBackendGuide(engineId: String): BackendGuideInfo = when (engineId) {
+    NeuTtsMiniEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "NeuTTS Mini 1 の演算バックエンド",
+        recommendedLabel = "CPUのみ（Android専用最適化）",
+        body = buildString {
+            appendLine("【対応状況】")
+            appendLine("• CPU: 対応（公式最適）— ggml + ARM64 独自 Q8_0 カーネル（fp16 / dotprod / 実行時 i8mm SMMLA）")
+            appendLine("• NPU: 非対応（NPU/Core ML は Apple Neural Engine のみ。Qualcomm QNN HTP は未実装）")
+            appendLine("• GPU: 非対応（OpenCL / Vulkan 未実装）")
+            appendLine()
+            appendLine("※この画面で NPU や GPU を選んでも、NeuTTS Mini 1 の内部推論は常に ARM64 CPU で動作します。")
+            appendLine()
+            appendLine("【なぜ CPU が最速か】")
+            appendLine("37M パラメータ（約52MB）の超小型・逐次自己回帰モデルのため、NPU/GPU への転送やディスパッチ負荷より CPU のキャッシュ上で i8mm 行列命令を直接回す方が低遅延になります（公式 Android 中央値 TTFA 48 ms / RTF 0.095）。")
+            appendLine()
+            appendLine("【スレッド設定のおすすめ】")
+            append("まず「スレッド: 自動最適（公式推奨）」を試し、発熱や安定性を比べたい場合は手動 2T〜4T を試してください（モデルが小さいため 6T〜8T では同期コストで逆効果になる場合があります）。")
+        },
+    )
+    IrodoriCpuNativeEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Irodori-TTS C++ の演算バックエンド",
+        recommendedLabel = "CPUのみ（ARM64 NEON / i8mm / BF16）",
+        body = "irodori-cpu は純 C++17 の ARM64 CPU 専用ランタイムです。NPU/GPU を選んでも内部では CPU（i8mm + Text BF16）で推論されます。8T または省電力 6T が推奨です。",
+    )
+    IrodoriTtsOnnxEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Irodori-TTS (ONNX) の演算バックエンド",
+        recommendedLabel = "CPUのみ（8T ハイブリッド MLAS + XNNPACK）",
+        body = "Irodori ONNX は CPU（MLAS INT8 DiT + XNNPACK FP32 fast_decoder_24k、8スレッド）が最も安定かつ低遅延です。NPU (QNN HTP) や GPU も試せますが、モデル構成によっては CPU にフォールバックします。",
+    )
+    PhononTtsEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Phonon 40M の演算バックエンド",
+        recommendedLabel = "CPUのみ（ptts_ffi Q8）",
+        body = "現在の libptts_ffi.so は Rust/CPU バックエンドで動作します（NPU は公式 QNN AAR 同梱時のみ）。CPU 2T〜4T が目安です。",
+    )
+    ChibiTtsEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "chibi-tts の演算バックエンド",
+        recommendedLabel = "CPUのみ（V8 WebAssembly SIMD）",
+        body = "chibi-tts は Android JavaScriptEngine（V8 Wasm SIMD / Relaxed SIMD）上の CPU で動作します。NPU/GPU 設定は使用されません。",
+    )
+    GoogleTtsSeedVcEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Google音声 + Seed-VC の演算バックエンド",
+        recommendedLabel = "NPU優先 (QNN HTP) または CPU",
+        body = "Seed-VC ONNX フィルタ有効時は QNN HTP (NPU) または CPU を選択できます。パススルー（VC OFF）時は Android 標準 Google TTS をそのまま使用します。",
+    )
+    RemoteIrodoriServerEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Irodori リモートの演算バックエンド",
+        recommendedLabel = "リモートサーバー側で推論",
+        body = "接続先サーバー（w-okada/irodori-tts-server）側で推論を行うため、端末の NPU/GPU/CPU 設定は使用されません。",
+    )
+    else -> BackendGuideInfo(
+        title = "演算バックエンドについて",
+        recommendedLabel = "エンジン既定",
+        body = "各エンジンの対応状況に応じて NPU (QNN HTP) / GPU / CPU が選択されます。未対応のバックエンドを選んだ場合は自動的に CPU へフォールバックします。",
+    )
+}
+
 private fun engineDisplayName(engineId: String): String = when (engineId) {
     "mock-pcm" -> "テスト音源 (Mock)"
     "google-tts-vc" -> "Google音声 + Seed-VC"
@@ -1113,6 +1250,7 @@ private fun engineDisplayName(engineId: String): String = when (engineId) {
     "irodori-cpu-native" -> "Irodori-TTS C++ (v5 PDD-2step)"
     "irodori-remote-server" -> "Irodori-TTS リモート (w-okada)"
     "phonon-40m-ja" -> "Phonon 40M (日本語)"
+    "neutts-mini-1" -> "NeuTTS Mini 1 (48ms・9言語)"
     "chibi-tts" -> "chibi-tts (yomi / Mecari)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"
     "zonos3-mini-ggml" -> "Zonos3-Mini"

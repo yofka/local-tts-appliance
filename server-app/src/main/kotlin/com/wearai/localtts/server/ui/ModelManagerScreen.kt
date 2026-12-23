@@ -168,6 +168,11 @@ fun ModelManagerScreen(
                         ) {
                             Text("Phonon同意ページを開く")
                         }
+                        TextButton(
+                            onClick = { onOpenUrl("https://huggingface.co/${ModelStorageManager.NEUTTS_DEFAULT_REPO}") },
+                        ) {
+                            Text("NeuTTS同意ページを開く")
+                        }
                         if (hfTokenInput.isNotBlank()) {
                             TextButton(
                                 onClick = {

@@ -25,7 +25,9 @@ import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.engine.NativeNeuTtsRuntimeBackend
 import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
@@ -84,6 +86,7 @@ data class ServerUiState(
         IrodoriCpuNativeEngine.ENGINE_ID,
         RemoteIrodoriServerEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
+        NeuTtsMiniEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",
         "zonos3-mini-ggml",
@@ -134,6 +137,7 @@ class TtsForegroundService : Service() {
         engineRegistry = EngineRegistry(
             guideTtsFactory = { AndroidSystemTtsSource(applicationContext) },
             phononBackendFactory = { NativePhononRuntimeBackend(applicationContext) },
+            neuTtsBackendFactory = { NativeNeuTtsRuntimeBackend(applicationContext) },
             chibiBackendFactory = { AndroidJsEngineChibiBackend(applicationContext) },
         )
         sharedEngineHost = SharedTtsEngineHost.getInstance(applicationContext)
@@ -308,6 +312,7 @@ class TtsForegroundService : Service() {
                         is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
                         is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                         is PhononTtsEngine -> engine.runtimeDiagnostics
+                        is NeuTtsMiniEngine -> engine.runtimeDiagnostics
                         is ChibiTtsEngine -> engine.runtimeDiagnostics
                         else -> ""
                     }
@@ -344,6 +349,7 @@ class TtsForegroundService : Service() {
                                 is RemoteIrodoriServerEngine -> eng.runtimeDiagnostics
                                 is GoogleTtsSeedVcEngine -> eng.runtimeDiagnostics
                                 is PhononTtsEngine -> eng.runtimeDiagnostics
+                                is NeuTtsMiniEngine -> eng.runtimeDiagnostics
                                 is ChibiTtsEngine -> eng.runtimeDiagnostics
                                 else -> _state.value.runtimeDiagnostics
                             }
@@ -430,6 +436,11 @@ class TtsForegroundService : Service() {
                     engine.setActiveVoice(params.selectedVoiceId)
                 }
             }
+            is NeuTtsMiniEngine -> {
+                if (params.selectedVoiceId.isNotBlank()) {
+                    engine.setActiveVoice(params.selectedVoiceId)
+                }
+            }
             is ChibiTtsEngine -> {
                 if (params.selectedVoiceId.isNotBlank()) {
                     engine.setActiveVoice(params.selectedVoiceId)
@@ -478,6 +489,8 @@ class TtsForegroundService : Service() {
                 EngineVoiceCatalog.buildGoogleTtsVoices(engine.availableGuideVoices()).map { it.toVoiceInfo() }
             is PhononTtsEngine ->
                 EngineVoiceCatalog.buildPhononVoices(modelDir).map { it.toVoiceInfo() }
+            is NeuTtsMiniEngine ->
+                EngineVoiceCatalog.buildNeuTtsVoices(modelDir).map { it.toVoiceInfo() }
             is ChibiTtsEngine ->
                 EngineVoiceCatalog.buildChibiVoices(engine.availableVoiceIds()).map { it.toVoiceInfo() }
             is IrodoriTtsOnnxEngine ->
@@ -529,6 +542,10 @@ class TtsForegroundService : Service() {
                         val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
                         engine.setActiveVoice(voiceId, file)
                     }
+                    is NeuTtsMiniEngine -> {
+                        val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
+                        engine.setActiveVoice(voiceId, file)
+                    }
                     is ChibiTtsEngine -> {
                         engine.setActiveVoice(voiceId)
                     }
@@ -557,6 +574,7 @@ class TtsForegroundService : Service() {
                     is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
                     is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
                     is PhononTtsEngine -> engine.runtimeDiagnostics
+                    is NeuTtsMiniEngine -> engine.runtimeDiagnostics
                     is ChibiTtsEngine -> engine.runtimeDiagnostics
                     else -> _state.value.runtimeDiagnostics
                 }

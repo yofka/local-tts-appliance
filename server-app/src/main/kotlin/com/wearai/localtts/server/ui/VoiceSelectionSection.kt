@@ -31,6 +31,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -139,7 +140,7 @@ fun VoiceSelectionSection(
                 onUpdateCustomCaption = onUpdateIrodoriCustomCaption,
             )
 
-            ChibiTtsEngine.ENGINE_ID, "mock-pcm" -> SimpleVoiceChipGrid(
+            NeuTtsMiniEngine.ENGINE_ID, ChibiTtsEngine.ENGINE_ID, "mock-pcm" -> SimpleVoiceChipGrid(
                 voices = voices,
                 selectedVoiceId = selectedVoiceId,
                 onSelect = { onSelectVoice(engineId, it) },

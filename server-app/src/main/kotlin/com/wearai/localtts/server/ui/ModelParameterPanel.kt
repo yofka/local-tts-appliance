@@ -36,6 +36,7 @@ import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriPresetDivision
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
@@ -87,6 +88,7 @@ fun ModelParameterPanel(
             RemoteIrodoriServerEngine.ENGINE_ID -> RemoteIrodoriParamsSection(params, onChange)
             GoogleTtsSeedVcEngine.ENGINE_ID -> GoogleSeedVcParamsSection(params, onChange)
             PhononTtsEngine.ENGINE_ID -> PhononParamsSection(params, onChange)
+            NeuTtsMiniEngine.ENGINE_ID -> NeuTtsParamsSection(params, onChange)
             ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
             "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> AutoregressiveLlmParamsSection(params, onChange)
             else -> BasicEngineParamsSection(params, onChange)
@@ -716,6 +718,81 @@ private fun PhononParamsSection(
             onChange(params.copy(phononSpeed = snapped))
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NeuTtsParamsSection(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    Text("NeuTTS Mini 1 言語 (9言語・Open JTalk 1.11内蔵)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(
+            "ja" to "日本語",
+            "en" to "英語(US)",
+            "en-GB" to "英語(UK)",
+            "zh" to "中国語",
+            "ko" to "韓国語",
+            "fr" to "仏語",
+            "de" to "独語",
+            "es" to "西語",
+            "pt" to "葡語",
+            "it" to "伊語",
+        ).forEach { (lang, label) ->
+            FilterChip(
+                selected = params.neuTtsLanguage == lang,
+                onClick = { onChange(params.copy(neuTtsLanguage = lang)) },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    Text("推論スレッド & 前処理", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FilterChip(
+            selected = params.neuTtsAutoThreads,
+            onClick = { onChange(params.copy(neuTtsAutoThreads = true)) },
+            label = { Text("スレッド: 自動最適 (公式推奨)") },
+        )
+        FilterChip(
+            selected = !params.neuTtsAutoThreads,
+            onClick = { onChange(params.copy(neuTtsAutoThreads = false)) },
+            label = { Text("スレッド: 手動 (${params.cpuThreads}T)") },
+        )
+        FilterChip(
+            selected = params.enableJapaneseNormalization,
+            onClick = { onChange(params.copy(enableJapaneseNormalization = !params.enableJapaneseNormalization)) },
+            label = { Text(if (params.enableJapaneseNormalization) "外部日本語正規化: ON" else "内蔵OpenJTalk正規化 (推奨)") },
+        )
+    }
+
+    if (!params.neuTtsAutoThreads) {
+        CpuThreadsRow(
+            cpuThreads = params.cpuThreads,
+            onSelect = { onChange(params.copy(cpuThreads = it)) },
+        )
+    }
+
+    Text("乱数シード (0=ランダム / 固定値で再現比較)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(0L to "ランダム (0)", 42L to "固定 42", 1234L to "固定 1234").forEach { (seed, label) ->
+            FilterChip(
+                selected = params.neuTtsSeed == seed,
+                onClick = { onChange(params.copy(neuTtsSeed = seed)) },
+                label = { Text(label) },
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

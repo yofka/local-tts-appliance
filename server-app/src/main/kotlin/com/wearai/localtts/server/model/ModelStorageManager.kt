@@ -4,6 +4,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -879,6 +880,24 @@ class ModelStorageManager(
                     ModelReadiness.INCOMPLETE to ".gguf / .safetensors が見つかりません"
                 }
             }
+            NeuTtsMiniEngine.ENGINE_ID -> {
+                val hasBackbone = names.any { it.endsWith(".gguf") && it.contains("backbone") }
+                val hasDecoder = names.any { it.endsWith(".gguf") && it.contains("decoder") }
+                val hasJaDict = names.any { it == "japanese/sys.dic" }
+                val hasEncoder = names.any { it.endsWith(".gguf") && it.contains("encoder") }
+                when {
+                    hasBackbone && hasDecoder && hasJaDict -> {
+                        val encNote = if (hasEncoder) " + VoiceEncoder(クローン対応)" else ""
+                        ModelReadiness.READY to "Backbone + Decoder + OpenJTalk日本語辞書$encNote 準備完了"
+                    }
+                    hasBackbone && hasDecoder -> {
+                        ModelReadiness.INCOMPLETE to "GGUF本体あり（日本語には japanese/sys.dic 等の辞書フォルダが必要）"
+                    }
+                    else -> {
+                        ModelReadiness.INCOMPLETE to "neutts-backbone-q8_0.gguf / neutts-decoder-q8_0.gguf が見つかりません"
+                    }
+                }
+            }
             ChibiTtsEngine.ENGINE_ID -> {
                 val hasTts = names.any { it.endsWith(".gguf") && !it.contains("yomi") }
                 val hasYomi = names.any { it.endsWith(".gguf") && it.contains("yomi") }
@@ -947,6 +966,7 @@ class ModelStorageManager(
 
     companion object {
         const val DEFAULT_GATED_CHECK_REPO = "gradium/phonon-40m-ja"
+        const val NEUTTS_DEFAULT_REPO = "neuphonic/neutts-mini-1"
 
         val CATALOG: List<ModelCatalogSpec> = listOf(
             ModelCatalogSpec(
@@ -969,6 +989,13 @@ class ModelStorageManager(
                 defaultSourceUrl = "gradium/phonon-40m-ja",
                 sourceHint = "Gatedモデル (CC BY-NC 4.0): 事前に huggingface.co/gradium/phonon-40m-ja で利用規約に同意し、Gated読取権限付きのHFトークンを設定してください（Q8 GGUF 約75MB）",
                 requiredExtensions = setOf(".gguf", ".safetensors", ".json"),
+            ),
+            ModelCatalogSpec(
+                engineId = NeuTtsMiniEngine.ENGINE_ID,
+                displayName = "NeuTTS Mini 1 (48ms・9言語)",
+                defaultSourceUrl = NEUTTS_DEFAULT_REPO,
+                sourceHint = "Gatedモデル (NeuTTS Open License 1.1・年商100万ドル未満商用可): 事前に huggingface.co/neuphonic/neutts-mini-1 で利用規約に同意しHFトークンを設定してください（本体75MB + 日本語辞書102MB + クローン用47MB）",
+                requiredExtensions = setOf(".gguf", ".dic", ".bin", ".def"),
             ),
             ModelCatalogSpec(
                 engineId = ChibiTtsEngine.ENGINE_ID,
@@ -997,6 +1024,7 @@ class ModelStorageManager(
             ".onnx", ".onnx_data", ".data", ".npy",
             ".gguf", ".mnn", ".safetensors",
             ".json", ".txt", ".tsv", ".xz", ".model", ".vocab", ".bin", ".tiktoken",
+            ".dic", ".def", ".mtv",
         )
 
         const val CHIBI_DEFAULT_SOURCE = "simulacra-inc/chibi-tts"
@@ -1136,6 +1164,13 @@ class ModelStorageManager(
                     return@filter false
                 }
                 DOWNLOADABLE_EXTENSIONS.any { lower.endsWith(it) }
+            }
+            // For NeuTTS Mini 1, exclude Apple Neural Engine (.mlmodelc/) files on Android and keep GGUF + japanese/ dict + config.json
+            if (engineId == NeuTtsMiniEngine.ENGINE_ID) {
+                return filtered.filterNot { node ->
+                    val lower = node.path.lowercase()
+                    lower.contains(".mlmodelc/") || lower.endsWith(".mlmodelc")
+                }
             }
             // For Phonon, prefer q8.gguf over full fp32/safetensors and alternate q4k.gguf so download stays ~75 MB
             if (engineId == PhononTtsEngine.ENGINE_ID) {

@@ -12,7 +12,9 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.engine.NativeNeuTtsRuntimeBackend
 import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PcmAudioChunk
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
@@ -552,6 +554,7 @@ class SharedTtsEngineHost(
             val registry = EngineRegistry(
                 guideTtsFactory = { AndroidSystemTtsSource(appContext) },
                 phononBackendFactory = { NativePhononRuntimeBackend(appContext) },
+                neuTtsBackendFactory = { NativeNeuTtsRuntimeBackend(appContext) },
                 chibiBackendFactory = { AndroidJsEngineChibiBackend(appContext) },
             )
             return SharedTtsEngineHost(
@@ -632,6 +635,12 @@ class SharedTtsEngineHost(
                     }
                 }
                 is PhononTtsEngine -> {
+                    if (voiceId.isNotBlank()) {
+                        val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
+                        engine.setActiveVoice(voiceId, file)
+                    }
+                }
+                is NeuTtsMiniEngine -> {
                     if (voiceId.isNotBlank()) {
                         val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
                         engine.setActiveVoice(voiceId, file)

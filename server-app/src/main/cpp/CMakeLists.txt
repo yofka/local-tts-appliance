@@ -113,3 +113,36 @@ else()
         ${log-lib}
     )
 endif()
+
+option(LOCAL_TTS_ENABLE_NEUTTS "Link against prebuilt neuphonic/neutts libneutts.so for NeuTTS Mini 1" OFF)
+
+add_library(localtts_neutts_jni SHARED
+    neutts_mini_jni.cpp
+)
+target_link_options(localtts_neutts_jni PRIVATE "-Wl,-z,max-page-size=16384")
+
+if(LOCAL_TTS_ENABLE_NEUTTS)
+    set(NEUTTS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/neutts-stage/include")
+    set(NEUTTS_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
+
+    if(NOT EXISTS "${NEUTTS_INCLUDE_DIR}/neutts.h" OR NOT EXISTS "${NEUTTS_LIB_DIR}/libneutts.so")
+        message(FATAL_ERROR
+            "LOCAL_TTS_ENABLE_NEUTTS=ON requires neutts.h in ${NEUTTS_INCLUDE_DIR} "
+            "and libneutts.so in ${NEUTTS_LIB_DIR}. Run server-app/scripts/build_neutts_android.ps1 first.")
+    endif()
+
+    target_compile_definitions(localtts_neutts_jni PRIVATE LOCAL_TTS_ENABLE_NEUTTS=1)
+    target_include_directories(localtts_neutts_jni PRIVATE "${NEUTTS_INCLUDE_DIR}")
+
+    add_library(neutts_core SHARED IMPORTED)
+    set_target_properties(neutts_core PROPERTIES IMPORTED_LOCATION "${NEUTTS_LIB_DIR}/libneutts.so")
+
+    target_link_libraries(localtts_neutts_jni PRIVATE
+        neutts_core
+        ${log-lib}
+    )
+else()
+    target_link_libraries(localtts_neutts_jni PRIVATE
+        ${log-lib}
+    )
+endif()

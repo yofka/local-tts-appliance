@@ -83,6 +83,7 @@ class EngineRegistry(
     constructor(
         guideTtsFactory: (() -> GuideTtsSource)? = null,
         phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
+        neuTtsBackendFactory: (() -> NeuTtsRuntimeBackend)? = null,
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
         irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
     ) : this(
@@ -98,6 +99,9 @@ class EngineRegistry(
             put(RemoteIrodoriServerEngine.ENGINE_ID) { RemoteIrodoriServerEngine() }
             put(PhononTtsEngine.ENGINE_ID) {
                 PhononTtsEngine(backend = phononBackendFactory?.invoke() ?: NativePhononRuntimeBackend())
+            }
+            put(NeuTtsMiniEngine.ENGINE_ID) {
+                NeuTtsMiniEngine(backend = neuTtsBackendFactory?.invoke() ?: NativeNeuTtsRuntimeBackend())
             }
             if (chibiBackendFactory != null) {
                 put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
