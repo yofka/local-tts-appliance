@@ -2,6 +2,7 @@ package com.wearai.localtts.server.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -52,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -72,6 +77,7 @@ import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ResourceFormatters
 import com.wearai.localtts.server.service.ResourceMonitorUiState
+import com.wearai.localtts.server.service.ServerPendingAction
 import com.wearai.localtts.server.service.ServerUiState
 import com.wearai.localtts.server.systemtts.SystemTtsRuntimeState
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -103,6 +109,21 @@ private val PLACEHOLDER_ENGINE_IDS = setOf("zonos3-mini-ggml", "cosyvoice3-mnn")
  */
 internal fun selectVisibleDashboardEngines(availableEngines: List<String>): List<String> =
     availableEngines.filterNot { it in PLACEHOLDER_ENGINE_IDS }
+
+/**
+ * Returns `true` when a server start or restart has just completed (transitioning into
+ * running & idle after either observing [sawStarting] or transitioning from `!prevIsRunning`).
+ */
+internal fun shouldShowServerStartedSnackbar(
+    sawStarting: Boolean,
+    prevIsRunning: Boolean,
+    nowIsStarting: Boolean,
+    nowIsRunning: Boolean,
+    nowPendingAction: ServerPendingAction,
+): Boolean = !nowIsStarting &&
+    nowPendingAction == ServerPendingAction.NONE &&
+    nowIsRunning &&
+    (sawStarting || !prevIsRunning)
 
 /**
  * Returns at most the latest [maxLines] startup log entries for compact UI display,
@@ -197,11 +218,63 @@ fun ServerDashboardScreen(
     var activeTab by remember { mutableStateOf(DashboardTab.DASHBOARD) }
     var rightPaneTab by remember { mutableStateOf(RightPaneTab.AUDIO_LIST) }
     var timelineTargetRunId by remember { mutableStateOf<Long?>(null) }
-    var draftParams by remember(state.isRunning, state.launchParams, initialDraftParams) {
+    val dashboardScrollState = rememberScrollState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val focusManager = LocalFocusManager.current
+
+    var draftParams by remember {
         mutableStateOf(
-            if (state.isRunning) state.launchParams else (initialDraftParams ?: state.launchParams),
+            if (state.isRunning || state.isStarting) {
+                state.launchParams
+            } else {
+                initialDraftParams ?: state.launchParams
+            },
         )
     }
+    LaunchedEffect(initialDraftParams) {
+        if (initialDraftParams != null && !state.isRunning && !state.isBusy) {
+            draftParams = initialDraftParams
+        }
+    }
+    LaunchedEffect(state.isRunning, state.launchParams) {
+        if (state.isRunning && !state.isBusy && draftParams.withoutVoiceSelection() != state.launchParams.withoutVoiceSelection()) {
+            draftParams = state.launchParams
+        }
+    }
+
+    var initializedRunningCheck by remember { mutableStateOf(false) }
+    var prevIsRunning by remember { mutableStateOf(state.isRunning) }
+    var sawStarting by remember { mutableStateOf(state.isStarting) }
+    LaunchedEffect(state.isStarting, state.isRunning, state.pendingAction) {
+        if (!initializedRunningCheck) {
+            initializedRunningCheck = true
+            prevIsRunning = state.isRunning
+            sawStarting = state.isStarting
+            return@LaunchedEffect
+        }
+        if (state.isStarting) {
+            sawStarting = true
+        }
+        val completedStart = shouldShowServerStartedSnackbar(
+            sawStarting = sawStarting,
+            prevIsRunning = prevIsRunning,
+            nowIsStarting = state.isStarting,
+            nowIsRunning = state.isRunning,
+            nowPendingAction = state.pendingAction,
+        )
+        if (!state.isStarting) {
+            sawStarting = false
+        }
+        prevIsRunning = state.isRunning
+        if (completedStart) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = "サーバー起動完了 (${engineDisplayName(state.activeEngineId)} :${state.port})",
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
     var wsUrlInput by remember(state.port) { mutableStateOf(LoopbackTtsTester.defaultLoopbackUrl(state.port)) }
     var testTextInput by remember { mutableStateOf(LoopbackTtsTester.PRESET_UTTERANCES[1].text) }
     var deliveryMode by remember(testerState.deliveryMode) { mutableStateOf(testerState.deliveryMode) }
@@ -263,6 +336,7 @@ fun ServerDashboardScreen(
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (useTwoPane) {
@@ -371,6 +445,7 @@ fun ServerDashboardScreen(
                         state = state,
                         testerState = testerState,
                         resourceState = resourceState,
+                        scrollState = dashboardScrollState,
                         voiceCatalogState = voiceCatalogState,
                         systemTtsState = systemTtsState,
                         isPreferredTtsEngine = isPreferredTtsEngine,
@@ -394,8 +469,14 @@ fun ServerDashboardScreen(
                         onTestTextChange = { testTextInput = it },
                         deliveryMode = deliveryMode,
                         onDeliveryModeChange = { deliveryMode = it },
-                        onStartServer = onStartServer,
-                        onStopServer = onStopServer,
+                        onStartServer = { params ->
+                            focusManager.clearFocus()
+                            onStartServer(params)
+                        },
+                        onStopServer = {
+                            focusManager.clearFocus()
+                            onStopServer()
+                        },
                         onSelectVoice = onSelectVoice,
                         onUpdateIrodoriCustomCaption = onUpdateIrodoriCustomCaption,
                         onSelectSeedVcRefVoice = onSelectSeedVcRefVoice,
@@ -571,6 +652,7 @@ fun ServerDashboardScreen(
                 state = state,
                 testerState = testerState,
                 resourceState = resourceState,
+                scrollState = dashboardScrollState,
                 voiceCatalogState = voiceCatalogState,
                 systemTtsState = systemTtsState,
                 isPreferredTtsEngine = isPreferredTtsEngine,
@@ -594,8 +676,14 @@ fun ServerDashboardScreen(
                 onTestTextChange = { testTextInput = it },
                 deliveryMode = deliveryMode,
                 onDeliveryModeChange = { deliveryMode = it },
-                onStartServer = onStartServer,
-                onStopServer = onStopServer,
+                onStartServer = { params ->
+                    focusManager.clearFocus()
+                    onStartServer(params)
+                },
+                onStopServer = {
+                    focusManager.clearFocus()
+                    onStopServer()
+                },
                 onSelectVoice = onSelectVoice,
                 onUpdateIrodoriCustomCaption = onUpdateIrodoriCustomCaption,
                 onSelectSeedVcRefVoice = onSelectSeedVcRefVoice,
@@ -630,6 +718,7 @@ private fun DashboardGeneratorPane(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
     resourceState: ResourceMonitorUiState,
+    scrollState: ScrollState,
     voiceCatalogState: VoiceCatalogUiState,
     systemTtsState: SystemTtsRuntimeState,
     isPreferredTtsEngine: Boolean,
@@ -680,7 +769,7 @@ private fun DashboardGeneratorPane(
     Column(
         modifier = modifier
             .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(

@@ -21,8 +21,10 @@ import com.wearai.localtts.server.service.ResourceMonitor
 import com.wearai.localtts.server.service.ResourceSample
 import com.wearai.localtts.server.service.ResourceSampler
 import com.wearai.localtts.server.service.RunResourcePoint
+import com.wearai.localtts.server.service.ServerPendingAction
 import com.wearai.localtts.server.service.SynthesisSource
 import com.wearai.localtts.server.service.ThermalMemoryWatchdog
+import com.wearai.localtts.server.ui.shouldShowServerStartedSnackbar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -360,5 +362,69 @@ class ResourceMonitorTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun shouldShowServerStartedSnackbarOnlyOnCompletedStartOrRestart() {
+        // Normal start completion after observing STARTING
+        assertTrue(
+            shouldShowServerStartedSnackbar(
+                sawStarting = true,
+                prevIsRunning = false,
+                nowIsStarting = false,
+                nowIsRunning = true,
+                nowPendingAction = ServerPendingAction.NONE,
+            ),
+        )
+        // Fast start completion even if STARTING frame was skipped
+        assertTrue(
+            shouldShowServerStartedSnackbar(
+                sawStarting = false,
+                prevIsRunning = false,
+                nowIsStarting = false,
+                nowIsRunning = true,
+                nowPendingAction = ServerPendingAction.NONE,
+            ),
+        )
+        // Restart completion while already running
+        assertTrue(
+            shouldShowServerStartedSnackbar(
+                sawStarting = true,
+                prevIsRunning = true,
+                nowIsStarting = false,
+                nowIsRunning = true,
+                nowPendingAction = ServerPendingAction.NONE,
+            ),
+        )
+        // Already running without a new start -> do NOT show
+        assertFalse(
+            shouldShowServerStartedSnackbar(
+                sawStarting = false,
+                prevIsRunning = true,
+                nowIsStarting = false,
+                nowIsRunning = true,
+                nowPendingAction = ServerPendingAction.NONE,
+            ),
+        )
+        // Still starting -> do NOT show
+        assertFalse(
+            shouldShowServerStartedSnackbar(
+                sawStarting = true,
+                prevIsRunning = false,
+                nowIsStarting = true,
+                nowIsRunning = false,
+                nowPendingAction = ServerPendingAction.STARTING,
+            ),
+        )
+        // Startup failed -> do NOT show
+        assertFalse(
+            shouldShowServerStartedSnackbar(
+                sawStarting = true,
+                prevIsRunning = false,
+                nowIsStarting = false,
+                nowIsRunning = false,
+                nowPendingAction = ServerPendingAction.NONE,
+            ),
+        )
     }
 }
