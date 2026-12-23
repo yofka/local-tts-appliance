@@ -25,6 +25,8 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
+import com.wearai.localtts.server.service.DiagnosticsResourceSnapshot
+import com.wearai.localtts.server.service.ResourceSample
 import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.serialization.Serializable
 import io.ktor.serialization.kotlinx.json.json
@@ -65,6 +67,7 @@ data class DeviceTelemetrySnapshot(
     val thermalState: String = "NONE",
     val memoryPssMb: Int = 0,
     val localAddresses: List<String> = emptyList(),
+    val resourceSample: ResourceSample? = null,
 )
 
 @Serializable
@@ -78,6 +81,8 @@ data class DiagnosticsResponse(
     val launchParamsTag: String = "",
     val runtimeDiagnostics: String = "",
     val irodoriStageProfile: IrodoriStageProfile? = null,
+    val effectiveBackend: String = "",
+    val resource: DiagnosticsResourceSnapshot? = null,
 )
 
 /**
@@ -94,6 +99,8 @@ class TtsWebSocketServer(
     private val activeVoiceIdProvider: () -> String = { voiceStore.activeVoiceId },
     private val launchParamsTagProvider: () -> String = { "" },
     private val inferenceMutex: Mutex = Mutex(),
+    private val onSynthesisStateChanged: (active: Boolean, engineId: String, uttId: String) -> Unit = { _, _, _ -> },
+    private val diagnosticsResourceProvider: () -> DiagnosticsResourceSnapshot? = { null },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeConnections = AtomicInteger(0)
@@ -109,6 +116,7 @@ class TtsWebSocketServer(
         engineProvider = engineProvider,
         onMetricsRecorded = { _lastMetrics.value = it },
         inferenceMutex = inferenceMutex,
+        onSynthesisStateChanged = onSynthesisStateChanged,
     )
 
     private var server: CIOApplicationEngine? = null
@@ -212,6 +220,7 @@ class TtsWebSocketServer(
                     is IrodoriCpuNativeEngine -> engine.lastStageProfile
                     else -> null
                 }
+                val resourceDiag = diagnosticsResourceProvider()
                 call.respond(
                     DiagnosticsResponse(
                         status = if (engine.isReady) "ok" else "initializing",
@@ -223,6 +232,8 @@ class TtsWebSocketServer(
                         launchParamsTag = launchParamsTagProvider(),
                         runtimeDiagnostics = diag,
                         irodoriStageProfile = profile,
+                        effectiveBackend = resourceDiag?.effectiveBackend?.displayLabel.orEmpty(),
+                        resource = resourceDiag,
                     ),
                 )
             }

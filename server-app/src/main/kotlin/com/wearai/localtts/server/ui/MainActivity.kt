@@ -33,6 +33,7 @@ import com.wearai.localtts.server.engine.MockPcmTtsEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelStorageManager
+import com.wearai.localtts.server.service.ResourceMonitor
 import com.wearai.localtts.server.service.ThermalMemoryWatchdog
 import com.wearai.localtts.server.service.TtsForegroundService
 import com.wearai.localtts.server.systemtts.SharedTtsEngineHost
@@ -53,6 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : ComponentActivity() {
 
     private lateinit var watchdog: ThermalMemoryWatchdog
+    private lateinit var resourceMonitor: ResourceMonitor
     private lateinit var loopbackTester: LoopbackTtsTester
     private lateinit var modelStorageManager: ModelStorageManager
     private lateinit var voiceCatalogManager: VoiceCatalogManager
@@ -79,8 +81,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         watchdog = ThermalMemoryWatchdog(this)
+        resourceMonitor = ResourceMonitor.getInstance(applicationContext)
         val historyStore = AudioHistoryStore(File(filesDir, "tts_history"))
-        loopbackTester = LoopbackTtsTester(historyStore = historyStore)
+        loopbackTester = LoopbackTtsTester(
+            historyStore = historyStore,
+            resourceCaptureFactory = { uttId -> resourceMonitor.beginRunCapture(uttId) },
+        )
         val internalModelsRoot = File(filesDir, "models").apply { mkdirs() }
         val externalModelsRoot = getExternalFilesDir(null)?.let { File(it, "models").apply { mkdirs() } }
         val modelsRoot = externalModelsRoot ?: internalModelsRoot
@@ -134,12 +140,14 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 val state by TtsForegroundService.state.collectAsState()
                 val testerState by loopbackTester.state.collectAsState()
+                val resourceState by resourceMonitor.state.collectAsState()
                 val modelManagerState by modelStorageManager.state.collectAsState()
                 val voiceCatalogState by voiceCatalogManager.state.collectAsState()
                 val systemTtsState by sharedEngineHost.state.collectAsState()
                 ServerDashboardScreen(
                     state = state,
                     testerState = testerState,
+                    resourceState = resourceState,
                     modelManagerState = modelManagerState,
                     voiceCatalogState = voiceCatalogState,
                     systemTtsState = systemTtsState,

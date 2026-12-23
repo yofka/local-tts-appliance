@@ -7,6 +7,8 @@ import com.wearai.localtts.client.audio.PcmAudioSink
 import com.wearai.localtts.client.audio.PcmAudioTrackPlayer
 import com.wearai.localtts.client.chunking.ChunkerConfig
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.server.service.RunResourceCaptureSession
+import com.wearai.localtts.server.service.RunResourceProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,6 +49,7 @@ data class TtsTestRunRecord(
     val cancelled: Boolean = false,
     val error: String? = null,
     val timeline: TtsTimelineTrace? = null,
+    val resourceProfile: RunResourceProfile? = null,
     val sampleRate: Int = TtsProtocolConstants.DEFAULT_SAMPLE_RATE,
     val recordedPcm: ByteArray? = null,
     val wavFilePath: String? = null,
@@ -208,6 +211,7 @@ class LoopbackTtsTester(
     private val replayOutputFactory: () -> ReplayAudioOutput = { AndroidReplayAudioOutput() },
     private val historyStore: AudioHistoryStore? = null,
     private val maxHistory: Int = MAX_HISTORY_SIZE,
+    private val resourceCaptureFactory: ((uttId: String) -> RunResourceCaptureSession)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val playbackStartNs = AtomicLong(-1L)
@@ -322,8 +326,10 @@ class LoopbackTtsTester(
         )
 
         var engineLabel = "unknown"
+        var activeEngineId: String? = null
         var t0Ns = System.nanoTime()
         var metricsCollector: Job? = null
+        var resourceCapture: RunResourceCaptureSession? = null
         var serverTotalAudioMs = 0L
         val collectedSegments = mutableListOf<ClientSegmentMetrics>()
 
@@ -335,6 +341,7 @@ class LoopbackTtsTester(
                 client.serverHello.value ?: client.connect(trimmedUrl, okHttpClient = okHttpClient)
             }
             connectedUrl = trimmedUrl
+            activeEngineId = hello.activeEngine
             engineLabel = buildString {
                 append(hello.activeEngine)
                 if (modeHint.isNotBlank()) {
@@ -361,6 +368,7 @@ class LoopbackTtsTester(
                 }
             }
 
+            resourceCapture = runCatching { resourceCaptureFactory?.invoke(uttId) }.getOrNull()
             t0Ns = System.nanoTime()
             client.speakText(
                 text = trimmedText,
@@ -369,6 +377,8 @@ class LoopbackTtsTester(
                 voiceId = voiceId,
                 styleInstruct = styleInstruct,
             )
+            val capturedResource = resourceCapture?.finish(engineIdOverride = activeEngineId)
+            resourceCapture = null
             val genCompleteMs = ((System.nanoTime() - t0Ns) / 1_000_000L).coerceAtLeast(0L)
             val firstRx = timingSink.firstAudioRxTimeNs().takeIf { it >= 0L }?.let {
                 ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L)
@@ -403,6 +413,7 @@ class LoopbackTtsTester(
                 rtf = rtf,
                 cancelled = wasCancelled,
                 timeline = timeline,
+                resourceProfile = capturedResource,
                 sampleRate = timingSink.currentSampleRate(),
                 recordedPcm = pcm,
                 waveformPeaks = peaks,
@@ -412,6 +423,8 @@ class LoopbackTtsTester(
                 status = if (wasCancelled) "キャンセル済み" else "完了 [${deliveryMode.shortLabel}] (再生開始 ${playStart ?: "-"}ms / 生成完了 ${genCompleteMs}ms)",
             )
         } catch (t: Throwable) {
+            val capturedResource = resourceCapture?.finish(engineIdOverride = activeEngineId)
+            resourceCapture = null
             val elapsedMs = ((System.nanoTime() - t0Ns) / 1_000_000L).coerceAtLeast(0L)
             val wasCancelled = cancelledFlag.get()
             val playStart = playbackStartNs.get().takeIf { it >= 0L }?.let { ((it - t0Ns) / 1_000_000L).coerceAtLeast(0L) }
@@ -443,6 +456,7 @@ class LoopbackTtsTester(
                 cancelled = wasCancelled,
                 error = if (wasCancelled) null else (t.message ?: t::class.simpleName),
                 timeline = timeline,
+                resourceProfile = capturedResource,
                 sampleRate = timingSink.currentSampleRate(),
                 recordedPcm = pcm,
                 waveformPeaks = peaks,
@@ -452,6 +466,7 @@ class LoopbackTtsTester(
                 status = if (wasCancelled) "キャンセル済み" else "エラー: ${record.error}",
             )
         } finally {
+            runCatching { resourceCapture?.finish(engineIdOverride = activeEngineId) }
             metricsCollector?.cancel()
         }
     }

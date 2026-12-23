@@ -38,6 +38,7 @@ class SynthesisScheduler(
     private val engineProvider: () -> TtsEngine,
     private val onMetricsRecorded: (SynthesisMetrics) -> Unit = {},
     private val inferenceMutex: Mutex = Mutex(),
+    private val onSynthesisStateChanged: (active: Boolean, engineId: String, uttId: String) -> Unit = { _, _, _ -> },
 ) {
     private val queue = Channel<ScheduledTask>(capacity = Channel.UNLIMITED)
     private val cancelledUtterances = ConcurrentHashMap.newKeySet<String>()
@@ -121,66 +122,71 @@ class SynthesisScheduler(
                     cancelFlag.set(true)
                     return@withLock
                 }
-                engine.synthesizeStream(
-                    request = EngineSynthesisRequest(
-                        uttId = req.uttId,
-                        segIndex = req.segIndex,
-                        text = req.text,
-                        language = req.language,
-                        voiceId = req.voiceId,
-                        styleInstruct = req.styleInstruct,
-                        maxFrames = req.maxFrames ?: 256,
-                    ),
-                    cancelFlag = cancelFlag,
-                ).collect { chunk ->
-                    if (cancelFlag.get() || cancelledUtterances.contains(req.uttId)) {
-                        cancelFlag.set(true)
-                        return@collect
-                    }
+                onSynthesisStateChanged(true, engine.id, req.uttId)
+                try {
+                    engine.synthesizeStream(
+                        request = EngineSynthesisRequest(
+                            uttId = req.uttId,
+                            segIndex = req.segIndex,
+                            text = req.text,
+                            language = req.language,
+                            voiceId = req.voiceId,
+                            styleInstruct = req.styleInstruct,
+                            maxFrames = req.maxFrames ?: 256,
+                        ),
+                        cancelFlag = cancelFlag,
+                    ).collect { chunk ->
+                        if (cancelFlag.get() || cancelledUtterances.contains(req.uttId)) {
+                            cancelFlag.set(true)
+                            return@collect
+                        }
 
-                    val genEndMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
-                    val genStartMs = if (chunkCount == 0) {
-                        firstAudioMs = genEndMs
-                        // Approximate prefill boundary as the lead-in before the first generated frame
-                        prefillEndMs = (prefillStartMs + ((genEndMs - prefillStartMs) * 2L) / 3L)
-                            .coerceIn(prefillStartMs, genEndMs)
-                        prefillEndMs
-                    } else {
-                        lastChunkDoneMs
-                    }
+                        val genEndMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                        val genStartMs = if (chunkCount == 0) {
+                            firstAudioMs = genEndMs
+                            // Approximate prefill boundary as the lead-in before the first generated frame
+                            prefillEndMs = (prefillStartMs + ((genEndMs - prefillStartMs) * 2L) / 3L)
+                                .coerceIn(prefillStartMs, genEndMs)
+                            prefillEndMs
+                        } else {
+                            lastChunkDoneMs
+                        }
 
-                    var flags = PcmFrameFlags.NONE
-                    if (chunkCount == 0) flags = flags or PcmFrameFlags.FIRST_CHUNK
-                    if (chunk.isLast) flags = flags or PcmFrameFlags.LAST_CHUNK
+                        var flags = PcmFrameFlags.NONE
+                        if (chunkCount == 0) flags = flags or PcmFrameFlags.FIRST_CHUNK
+                        if (chunk.isLast) flags = flags or PcmFrameFlags.LAST_CHUNK
 
-                    val frame = PcmAudioFrame(
-                        uttHash = uttHash,
-                        segIndex = req.segIndex,
-                        seqNo = chunk.seqNo,
-                        sampleRate = chunk.sampleRate,
-                        flags = flags,
-                        pcmBytes = chunk.pcmBytes,
-                    )
-                    totalAudioMs += frame.durationMs
-                    chunkCount++
-
-                    val sendStartMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(genEndMs)
-                    task.onPcmFrame(frame)
-                    val sendEndMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(sendStartMs)
-                    lastChunkDoneMs = sendEndMs
-
-                    if (chunk.pcmBytes.isNotEmpty()) {
-                        chunkTimings.add(
-                            ChunkTimingRecord(
-                                seqNo = chunk.seqNo,
-                                genStartMs = genStartMs,
-                                genEndMs = genEndMs,
-                                sendStartMs = sendStartMs,
-                                sendEndMs = sendEndMs,
-                                audioMs = frame.durationMs,
-                            ),
+                        val frame = PcmAudioFrame(
+                            uttHash = uttHash,
+                            segIndex = req.segIndex,
+                            seqNo = chunk.seqNo,
+                            sampleRate = chunk.sampleRate,
+                            flags = flags,
+                            pcmBytes = chunk.pcmBytes,
                         )
+                        totalAudioMs += frame.durationMs
+                        chunkCount++
+
+                        val sendStartMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(genEndMs)
+                        task.onPcmFrame(frame)
+                        val sendEndMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(sendStartMs)
+                        lastChunkDoneMs = sendEndMs
+
+                        if (chunk.pcmBytes.isNotEmpty()) {
+                            chunkTimings.add(
+                                ChunkTimingRecord(
+                                    seqNo = chunk.seqNo,
+                                    genStartMs = genStartMs,
+                                    genEndMs = genEndMs,
+                                    sendStartMs = sendStartMs,
+                                    sendEndMs = sendEndMs,
+                                    audioMs = frame.durationMs,
+                                ),
+                            )
+                        }
                     }
+                } finally {
+                    onSynthesisStateChanged(false, engine.id, req.uttId)
                 }
             }
 

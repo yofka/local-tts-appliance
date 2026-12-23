@@ -70,6 +70,8 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
+import com.wearai.localtts.server.service.ResourceFormatters
+import com.wearai.localtts.server.service.ResourceMonitorUiState
 import com.wearai.localtts.server.service.ServerUiState
 import com.wearai.localtts.server.systemtts.SystemTtsRuntimeState
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -129,6 +131,7 @@ internal fun selectRecentStartupLogs(
 fun ServerDashboardScreen(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
+    resourceState: ResourceMonitorUiState = ResourceMonitorUiState(),
     modelManagerState: ModelManagerUiState = ModelManagerUiState(),
     voiceCatalogState: VoiceCatalogUiState = VoiceCatalogUiState(),
     systemTtsState: SystemTtsRuntimeState = SystemTtsRuntimeState(),
@@ -261,93 +264,99 @@ fun ServerDashboardScreen(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                if (useTwoPane) {
-                    Surface(
-                        tonalElevation = 2.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding(),
-                    ) {
-                        Row(
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (useTwoPane) {
+                        Surface(
+                            tonalElevation = 2.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                                .statusBarsPadding(),
                         ) {
-                            Text(
-                                text = "ローカルTTS（折りたたみ2画面）",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = state.statusMessage,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "ローカルTTS（折りたたみ2画面）",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                                FilterChip(
-                                    selected = layoutMode != FoldableLayoutMode.AUTO,
-                                    onClick = cycleLayoutMode,
-                                    label = { Text("表示: ${layoutMode.label}") },
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = state.statusMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    FilterChip(
+                                        selected = layoutMode != FoldableLayoutMode.AUTO,
+                                        onClick = cycleLayoutMode,
+                                        label = { Text("表示: ${layoutMode.label}") },
+                                    )
+                                }
                             }
                         }
-                    }
-                } else {
-                    Surface(
-                        tonalElevation = 2.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding(),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                    } else {
+                        Surface(
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding(),
                         ) {
-                            TabRow(
-                                selectedTabIndex = activeTab.ordinal,
-                                modifier = Modifier.weight(1f),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Tab(
-                                    selected = activeTab == DashboardTab.DASHBOARD,
-                                    onClick = { activeTab = DashboardTab.DASHBOARD },
-                                    text = { Text("生成") },
-                                )
-                                Tab(
-                                    selected = activeTab == DashboardTab.AUDIO_LIST,
-                                    onClick = { activeTab = DashboardTab.AUDIO_LIST },
-                                    text = {
-                                        Text(
-                                            if (audioCount > 0) "音声($audioCount)" else "音声",
-                                        )
-                                    },
-                                )
-                                Tab(
-                                    selected = activeTab == DashboardTab.TIMELINE,
-                                    onClick = {
-                                        timelineTargetRunId = null
-                                        activeTab = DashboardTab.TIMELINE
-                                    },
-                                    text = {
-                                        Text(
-                                            if (timelineCount > 0) "計測($timelineCount)" else "計測",
-                                        )
-                                    },
-                                )
-                                Tab(
-                                    selected = activeTab == DashboardTab.MODELS,
-                                    onClick = { activeTab = DashboardTab.MODELS },
-                                    text = { Text("モデル") },
-                                )
-                            }
-                            TextButton(onClick = cycleLayoutMode) {
-                                Text(layoutMode.label)
+                                TabRow(
+                                    selectedTabIndex = activeTab.ordinal,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Tab(
+                                        selected = activeTab == DashboardTab.DASHBOARD,
+                                        onClick = { activeTab = DashboardTab.DASHBOARD },
+                                        text = { Text("生成") },
+                                    )
+                                    Tab(
+                                        selected = activeTab == DashboardTab.AUDIO_LIST,
+                                        onClick = { activeTab = DashboardTab.AUDIO_LIST },
+                                        text = {
+                                            Text(
+                                                if (audioCount > 0) "音声($audioCount)" else "音声",
+                                            )
+                                        },
+                                    )
+                                    Tab(
+                                        selected = activeTab == DashboardTab.TIMELINE,
+                                        onClick = {
+                                            timelineTargetRunId = null
+                                            activeTab = DashboardTab.TIMELINE
+                                        },
+                                        text = {
+                                            Text(
+                                                if (timelineCount > 0) "計測($timelineCount)" else "計測",
+                                            )
+                                        },
+                                    )
+                                    Tab(
+                                        selected = activeTab == DashboardTab.MODELS,
+                                        onClick = { activeTab = DashboardTab.MODELS },
+                                        text = { Text("モデル") },
+                                    )
+                                }
+                                TextButton(onClick = cycleLayoutMode) {
+                                    Text(layoutMode.label)
+                                }
                             }
                         }
                     }
+                    LiveResourceMonitorBar(
+                        resourceState = resourceState,
+                        onOpenProfiler = { openTimelineForRun(null) },
+                    )
                 }
             },
         ) { padding ->
@@ -361,6 +370,7 @@ fun ServerDashboardScreen(
                     DashboardGeneratorPane(
                         state = state,
                         testerState = testerState,
+                        resourceState = resourceState,
                         voiceCatalogState = voiceCatalogState,
                         systemTtsState = systemTtsState,
                         isPreferredTtsEngine = isPreferredTtsEngine,
@@ -473,6 +483,7 @@ fun ServerDashboardScreen(
                             )
                             RightPaneTab.TIMELINE -> TimelineProfilerScreen(
                                 testerState = testerState,
+                                resourceState = resourceState,
                                 onJumpToDashboard = { rightPaneTab = RightPaneTab.AUDIO_LIST },
                                 initialSelectedRunId = timelineTargetRunId,
                                 modifier = Modifier.fillMaxSize(),
@@ -530,6 +541,7 @@ fun ServerDashboardScreen(
             if (activeTab == DashboardTab.TIMELINE) {
                 TimelineProfilerScreen(
                     testerState = testerState,
+                    resourceState = resourceState,
                     onJumpToDashboard = { activeTab = DashboardTab.DASHBOARD },
                     initialSelectedRunId = timelineTargetRunId,
                     modifier = Modifier.padding(padding),
@@ -558,6 +570,7 @@ fun ServerDashboardScreen(
             DashboardGeneratorPane(
                 state = state,
                 testerState = testerState,
+                resourceState = resourceState,
                 voiceCatalogState = voiceCatalogState,
                 systemTtsState = systemTtsState,
                 isPreferredTtsEngine = isPreferredTtsEngine,
@@ -616,6 +629,7 @@ fun ServerDashboardScreen(
 private fun DashboardGeneratorPane(
     state: ServerUiState,
     testerState: LoopbackTesterUiState,
+    resourceState: ResourceMonitorUiState,
     voiceCatalogState: VoiceCatalogUiState,
     systemTtsState: SystemTtsRuntimeState,
     isPreferredTtsEngine: Boolean,
@@ -1032,6 +1046,20 @@ private fun DashboardGeneratorPane(
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        latest.resourceProfile?.summary?.let { rs ->
+                            Text(
+                                text = buildString {
+                                    append("生成負荷 [${rs.effectiveBackendBadge.ifBlank { "-" }}]: ")
+                                    append("CPU最大 ${rs.peakCpuPercent.toInt()}%")
+                                    append(" | RAM最大 ${ResourceFormatters.formatMemoryMb(rs.peakPssMb)} (${ResourceFormatters.formatDeltaMb(rs.deltaPssMb)})")
+                                    rs.peakTempC?.let { append(" | ${ResourceFormatters.formatTempC(it)}") }
+                                    rs.peakPowerWatts?.let { append(" | ${ResourceFormatters.formatPowerW(it)}") }
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1134,7 +1162,28 @@ private fun DashboardGeneratorPane(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("端末状態・直近の合成結果", style = MaterialTheme.typography.titleMedium)
-                Text("発熱状態: ${state.telemetry.thermalState} | メモリ使用量: ${state.telemetry.memoryPssMb} MB")
+                val live = if (resourceState.isVisible) resourceState.current else state.telemetry.resourceSample
+                if (live != null && live.timestampMs > 0L) {
+                    val deltaTag = resourceState.modelLoadDeltaMb?.let { " (${ResourceFormatters.formatDeltaMb(it)})" }.orEmpty()
+                    Text(
+                        text = "CPU: ${live.appCpuPercent.toInt()}% (${"%.1f".format(live.activeCores)}/${live.cpuCoreCount}c, ${live.threadCount}T) | RAM: ${ResourceFormatters.formatMemoryMb(live.memoryPssMb)}$deltaTag",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "発熱: ${live.thermalState} (${ResourceFormatters.formatTempC(live.batteryTempC)} / HR ${ResourceFormatters.formatHeadroom(live.thermalHeadroom)}) | 電力: ${ResourceFormatters.formatPowerW(live.powerWatts, live.isCharging)}",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (resourceState.isVisible) {
+                        Text(
+                            text = "実効バックエンド: ${resourceState.effectiveBackend.displayLabel}${resourceState.effectiveBackend.fallbackNote?.let { " ($it)" }.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                } else {
+                    Text("発熱状態: ${state.telemetry.thermalState} | メモリ使用量: ${state.telemetry.memoryPssMb} MB")
+                }
                 val m = state.lastMetrics
                 if (m != null) {
                     Text(

@@ -15,7 +15,12 @@ import com.wearai.localtts.protocol.TtsJson
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.server.engine.EngineRuntimeConfig
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.net.DiagnosticsResponse
 import com.wearai.localtts.server.net.TtsWebSocketServer
+import com.wearai.localtts.server.service.AcceleratorKind
+import com.wearai.localtts.server.service.DiagnosticsResourceSnapshot
+import com.wearai.localtts.server.service.EffectiveBackendInfo
+import com.wearai.localtts.server.service.ResourceSample
 import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -45,6 +50,7 @@ class TtsWebSocketServerTest {
     private lateinit var server: TtsWebSocketServer
     private var port: Int = 0
     private val httpClient = OkHttpClient()
+    private val synthesisEvents = CopyOnWriteArrayList<Pair<Boolean, String>>()
 
     @Before
     fun setUp() {
@@ -53,11 +59,29 @@ class TtsWebSocketServerTest {
             port = ServerSocket(0).use { it.localPort }
             engine = MockPcmTtsEngine(simulatedTtfaMs = 15L, chunkDurationMs = 80, chunkComputeDelayMs = 15L)
             engine.initialize(null, EngineRuntimeConfig())
+            synthesisEvents.clear()
             server = TtsWebSocketServer(
                 host = "127.0.0.1",
                 port = port,
                 engineProvider = { engine },
                 voiceStore = VoiceProfileStore(tempDir),
+                onSynthesisStateChanged = { active, _, uttId ->
+                    synthesisEvents.add(active to uttId)
+                },
+                diagnosticsResourceProvider = {
+                    DiagnosticsResourceSnapshot(
+                        lifecyclePhase = "SERVER_RUNNING",
+                        isSynthesizing = false,
+                        effectiveBackend = EffectiveBackendInfo(
+                            actualAccelerator = AcceleratorKind.MOCK,
+                            shortBadge = "MOCK",
+                            displayLabel = "テスト音源 (CPU軽量)",
+                        ),
+                        baselinePssMb = 100,
+                        modelLoadDeltaMb = 20,
+                        current = ResourceSample(timestampMs = 1_000L, appCpuPercent = 12f, memoryPssMb = 120),
+                    )
+                },
             )
             server.start(wait = false)
             // Brief readiness poll on /health
@@ -97,6 +121,20 @@ class TtsWebSocketServerTest {
         assertEquals("ok", health.status)
         assertEquals("mock-pcm", health.activeEngine)
         assertEquals(24_000, health.sampleRate)
+    }
+
+    @Test
+    fun diagnosticsEndpointIncludesResourceSnapshot() {
+        val resp = httpClient.newCall(
+            Request.Builder().url("http://127.0.0.1:$port/v1/diagnostics").build(),
+        ).execute()
+        assertTrue(resp.isSuccessful)
+        val diag = TtsJson.decodeFromString<DiagnosticsResponse>(resp.body!!.string())
+        assertEquals("ok", diag.status)
+        assertEquals("テスト音源 (CPU軽量)", diag.effectiveBackend)
+        assertNotNull(diag.resource)
+        assertEquals(120, diag.resource!!.current.memoryPssMb)
+        assertEquals(20, diag.resource!!.modelLoadDeltaMb)
     }
 
     @Test
@@ -149,6 +187,8 @@ class TtsWebSocketServerTest {
         assertTrue(receivedFrames.first().isFirstChunk)
         assertTrue(receivedFrames.last().isLastChunk)
         assertEquals(receivedFrames.indices.toList(), receivedFrames.map { it.seqNo })
+        assertTrue("Expected synthesis active=true callback", synthesisEvents.any { it.first && it.second == "utt-stream-1" })
+        assertTrue("Expected synthesis active=false callback", synthesisEvents.any { !it.first && it.second == "utt-stream-1" })
         ws.close(1000, "done")
     }
 

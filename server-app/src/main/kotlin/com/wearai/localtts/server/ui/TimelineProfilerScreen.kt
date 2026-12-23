@@ -52,6 +52,7 @@ import com.wearai.localtts.server.client.TimelinePoint
 import com.wearai.localtts.server.client.TimelineStage
 import com.wearai.localtts.server.client.TimelineTraceBuilder
 import com.wearai.localtts.server.client.TtsTimelineTrace
+import com.wearai.localtts.server.service.ResourceMonitorUiState
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -64,6 +65,7 @@ private val MARKER_B_COLOR = Color(0xFF1E88E5)
 @Composable
 fun TimelineProfilerScreen(
     testerState: LoopbackTesterUiState,
+    resourceState: ResourceMonitorUiState = ResourceMonitorUiState(),
     onJumpToDashboard: () -> Unit,
     initialSelectedRunId: Long? = null,
     modifier: Modifier = Modifier,
@@ -105,15 +107,27 @@ fun TimelineProfilerScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "TTS タイムライン検証",
+            text = "TTS タイムライン・リソース検証",
             style = MaterialTheme.typography.headlineSmall,
         )
         Text(
-            text = "前処理 / 生成 / ストリーム送信 / パケット受信 / 再生のチャンクごとの階段タイムラインと、任意の2点間タイムラグ計測",
+            text = "ライブ使用リソース推移と、前処理 / 生成 / ストリーム送信 / パケット受信 / 再生のチャンクごとの階段タイムライン・任意2点間タイムラグ計測",
             style = MaterialTheme.typography.bodySmall,
         )
 
+        // 0. Live Resource Profiler (always accessible even before a timeline run is captured)
+        LiveResourceProfilerCard(resourceState = resourceState)
+
         if (activeRun == null || trace == null) {
+            val persistedRunWithResource = testerState.history.firstOrNull { it.resourceProfile != null }
+            if (persistedRunWithResource != null && persistedRunWithResource.resourceProfile != null) {
+                RunResourceProfileCard(
+                    runId = persistedRunWithResource.runId,
+                    engineLabel = persistedRunWithResource.engineLabel,
+                    generationCompleteMs = persistedRunWithResource.generationCompleteMs,
+                    profile = persistedRunWithResource.resourceProfile,
+                )
+            }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -170,6 +184,16 @@ fun TimelineProfilerScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+        }
+
+        // 1.5 Per-run Resource Profile & Sparkline
+        activeRun.resourceProfile?.let { profile ->
+            RunResourceProfileCard(
+                runId = activeRun.runId,
+                engineLabel = activeRun.engineLabel,
+                generationCompleteMs = activeRun.generationCompleteMs,
+                profile = profile,
+            )
         }
 
         // 2. 2-Point Time Lag Inspector (Marker A <-> Marker B)

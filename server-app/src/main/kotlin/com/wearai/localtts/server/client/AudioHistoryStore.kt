@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.client
 
+import com.wearai.localtts.server.service.RunResourceProfile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -33,6 +34,7 @@ private data class PersistedHistoryEntry(
     val qualityRating: QualityRating = QualityRating.NONE,
     val memo: String = "",
     val createdAtMs: Long = 0L,
+    val resourceProfile: RunResourceProfile? = null,
 )
 
 @Serializable
@@ -78,6 +80,7 @@ class AudioHistoryStore(
                 cancelled = entry.cancelled,
                 error = entry.error,
                 timeline = null,
+                resourceProfile = entry.resourceProfile,
                 sampleRate = entry.sampleRate,
                 recordedPcm = null, // Lazy-loaded from wavFilePath when played
                 wavFilePath = wavFile?.absolutePath,
@@ -137,6 +140,7 @@ class AudioHistoryStore(
             qualityRating = record.qualityRating,
             memo = record.memo,
             createdAtMs = record.createdAtMs,
+            resourceProfile = record.resourceProfile,
         )
 
         val merged = (listOf(newEntry) + current.entries.filterNot { it.runId == record.runId }).toMutableList()

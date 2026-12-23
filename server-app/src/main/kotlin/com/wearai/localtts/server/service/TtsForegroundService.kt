@@ -113,6 +113,7 @@ class TtsForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleMutex = Mutex()
     private lateinit var watchdog: ThermalMemoryWatchdog
+    private lateinit var resourceMonitor: ResourceMonitor
     private lateinit var voiceStore: VoiceProfileStore
     private lateinit var engineRegistry: EngineRegistry
     private lateinit var sharedEngineHost: SharedTtsEngineHost
@@ -128,6 +129,7 @@ class TtsForegroundService : Service() {
         super.onCreate()
         activeServiceRef = this
         watchdog = ThermalMemoryWatchdog(this)
+        resourceMonitor = ResourceMonitor.getInstance(applicationContext)
         val internalVoices = File(filesDir, "voices").apply { mkdirs() }
         val externalVoices = getExternalFilesDir(null)?.let { File(it, "voices").apply { mkdirs() } }
         voiceStore = VoiceProfileStore(
@@ -204,6 +206,9 @@ class TtsForegroundService : Service() {
         if (::sharedEngineHost.isInitialized) {
             sharedEngineHost.detachServerEngine(dyingEngine)
         }
+        if (::resourceMonitor.isInitialized) {
+            resourceMonitor.onServerStopped()
+        }
         liveEngineRef = null
         activeEngine = null
         releaseWakeLock()
@@ -267,6 +272,7 @@ class TtsForegroundService : Service() {
                         else -> null
                     }
                     val cacheDir = File(filesDir, "runtime_cache").apply { mkdirs() }
+                    resourceMonitor.onServerStarting(normalizedParams)
                     appendStartupLog("初期化開始: ${normalizedParams.engineId} (${normalizedParams.backend.name}) / モデル: ${resolvedModelDir?.name ?: "なし"}")
 
                     engine.initialize(
@@ -287,11 +293,20 @@ class TtsForegroundService : Service() {
                         port = port,
                         engineProvider = { engine },
                         voiceStore = voiceStore,
-                        telemetryProvider = { watchdog.snapshot() },
+                        telemetryProvider = { buildCurrentTelemetrySnapshot() },
                         voicesProvider = { buildLiveVoiceInfos(engine, resolvedModelDir) },
                         activeVoiceIdProvider = { _state.value.activeVoiceId },
                         launchParamsTagProvider = { normalizedParams.compactTag() },
                         inferenceMutex = sharedEngineHost.inferenceMutex,
+                        onSynthesisStateChanged = { active, engId, uttId ->
+                            resourceMonitor.setSynthesisActive(
+                                source = SynthesisSource.WEBSOCKET,
+                                active = active,
+                                engineId = engId,
+                                uttId = uttId,
+                            )
+                        },
+                        diagnosticsResourceProvider = { resourceMonitor.state.value.toDiagnosticsSnapshot() },
                     )
                     server.start(wait = false)
 
@@ -316,7 +331,12 @@ class TtsForegroundService : Service() {
                         is ChibiTtsEngine -> engine.runtimeDiagnostics
                         else -> ""
                     }
-                    val snap = watchdog.snapshot()
+                    resourceMonitor.onServerRunning(
+                        engineId = engine.id,
+                        params = persistedParams,
+                        diagnostics = diagnostics,
+                    )
+                    val snap = buildCurrentTelemetrySnapshot()
                     appendStartupLog("稼働開始 :$port (${normalizedParams.compactTag()})")
                     if (diagnostics.isNotBlank()) {
                         appendStartupLog(diagnostics)
@@ -337,12 +357,21 @@ class TtsForegroundService : Service() {
                         runtimeDiagnostics = diagnostics,
                         statusMessage = "稼働中 :$port (${normalizedParams.compactTag()})",
                     )
-                    updateNotification(buildEndpointSummary(snap.localAddresses, port))
+                    val endpointSummary = buildEndpointSummary(snap.localAddresses, port)
+                    updateNotification(
+                        ResourceFormatters.formatNotificationContent(
+                            endpointSummary = endpointSummary,
+                            state = resourceMonitor.state.value,
+                        ),
+                    )
 
                     telemetryJob = serviceScope.launch {
                         var lastLoggedDiag = diagnostics
+                        var lastNotifMs = System.currentTimeMillis()
+                        var lastNotifSynth = resourceMonitor.state.value.isSynthesizing
+                        var lastNotifThermal = resourceMonitor.state.value.current.thermalState
                         while (isActive) {
-                            val currentSnap = watchdog.snapshot()
+                            val currentSnap = buildCurrentTelemetrySnapshot()
                             val latestDiag = when (val eng = activeEngine) {
                                 is IrodoriTtsOnnxEngine -> eng.runtimeDiagnostics
                                 is IrodoriCpuNativeEngine -> eng.runtimeDiagnostics
@@ -356,6 +385,7 @@ class TtsForegroundService : Service() {
                             if (latestDiag.isNotBlank() && latestDiag != lastLoggedDiag) {
                                 lastLoggedDiag = latestDiag
                                 appendStartupLog(latestDiag)
+                                resourceMonitor.updateServerDiagnostics(latestDiag)
                             }
                             _state.value = _state.value.copy(
                                 telemetry = currentSnap,
@@ -363,7 +393,23 @@ class TtsForegroundService : Service() {
                                 lastMetrics = server.lastMetrics.value,
                                 runtimeDiagnostics = latestDiag,
                             )
-                            delay(1_500L)
+                            val resState = resourceMonitor.state.value
+                            val now = System.currentTimeMillis()
+                            val stateChanged = resState.isSynthesizing != lastNotifSynth ||
+                                resState.current.thermalState != lastNotifThermal
+                            if (stateChanged || (now - lastNotifMs) >= NOTIFICATION_UPDATE_INTERVAL_MS) {
+                                lastNotifMs = now
+                                lastNotifSynth = resState.isSynthesizing
+                                lastNotifThermal = resState.current.thermalState
+                                val ep = buildEndpointSummary(currentSnap.localAddresses, port)
+                                updateNotification(
+                                    ResourceFormatters.formatNotificationContent(
+                                        endpointSummary = ep,
+                                        state = resState,
+                                    ),
+                                )
+                            }
+                            delay(1_000L)
                         }
                     }
                 } catch (ce: CancellationException) {
@@ -604,8 +650,25 @@ class TtsForegroundService : Service() {
             oldEngine?.release()
             activeEngine = null
         }
+        if (::resourceMonitor.isInitialized) {
+            resourceMonitor.onServerStopped()
+        }
         System.gc()
         releaseWakeLock()
+    }
+
+    private fun buildCurrentTelemetrySnapshot(): DeviceTelemetrySnapshot {
+        val sample = if (::resourceMonitor.isInitialized && resourceMonitor.state.value.current.timestampMs > 0L) {
+            resourceMonitor.state.value.current
+        } else {
+            watchdog.sample(isSynthesizing = false)
+        }
+        return DeviceTelemetrySnapshot(
+            thermalState = sample.thermalState,
+            memoryPssMb = sample.memoryPssMb,
+            localAddresses = ThermalMemoryWatchdog.discoverLocalIpv4Addresses(),
+            resourceSample = sample,
+        )
     }
 
     private fun acquireWakeLock() {
@@ -712,6 +775,7 @@ class TtsForegroundService : Service() {
         val state: StateFlow<ServerUiState> = _state.asStateFlow()
 
         private const val MAX_STARTUP_LOG_ENTRIES = 50
+        private const val NOTIFICATION_UPDATE_INTERVAL_MS = 3_000L
 
         private fun formatStartupLogLine(message: String): String {
             val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())

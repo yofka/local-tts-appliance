@@ -20,6 +20,8 @@ import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.engine.VoiceProfile
+import com.wearai.localtts.server.service.ResourceMonitor
+import com.wearai.localtts.server.service.SystemTtsResourceListener
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.VoiceProfileStore
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +89,7 @@ class SharedTtsEngineHost(
     private val hasExplicitConfigProvider: () -> Boolean,
     private val idleTimeoutProvider: () -> Long,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val resourceListener: SystemTtsResourceListener? = null,
 ) {
     /**
      * Shared across [com.wearai.localtts.server.net.SynthesisScheduler] and [LocalTtsSystemService]
@@ -327,6 +330,11 @@ class SharedTtsEngineHost(
                 recordError(engine.id, msg)
                 throw IllegalStateException(msg)
             }
+            resourceListener?.onSystemTtsSynthesisStateChanged(
+                active = true,
+                engineId = engine.id,
+                uttId = effectiveRequest.uttId,
+            )
             try {
                 engine.synthesizeStream(effectiveRequest, cancelFlag).collect { chunk ->
                     if (cancelFlag.get()) return@collect
@@ -349,6 +357,11 @@ class SharedTtsEngineHost(
                     throw t
                 }
             } finally {
+                resourceListener?.onSystemTtsSynthesisStateChanged(
+                    active = false,
+                    engineId = engine.id,
+                    uttId = effectiveRequest.uttId,
+                )
                 if (usedOnDemand) {
                     lifecycleMutex.withLock {
                         rescheduleIdleUnloadLocked()
@@ -407,6 +420,7 @@ class SharedTtsEngineHost(
         // 3. Lazy-load on-demand engine (strictly using the configured engine; never silent fallback)
         inferenceMutex.withLock {
             releaseOnDemandLocked("エンジン切替のため旧インスタンスを解放しました")
+            resourceListener?.onSystemTtsLoading(targetParams)
             _state.value = _state.value.copy(
                 status = SystemTtsRuntimeStatus.LOADING,
                 activeEngineId = targetParams.engineId,
@@ -436,6 +450,12 @@ class SharedTtsEngineHost(
                 onDemandParams = targetParams
                 candidate = null
 
+                resourceListener?.onSystemTtsReadyOnDemand(
+                    engineId = engine.id,
+                    params = targetParams,
+                    diagnostics = extractEngineDiagnostics(engine),
+                )
+
                 _state.value = _state.value.copy(
                     status = SystemTtsRuntimeStatus.READY_ONDEMAND,
                     activeEngineId = engine.id,
@@ -451,6 +471,7 @@ class SharedTtsEngineHost(
                 return@withLock engine to false
             } catch (t: Throwable) {
                 runCatching { candidate?.release() }
+                resourceListener?.onSystemTtsReleased()
                 val friendly = formatFriendlyError(targetParams.engineId, t)
                 recordError(targetParams.engineId, friendly)
                 if (isModelMissingError(t)) {
@@ -469,6 +490,7 @@ class SharedTtsEngineHost(
         if (old != null) {
             runCatching { old.release() }
             System.gc()
+            resourceListener?.onSystemTtsReleased()
             _state.value = _state.value.copy(
                 hasOnDemandLoadedEngine = false,
                 lastNote = reason,
@@ -582,7 +604,19 @@ class SharedTtsEngineHost(
                 configResolver = { prefs.resolveEffectiveConfig() },
                 hasExplicitConfigProvider = { prefs.hasExplicitConfig() },
                 idleTimeoutProvider = { prefs.loadIdleUnloadTimeoutMs() },
+                resourceListener = ResourceMonitor.getInstance(appContext),
             )
+        }
+
+        private fun extractEngineDiagnostics(engine: TtsEngine): String = when (engine) {
+            is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+            is IrodoriCpuNativeEngine -> engine.runtimeDiagnostics
+            is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
+            is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+            is PhononTtsEngine -> engine.runtimeDiagnostics
+            is NeuTtsMiniEngine -> engine.runtimeDiagnostics
+            is ChibiTtsEngine -> engine.runtimeDiagnostics
+            else -> ""
         }
 
         internal suspend fun applyInitialVoice(
