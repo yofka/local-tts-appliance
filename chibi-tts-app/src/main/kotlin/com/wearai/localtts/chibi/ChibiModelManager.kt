@@ -13,8 +13,9 @@ import java.net.URL
 
 data class ChibiResolvedModels(
     val ttsFile: File,
-    val yomiFile: File,
+    val yomiFile: File?,
     val wordsFile: File?,
+    val mecariFile: File?,
 )
 
 data class ChibiDownloadAsset(
@@ -49,6 +50,12 @@ object ChibiModelManager {
             localName = "words.tsv",
             expectedBytes = 193_974L,
         ),
+    )
+
+    val MECARI_ASSET = ChibiDownloadAsset(
+        url = "https://huggingface.co/simulacra-inc/mecari-web/resolve/41b8a8faf84375525da1f8103066c6da9a260897/models/mecari_prons_pitch.bin.xz",
+        localName = "mecari_prons_pitch.bin.xz",
+        expectedBytes = 25_312_888L,
     )
 
     fun primaryModelDir(context: Context): File {
@@ -86,10 +93,11 @@ object ChibiModelManager {
 
     fun resolveModels(
         modelDirs: List<File>,
+        readerMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
         preferredTtsFileName: String = "",
     ): ChibiResolvedModels? {
         for (dir in modelDirs) {
-            val found = resolveInDir(dir, preferredTtsFileName)
+            val found = resolveInDir(dir, readerMode, preferredTtsFileName)
             if (found != null) return found
         }
         return null
@@ -97,6 +105,7 @@ object ChibiModelManager {
 
     fun resolveInDir(
         dir: File,
+        readerMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
         preferredTtsFileName: String = "",
     ): ChibiResolvedModels? {
         if (!dir.isDirectory) return null
@@ -114,13 +123,21 @@ object ChibiModelManager {
         val yomi = files.firstOrNull { it.name.equals("chibi-yomi-int4.gguf", ignoreCase = true) }
             ?: files.firstOrNull { it.name.equals("chibi-yomi-int8.gguf", ignoreCase = true) }
             ?: files.firstOrNull { it.extension.equals("gguf", ignoreCase = true) && it.name.contains("yomi", ignoreCase = true) }
-            ?: return null
         val words = files.firstOrNull { it.name.equals("words.tsv", ignoreCase = true) }
+        val mecari = files.firstOrNull { it.name.equals("mecari_prons_pitch.bin.xz", ignoreCase = true) }
+            ?: files.firstOrNull { it.name.endsWith(".bin.xz", ignoreCase = true) }
+
+        val ready = when (readerMode) {
+            ChibiReaderMode.CHIBI_YOMI -> yomi != null
+            ChibiReaderMode.MECARI -> mecari != null
+        }
+        if (!ready) return null
 
         return ChibiResolvedModels(
             ttsFile = tts,
             yomiFile = yomi,
             wordsFile = words,
+            mecariFile = mecari,
         )
     }
 
@@ -181,7 +198,7 @@ object ChibiModelManager {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "ChibiTtsMinimalEngine/0.2")
+                setRequestProperty("User-Agent", "ChibiTtsMinimalEngine/0.3")
             }
             try {
                 val code = conn.responseCode

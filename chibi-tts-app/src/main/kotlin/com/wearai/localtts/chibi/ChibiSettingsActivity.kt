@@ -46,6 +46,7 @@ class ChibiSettingsActivity : Activity() {
     private lateinit var modelStatusView: TextView
     private lateinit var downloadProgressBar: ProgressBar
     private lateinit var downloadCoreBtn: Button
+    private lateinit var downloadMecariBtn: Button
     private lateinit var modelFileGroup: RadioGroup
     private lateinit var voiceGroup: RadioGroup
     private lateinit var runtimeStatusView: TextView
@@ -86,7 +87,7 @@ class ChibiSettingsActivity : Activity() {
         root.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         col.addView(titleText("Chibi-TTS 超軽量オフライン音声エンジン"))
-        col.addView(bodyText("chibi-yomi 専業・UI/:ui プロセス分離・ONNX/Compose/Mecari 非搭載の最小システム TTS です。"))
+        col.addView(bodyText("ARM64 ネイティブ（V8なし・超省メモリ）と Google Mecari 高精度辞書をチップで切り替えられる最小システム TTS です。"))
 
         // 1. System Preferred Engine
         col.addView(sectionHeader("1. Android 優先エンジン設定"))
@@ -99,18 +100,18 @@ class ChibiSettingsActivity : Activity() {
             },
         )
 
-        // 2. Runtime Backend Chip Selector (Native ARM64 vs Wasm/V8)
-        col.addView(sectionHeader("2. 実行エンジン方式 (モデル選択チップ)"))
-        val chipRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // 2. Runtime & Reader 3-Chip Selector (Native+Yomi / Google Mecari / Wasm+Yomi)
+        col.addView(sectionHeader("2. 実行エンジン・読み解析方式 (選択チップ)"))
+        val chipStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(0, dp(4), 0, dp(4))
         }
         ChibiBackendMode.entries.forEachIndexed { idx, mode ->
             val chip = TextView(this).apply {
                 text = mode.chipLabel
-                textSize = 12.5f
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(9), dp(12), dp(9))
+                textSize = 13f
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(10), dp(14), dp(10))
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -119,18 +120,18 @@ class ChibiSettingsActivity : Activity() {
                     refreshStatus()
                 }
             }
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (idx > 0) leftMargin = dp(8)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (idx > 0) topMargin = dp(6)
             }
-            chipRow.addView(chip, lp)
+            chipStack.addView(chip, lp)
             backendChipButtons[mode] = chip
         }
-        col.addView(chipRow)
+        col.addView(chipStack)
         backendChipSummaryView = bodyText("")
         col.addView(backendChipSummaryView)
 
-        // 3. Models (~10 MB Apache-2.0) + Custom add-voice .gguf
-        col.addView(sectionHeader("3. モデルデータ (約10MB・オフライン動作)"))
+        // 3. Models (~10 MB Apache-2.0 + optional 25 MB Google Mecari)
+        col.addView(sectionHeader("3. モデルデータ (オフライン動作)"))
         modelStatusView = bodyText("")
         col.addView(modelStatusView)
         downloadProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -143,6 +144,11 @@ class ChibiSettingsActivity : Activity() {
             setOnClickListener { startDownload(ChibiModelManager.CORE_YOMI_BUNDLE) }
         }
         col.addView(downloadCoreBtn)
+        downloadMecariBtn = Button(this).apply {
+            text = "任意: Google Mecari 辞書を追加ダウンロード (約25MB)"
+            setOnClickListener { startDownload(listOf(ChibiModelManager.MECARI_ASSET)) }
+        }
+        col.addView(downloadMecariBtn)
 
         col.addView(bodyText("使用する TTS モデル (.gguf / chibi-tts add-voice 追加モデル対応)"))
         modelFileGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
@@ -261,13 +267,15 @@ class ChibiSettingsActivity : Activity() {
         }
 
         val cfg = prefs.load()
-        updateBackendChips(cfg.backendMode)
         val dirs = ChibiModelManager.candidateModelDirs(applicationContext)
-        val resolved = ChibiModelManager.resolveModels(dirs, cfg.preferredTtsFileName)
+        val yomiResolved = ChibiModelManager.resolveModels(dirs, ChibiReaderMode.CHIBI_YOMI, cfg.preferredTtsFileName)
+        val mecariResolved = ChibiModelManager.resolveModels(dirs, ChibiReaderMode.MECARI, cfg.preferredTtsFileName)
+        updateBackendChips(cfg.backendMode, mecariResolved != null)
         val ttsFiles = ChibiModelManager.listTtsModelFiles(dirs)
         val dirPath = ChibiModelManager.primaryModelDir(applicationContext).absolutePath
         modelStatusView.text = buildString {
-            append("chibi-tts + chibi-yomi (10MB): ").append(if (resolved != null) "✅ 配置済み (${resolved.ttsFile.name})" else "❌ 未配置")
+            append("chibi-yomi (10MB): ").append(if (yomiResolved != null) "✅ 配置済み (${yomiResolved.ttsFile.name})" else "❌ 未配置")
+            append("\nGoogle Mecari (25MB): ").append(if (mecariResolved != null) "✅ 配置済み" else "未配置 (任意・高精度読みチップ用)")
             append("\n配置先: ").append(dirPath)
             append("\n※ chibi-tts add-voice で作った .gguf を上記フォルダに置くと選択できます")
         }
@@ -298,10 +306,13 @@ class ChibiSettingsActivity : Activity() {
         }
     }
 
-    private fun updateBackendChips(selected: ChibiBackendMode) {
+    private fun updateBackendChips(selected: ChibiBackendMode, mecariReady: Boolean) {
         val nativeOk = ChibiNativeBridge.isAvailable()
         backendChipButtons.forEach { (mode, chip) ->
             val isSelected = mode == selected
+            val prefix = if (isSelected) "● " else "○ "
+            val suffix = if (mode == ChibiBackendMode.MECARI_V8 && !mecariReady) " [辞書未DL]" else ""
+            chip.text = "$prefix${mode.chipLabel}$suffix"
             val bg = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
                 if (isSelected) {
@@ -317,8 +328,10 @@ class ChibiSettingsActivity : Activity() {
         }
         backendChipSummaryView.text = buildString {
             append("選択中: ").append(selected.summary)
-            if (selected == ChibiBackendMode.NATIVE_ARM64 && !nativeOk) {
+            if (selected == ChibiBackendMode.NATIVE_YOMI && !nativeOk) {
                 append("\n※ この端末 ABI ではネイティブ .so 非対応のため Wasm/V8 へ自動フォールバックします")
+            } else if (selected == ChibiBackendMode.MECARI_V8 && !mecariReady) {
+                append("\n※ 下の「Google Mecari 辞書を追加ダウンロード (約25MB)」を押すと有効化されます（未配置時は chibi-yomi へ自動フォールバック）")
             }
         }
     }
@@ -411,6 +424,7 @@ class ChibiSettingsActivity : Activity() {
     private fun startDownload(assets: List<ChibiDownloadAsset>) {
         downloadJob?.cancel()
         downloadCoreBtn.isEnabled = false
+        downloadMecariBtn.isEnabled = false
         downloadProgressBar.visibility = View.VISIBLE
         downloadProgressBar.progress = 0
 
@@ -431,6 +445,7 @@ class ChibiSettingsActivity : Activity() {
             } finally {
                 downloadProgressBar.visibility = View.GONE
                 downloadCoreBtn.isEnabled = true
+                downloadMecariBtn.isEnabled = true
             }
         }
     }

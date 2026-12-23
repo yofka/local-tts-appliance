@@ -126,10 +126,11 @@ class NativeChibiBackend : ChibiRuntimeBackend {
                     "ARM64 ネイティブライブラリ (libchibi_native_jni.so) が利用できません: ${ChibiNativeBridge.unavailableReason()}",
                 )
             }
+            val yomiFile = requireNotNull(models.yomiFile) { "chibi-yomi モデルが見つかりません" }
             val wordsPath = models.wordsFile?.takeIf { it.isFile && it.canRead() }?.absolutePath.orEmpty()
             val h = ChibiNativeBridge.nativeCreate(
                 models.ttsFile.absolutePath,
-                models.yomiFile.absolutePath,
+                yomiFile.absolutePath,
                 wordsPath,
             )
             if (h == 0L) {

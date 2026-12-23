@@ -8,41 +8,60 @@ import java.io.File
 
 enum class ChibiReaderMode(val id: String, val label: String) {
     CHIBI_YOMI("chibi-yomi", "chibi-yomi (約10MB・最軽量)"),
+    MECARI("mecari", "Google Mecari (約25MB・高精度辞書)"),
     ;
 
     companion object {
-        fun fromId(raw: String?): ChibiReaderMode = CHIBI_YOMI
+        fun fromId(raw: String?): ChibiReaderMode =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: CHIBI_YOMI
     }
 }
 
-enum class ChibiBackendMode(val id: String, val chipLabel: String, val summary: String) {
-    NATIVE_ARM64(
-        id = "native-arm64",
-        chipLabel = "ARM64 ネイティブ (超省メモリ)",
-        summary = "Rust JNI 直接実行・V8 なし (0 MB)・超高速起動",
+enum class ChibiBackendMode(
+    val id: String,
+    val chipLabel: String,
+    val summary: String,
+    val readerMode: ChibiReaderMode,
+) {
+    NATIVE_YOMI(
+        id = "native-yomi",
+        chipLabel = "ARM64 + chibi-yomi (超省メモリ)",
+        summary = "Rust JNI 直接実行・V8 なし (0 MB)・稼働時 ~48 MB PSS・即時起動",
+        readerMode = ChibiReaderMode.CHIBI_YOMI,
     ),
-    WASM_V8(
-        id = "wasm-v8",
-        chipLabel = "Wasm / V8 (従来互換)",
-        summary = "WebView V8 サンドボックス実行 (互換モード)",
+    MECARI_V8(
+        id = "mecari-v8",
+        chipLabel = "Google Mecari 辞書 (高精度読み)",
+        summary = "Google 辞書 (任意25MB) で固有名詞・漢字の読み精度重視・無操作時自動解放",
+        readerMode = ChibiReaderMode.MECARI,
+    ),
+    WASM_YOMI(
+        id = "wasm-yomi",
+        chipLabel = "Wasm/V8 + chibi-yomi (互換)",
+        summary = "WebView V8 サンドボックス実行・chibi-yomi (10MB) 互換モード",
+        readerMode = ChibiReaderMode.CHIBI_YOMI,
     ),
     ;
 
     companion object {
-        fun fromId(raw: String?): ChibiBackendMode =
-            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: NATIVE_ARM64
+        fun fromId(raw: String?): ChibiBackendMode = when (raw?.trim()?.lowercase()) {
+            "native-yomi", "native-arm64" -> NATIVE_YOMI
+            "mecari-v8", "mecari" -> MECARI_V8
+            "wasm-yomi", "wasm-v8" -> WASM_YOMI
+            else -> NATIVE_YOMI
+        }
     }
 }
 
 @Serializable
 data class ChibiConfig(
     val voiceId: String = DEFAULT_VOICE_ID,
-    val backendMode: ChibiBackendMode = ChibiBackendMode.NATIVE_ARM64,
+    val backendMode: ChibiBackendMode = ChibiBackendMode.NATIVE_YOMI,
     val speechSpeed: Float = 1.0f,
     val idleUnloadSec: Int = DEFAULT_IDLE_UNLOAD_SEC,
     val preferredTtsFileName: String = "",
 ) {
-    val readerMode: ChibiReaderMode get() = ChibiReaderMode.CHIBI_YOMI
+    val readerMode: ChibiReaderMode get() = backendMode.readerMode
 
     companion object {
         const val DEFAULT_VOICE_ID = "yamato"
@@ -53,7 +72,7 @@ data class ChibiConfig(
 
 @Serializable
 data class ChibiRuntimeStatus(
-    val diagnostics: String = "待機中 (V8解放済み)",
+    val diagnostics: String = "待機中 (未ロード)",
     val loaded: Boolean = false,
     val availableVoices: List<String> = ChibiConfig.BUILTIN_VOICES,
     val servicePssMb: Double = 0.0,
@@ -65,7 +84,7 @@ data class ChibiRuntimeStatus(
 /**
  * Multi-process safe configuration & live runtime status store backed by atomic JSON files
  * inside [Context.getFilesDir] so `:ui` (`ChibiSettingsActivity`) and the default TTS service
- * process (`ChibiSystemTtsService`) always stay strictly consistent without SharedPreferences caching issues.
+ * process (`ChibiSystemTtsService`) always stay strictly consistent.
  */
 class ChibiPrefs(context: Context) {
     private val filesDir: File = context.applicationContext.filesDir
@@ -79,7 +98,13 @@ class ChibiPrefs(context: Context) {
     fun load(): ChibiConfig = runCatching {
         if (!configFile.isFile) return ChibiConfig()
         val raw = configFile.readText(Charsets.UTF_8)
-        val parsed = json.decodeFromString<ChibiConfig>(raw)
+        val parsed = runCatching { json.decodeFromString<ChibiConfig>(raw) }.getOrElse {
+            // Handle legacy enum names ("NATIVE_ARM64", "WASM_V8") smoothly
+            val migrated = raw
+                .replace("\"NATIVE_ARM64\"", "\"NATIVE_YOMI\"")
+                .replace("\"WASM_V8\"", "\"WASM_YOMI\"")
+            json.decodeFromString<ChibiConfig>(migrated)
+        }
         parsed.copy(
             voiceId = parsed.voiceId.trim().ifBlank { ChibiConfig.DEFAULT_VOICE_ID },
             speechSpeed = parsed.speechSpeed.coerceIn(0.5f, 1.8f),

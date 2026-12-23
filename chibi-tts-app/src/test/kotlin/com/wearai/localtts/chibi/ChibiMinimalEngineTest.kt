@@ -41,40 +41,55 @@ class ChibiMinimalEngineTest {
     }
 
     @Test
-    fun modelResolutionSupportsDefaultAndCustomAddVoiceGguf() {
+    fun modelResolutionSupportsYomiMecariAndCustomAddVoiceGguf() {
         val dir = tempFolder.newFolder("chibi_models")
         File(dir, "chibi-tts-int4.gguf").writeBytes(ByteArray(32))
-        // Without yomi, not ready
-        assertNull(ChibiModelManager.resolveInDir(dir))
+        // Without yomi or mecari, neither mode is ready
+        assertNull(ChibiModelManager.resolveInDir(dir, ChibiReaderMode.CHIBI_YOMI))
+        assertNull(ChibiModelManager.resolveInDir(dir, ChibiReaderMode.MECARI))
 
         File(dir, "chibi-yomi-int4.gguf").writeBytes(ByteArray(32))
         File(dir, "words.tsv").writeText("test\tテスト\n")
-        val defaultModels = ChibiModelManager.resolveInDir(dir)
+        val defaultModels = ChibiModelManager.resolveInDir(dir, ChibiReaderMode.CHIBI_YOMI)
         assertNotNull(defaultModels)
         assertEquals("chibi-tts-int4.gguf", defaultModels!!.ttsFile.name)
-        assertEquals("chibi-yomi-int4.gguf", defaultModels.yomiFile.name)
+        assertEquals("chibi-yomi-int4.gguf", defaultModels.yomiFile?.name)
         assertEquals("words.tsv", defaultModels.wordsFile?.name)
+        assertNull(ChibiModelManager.resolveInDir(dir, ChibiReaderMode.MECARI))
+
+        // Add Google Mecari dictionary
+        File(dir, "mecari_prons_pitch.bin.xz").writeBytes(ByteArray(64))
+        val mecariModels = ChibiModelManager.resolveInDir(dir, ChibiReaderMode.MECARI)
+        assertNotNull(mecariModels)
+        assertEquals("mecari_prons_pitch.bin.xz", mecariModels!!.mecariFile?.name)
 
         // Add custom chibi-tts add-voice model and select it explicitly
         File(dir, "chibi-tts-custom-alice.gguf").writeBytes(ByteArray(64))
         val listed = ChibiModelManager.listTtsModelFiles(listOf(dir)).map { it.name }
         assertEquals(listOf("chibi-tts-custom-alice.gguf", "chibi-tts-int4.gguf"), listed)
 
-        val customModels = ChibiModelManager.resolveInDir(dir, "chibi-tts-custom-alice.gguf")
+        val customModels = ChibiModelManager.resolveInDir(dir, ChibiReaderMode.CHIBI_YOMI, "chibi-tts-custom-alice.gguf")
         assertNotNull(customModels)
         assertEquals("chibi-tts-custom-alice.gguf", customModels!!.ttsFile.name)
     }
 
     @Test
-    fun defaultConfigUsesNativeArm64AndAggressive15SecUnload() {
+    fun defaultConfigUsesNativeYomiAndSupportsAllThreeChips() {
         val cfg = ChibiConfig()
-        assertEquals(ChibiBackendMode.NATIVE_ARM64, cfg.backendMode)
+        assertEquals(ChibiBackendMode.NATIVE_YOMI, cfg.backendMode)
+        assertEquals(ChibiReaderMode.CHIBI_YOMI, cfg.readerMode)
         assertEquals(15, cfg.idleUnloadSec)
         assertEquals("yamato", cfg.voiceId)
-        assertEquals(96L * 1024L * 1024L, V8ChibiWasmBackend.V8_MAX_HEAP_BYTES)
-        assertEquals(ChibiBackendMode.WASM_V8, ChibiBackendMode.fromId("wasm-v8"))
-        assertEquals(ChibiBackendMode.NATIVE_ARM64, ChibiBackendMode.fromId("native-arm64"))
-        assertEquals(ChibiBackendMode.NATIVE_ARM64, ChibiBackendMode.fromId("unknown"))
+        assertEquals(96L * 1024L * 1024L, V8ChibiWasmBackend.V8_YOMI_MAX_HEAP_BYTES)
+        assertEquals(512L * 1024L * 1024L, V8ChibiWasmBackend.V8_MECARI_MAX_HEAP_BYTES)
+
+        assertEquals(ChibiBackendMode.NATIVE_YOMI, ChibiBackendMode.fromId("native-yomi"))
+        assertEquals(ChibiBackendMode.NATIVE_YOMI, ChibiBackendMode.fromId("native-arm64"))
+        assertEquals(ChibiBackendMode.MECARI_V8, ChibiBackendMode.fromId("mecari-v8"))
+        assertEquals(ChibiBackendMode.MECARI_V8, ChibiBackendMode.fromId("mecari"))
+        assertEquals(ChibiBackendMode.WASM_YOMI, ChibiBackendMode.fromId("wasm-yomi"))
+        assertEquals(ChibiBackendMode.WASM_YOMI, ChibiBackendMode.fromId("wasm-v8"))
+        assertEquals(ChibiBackendMode.NATIVE_YOMI, ChibiBackendMode.fromId("unknown"))
     }
 
     @Test

@@ -82,7 +82,11 @@ val syncChibiMinimalAssets by tasks.registering(Sync::class) {
             "chibi_yomi.js",
             "chibi_yomi_relaxed.wasm",
             "chibi_yomi_simd.wasm",
+            "layer1.js",
+            "mecari_wasm_wrapper.js",
+            "mecari_wasm_wrapper.wasm",
             "LICENSE_CHIBI_RUNTIME",
+            "LICENSE_MECARI",
         )
     }
     into(layout.buildDirectory.dir("generated/chibi-minimal-assets/chibi"))

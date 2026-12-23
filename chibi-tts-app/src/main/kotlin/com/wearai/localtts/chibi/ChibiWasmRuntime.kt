@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ExecutionException
@@ -69,6 +70,7 @@ private data class JsSynthResp(
 
 class V8ChibiWasmBackend(
     private val context: Context,
+    private val readerMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
 ) : ChibiRuntimeBackend {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -107,11 +109,15 @@ class V8ChibiWasmBackend(
 
                 val params = IsolateStartupParameters().apply {
                     if (sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_ISOLATE_MAX_HEAP_SIZE)) {
-                        // chibi-tts + chibi-yomi Wasm linear memory is ~14 MB; cap V8 heap tightly at 96 MB.
-                        setMaxHeapSizeBytes(V8_MAX_HEAP_BYTES)
+                        val maxHeap = if (readerMode == ChibiReaderMode.MECARI) {
+                            V8_MECARI_MAX_HEAP_BYTES
+                        } else {
+                            V8_YOMI_MAX_HEAP_BYTES
+                        }
+                        setMaxHeapSizeBytes(maxHeap)
                     }
                     if (sb.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) {
-                        setMaxEvaluationReturnSizeBytes(24 * 1024 * 1024)
+                        setMaxEvaluationReturnSizeBytes(32 * 1024 * 1024)
                     }
                 }
                 val iso = sb.createIsolate(params)
@@ -129,26 +135,43 @@ class V8ChibiWasmBackend(
                     iso.evaluateJavaScriptAsync("__chibiInitTts('tts_wasm', 'tts_model')").awaitSuspend(),
                 )
 
-                iso.evaluateJavaScriptAsync(readAssetText("chibi/chibi_yomi.js")).awaitSuspend()
-                val yomiWasm = if (relaxedSimd) "chibi/chibi_yomi_relaxed.wasm" else "chibi/chibi_yomi_simd.wasm"
-                provideRequiredData(iso, "yomi_wasm", readAssetBytes(yomiWasm))
-                provideRequiredData(iso, "yomi_model", models.yomiFile.readBytes())
-                val wordsKey = if (models.wordsFile != null && models.wordsFile.isFile && models.wordsFile.canRead()) {
-                    provideRequiredData(iso, "yomi_words", models.wordsFile.readBytes())
-                    "'yomi_words'"
-                } else {
-                    "''"
+                val readerInit = when (readerMode) {
+                    ChibiReaderMode.CHIBI_YOMI -> {
+                        val yomiFile = requireNotNull(models.yomiFile) { "chibi-yomi モデルが見つかりません" }
+                        iso.evaluateJavaScriptAsync(readAssetText("chibi/chibi_yomi.js")).awaitSuspend()
+                        val yomiWasm = if (relaxedSimd) "chibi/chibi_yomi_relaxed.wasm" else "chibi/chibi_yomi_simd.wasm"
+                        provideRequiredData(iso, "yomi_wasm", readAssetBytes(yomiWasm))
+                        provideRequiredData(iso, "yomi_model", yomiFile.readBytes())
+                        val wordsKey = if (models.wordsFile != null && models.wordsFile.isFile && models.wordsFile.canRead()) {
+                            provideRequiredData(iso, "yomi_words", models.wordsFile.readBytes())
+                            "'yomi_words'"
+                        } else {
+                            "''"
+                        }
+                        json.decodeFromString<JsReaderInitResp>(
+                            iso.evaluateJavaScriptAsync("__chibiInitYomi('yomi_wasm', 'yomi_model', $wordsKey)").awaitSuspend(),
+                        )
+                    }
+
+                    ChibiReaderMode.MECARI -> {
+                        val mecariFile = requireNotNull(models.mecariFile) { "Google Mecari 辞書 (mecari_prons_pitch.bin.xz) が見つかりません" }
+                        iso.evaluateJavaScriptAsync(readAssetText("chibi/layer1.js")).awaitSuspend()
+                        iso.evaluateJavaScriptAsync(readAssetText("chibi/mecari_wasm_wrapper.js")).awaitSuspend()
+                        provideRequiredData(iso, "mecari_wasm", readAssetBytes("chibi/mecari_wasm_wrapper.wasm"))
+                        val keys = provideFileInChunks(iso, "mecari_model", mecariFile, CHUNK_BYTES)
+                        val keysJson = json.encodeToString(keys)
+                        json.decodeFromString<JsReaderInitResp>(
+                            iso.evaluateJavaScriptAsync("__chibiInitMecari('mecari_wasm', ${json.encodeToString(keysJson)})").awaitSuspend(),
+                        )
+                    }
                 }
-                val readerInit = json.decodeFromString<JsReaderInitResp>(
-                    iso.evaluateJavaScriptAsync("__chibiInitYomi('yomi_wasm', 'yomi_model', $wordsKey)").awaitSuspend(),
-                )
 
                 _voices = ttsInit.voices.ifEmpty { ChibiConfig.BUILTIN_VOICES }
                 val simdTag = if (relaxedSimd) "relaxed-simd" else "simd"
-                _diagnostics = "稼働中 (V8/$simdTag) | ${models.ttsFile.name} | Wasm=${"%.1f".format(ttsInit.wasmMemoryMb + readerInit.wasmMemoryMb)}MB"
+                _diagnostics = "稼働中 (V8/$simdTag | ${readerMode.id}) | ${models.ttsFile.name} | Wasm=${"%.1f".format(ttsInit.wasmMemoryMb + readerInit.wasmMemoryMb)}MB"
             } catch (t: Throwable) {
                 closeInternal()
-                _diagnostics = "初期化エラー: ${t::class.simpleName}: ${t.message}"
+                _diagnostics = "初期化エラー (V8/${readerMode.id}): ${t::class.simpleName}: ${t.message}"
                 throw t
             }
         }
@@ -206,6 +229,28 @@ class V8ChibiWasmBackend(
         }
     }
 
+    private fun provideFileInChunks(iso: JavaScriptIsolate, prefix: String, file: File, chunkSize: Int): List<String> {
+        val keys = ArrayList<String>()
+        val buf = ByteArray(chunkSize)
+        var idx = 0
+        file.inputStream().buffered().use { input ->
+            while (true) {
+                var filled = 0
+                while (filled < chunkSize) {
+                    val n = input.read(buf, filled, chunkSize - filled)
+                    if (n <= 0) break
+                    filled += n
+                }
+                if (filled <= 0) break
+                val key = "${prefix}_$idx"
+                provideRequiredData(iso, key, if (filled == chunkSize) buf.copyOf() else buf.copyOf(filled))
+                keys.add(key)
+                idx++
+            }
+        }
+        return keys
+    }
+
     private fun readAssetText(path: String): String =
         context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
 
@@ -213,7 +258,9 @@ class V8ChibiWasmBackend(
         context.assets.open(path).use { it.readBytes() }
 
     companion object {
-        internal const val V8_MAX_HEAP_BYTES = 96L * 1024L * 1024L
+        internal const val V8_YOMI_MAX_HEAP_BYTES = 96L * 1024L * 1024L
+        internal const val V8_MECARI_MAX_HEAP_BYTES = 512L * 1024L * 1024L
+        private const val CHUNK_BYTES = 4 * 1024 * 1024
         private val DIRECT_EXECUTOR = Executor { it.run() }
 
         private suspend fun <T> ListenableFuture<T>.awaitSuspend(): T =
@@ -238,21 +285,22 @@ class V8ChibiWasmBackend(
 class ChibiModelMissingException(message: String) : IllegalStateException(message)
 
 /**
- * Service-process host managing the lightweight Chibi-TTS runtime with:
- *  - Lazy on-demand loading (0 MB V8 footprint until first speech request)
- *  - Aggressive idle auto-unload (15 s default) + immediate release on [onTrimMemory]
- *  - Automatic custom `.gguf` voice discovery (`chibi-tts add-voice`) published to `:ui` via [ChibiPrefs]
+ * Service-process host managing the Chibi-TTS runtime across all 3 selectable chips:
+ *  - [ChibiBackendMode.NATIVE_YOMI]: Rust ARM64 JNI (`0 MB V8`, ~48 MB active PSS)
+ *  - [ChibiBackendMode.MECARI_V8]: Google Mecari high-accuracy dictionary (V8 + 15s auto-unload)
+ *  - [ChibiBackendMode.WASM_YOMI]: V8 Wasm `chibi-yomi` fallback/compatibility mode
  */
 class ChibiEngineHost(
     private val context: Context,
     private val backendFactory: (ChibiBackendMode) -> ChibiRuntimeBackend = { mode ->
         when (mode) {
-            ChibiBackendMode.NATIVE_ARM64 -> if (ChibiNativeBridge.isAvailable()) {
+            ChibiBackendMode.NATIVE_YOMI -> if (ChibiNativeBridge.isAvailable()) {
                 NativeChibiBackend()
             } else {
-                V8ChibiWasmBackend(context)
+                V8ChibiWasmBackend(context, ChibiReaderMode.CHIBI_YOMI)
             }
-            ChibiBackendMode.WASM_V8 -> V8ChibiWasmBackend(context)
+            ChibiBackendMode.MECARI_V8 -> V8ChibiWasmBackend(context, ChibiReaderMode.MECARI)
+            ChibiBackendMode.WASM_YOMI -> V8ChibiWasmBackend(context, ChibiReaderMode.CHIBI_YOMI)
         }
     },
     private val prefs: ChibiPrefs = ChibiPrefs(context),
@@ -262,6 +310,7 @@ class ChibiEngineHost(
     private var activeBackend: ChibiRuntimeBackend? = null
     private var loadedBackendMode: ChibiBackendMode? = null
     private var loadedTtsFilePath: String? = null
+    private var fallbackNote: String? = null
     private var idleUnloadJob: Job? = null
 
     @Volatile
@@ -276,6 +325,7 @@ class ChibiEngineHost(
     val diagnostics: String
         get() = buildString {
             append(activeBackend?.diagnostics ?: "待機中 (未ロード)")
+            fallbackNote?.let { append(" | ").append(it) }
             lastSynthSummary?.let { append("\n直近合成: ").append(it) }
             lastError?.let { append("\n直近エラー: ").append(it) }
         }
@@ -343,25 +393,36 @@ class ChibiEngineHost(
     }
 
     private suspend fun ensureLoaded(
-        backendMode: ChibiBackendMode,
+        requestedMode: ChibiBackendMode,
         preferredTtsFileName: String,
     ): ChibiRuntimeBackend {
-        val models = ChibiModelManager.resolveModels(
-            ChibiModelManager.candidateModelDirs(context),
-            preferredTtsFileName,
-        ) ?: throw ChibiModelMissingException("chibi-tts / chibi-yomi モデル (約10MB) が未配置です")
+        val dirs = ChibiModelManager.candidateModelDirs(context)
+        val directModels = ChibiModelManager.resolveModels(dirs, requestedMode.readerMode, preferredTtsFileName)
+        val (effectiveMode, models, note) = if (directModels != null) {
+            Triple(requestedMode, directModels, null)
+        } else if (requestedMode == ChibiBackendMode.MECARI_V8) {
+            val yomiFallback = ChibiModelManager.resolveModels(dirs, ChibiReaderMode.CHIBI_YOMI, preferredTtsFileName)
+                ?: throw ChibiModelMissingException("Google Mecari 辞書 (25MB) および chibi-yomi (10MB) が未配置です")
+            Triple(ChibiBackendMode.NATIVE_YOMI, yomiFallback, "Mecari未配置のためchibi-yomiへ自動フォールバック")
+        } else {
+            val mecariFallback = ChibiModelManager.resolveModels(dirs, ChibiReaderMode.MECARI, preferredTtsFileName)
+                ?: throw ChibiModelMissingException("chibi-tts / chibi-yomi モデル (約10MB) が未配置です")
+            Triple(ChibiBackendMode.MECARI_V8, mecariFallback, "chibi-yomi未配置のためMecariへ自動フォールバック")
+        }
+
+        fallbackNote = note
         val targetPath = models.ttsFile.absolutePath
         val existing = activeBackend
-        if (existing != null && existing.isLoaded && loadedBackendMode == backendMode && loadedTtsFilePath == targetPath) {
+        if (existing != null && existing.isLoaded && loadedBackendMode == effectiveMode && loadedTtsFilePath == targetPath) {
             return existing
         }
-        if (existing != null && loadedBackendMode != backendMode) {
+        if (existing != null && loadedBackendMode != effectiveMode) {
             runCatching { existing.close() }
             activeBackend = null
         }
-        val backend = activeBackend ?: backendFactory(backendMode).also { activeBackend = it }
+        val backend = activeBackend ?: backendFactory(effectiveMode).also { activeBackend = it }
         backend.initialize(models)
-        loadedBackendMode = backendMode
+        loadedBackendMode = effectiveMode
         loadedTtsFilePath = targetPath
         publishStatus()
         return backend
@@ -386,6 +447,7 @@ class ChibiEngineHost(
             synthMutex.withLock {
                 activeBackend?.close()
                 loadedTtsFilePath = null
+                fallbackNote = null
                 publishStatus()
             }
         }
@@ -403,9 +465,13 @@ class ChibiEngineHost(
             mem.totalPss / 1024.0
         }.getOrDefault(0.0)
         val backend = activeBackend
+        val diagText = buildString {
+            append(backend?.diagnostics ?: "待機中 (未ロード)")
+            fallbackNote?.let { append(" | ").append(it) }
+        }
         prefs.saveStatus(
             ChibiRuntimeStatus(
-                diagnostics = backend?.diagnostics ?: "待機中 (未ロード)",
+                diagnostics = diagText,
                 loaded = backend?.isLoaded == true,
                 availableVoices = backend?.availableVoices?.ifEmpty { ChibiConfig.BUILTIN_VOICES }
                     ?: ChibiConfig.BUILTIN_VOICES,
