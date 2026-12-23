@@ -16,10 +16,10 @@ if(LOCAL_TTS_ENABLE_MNN)
     set(MNN_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mnn/include")
     set(MNN_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 
-    if(NOT EXISTS "${MNN_INCLUDE_DIR}" OR NOT EXISTS "${MNN_LIB_DIR}/libMNN.so")
+    if(NOT EXISTS "${MNN_INCLUDE_DIR}/llm/llm.hpp" OR NOT EXISTS "${MNN_LIB_DIR}/libMNN.so" OR NOT EXISTS "${MNN_LIB_DIR}/libllm.so")
         message(FATAL_ERROR
             "LOCAL_TTS_ENABLE_MNN=ON requires MNN headers in ${MNN_INCLUDE_DIR} "
-            "and libMNN.so in ${MNN_LIB_DIR}. Run server-app/scripts/build_mnn_android.sh first.")
+            "and libMNN.so + libllm.so in ${MNN_LIB_DIR}. Run server-app/scripts/build_mnn_android.ps1 (or .sh) first.")
     endif()
 
     target_compile_definitions(localtts_qwen3_jni PRIVATE LOCAL_TTS_ENABLE_MNN=1)
@@ -39,6 +39,11 @@ if(LOCAL_TTS_ENABLE_MNN)
         mnn_llm
         ${log-lib}
     )
+    if(EXISTS "${MNN_LIB_DIR}/libMNN_Express.so")
+        add_library(mnn_express SHARED IMPORTED)
+        set_target_properties(mnn_express PROPERTIES IMPORTED_LOCATION "${MNN_LIB_DIR}/libMNN_Express.so")
+        target_link_libraries(localtts_qwen3_jni PRIVATE mnn_express)
+    endif()
 else()
     target_link_libraries(localtts_qwen3_jni PRIVATE
         ${log-lib}

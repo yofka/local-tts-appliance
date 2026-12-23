@@ -21,11 +21,17 @@ internal object Qwen3MnnNativeBridge {
     var isNativeLoaded: Boolean = false
         private set
 
+    @Volatile
+    var loadError: String? = null
+        private set
+
     init {
         isNativeLoaded = try {
             System.loadLibrary("localtts_qwen3_jni")
+            loadError = null
             true
-        } catch (_: UnsatisfiedLinkError) {
+        } catch (e: UnsatisfiedLinkError) {
+            loadError = e.message ?: e::class.simpleName
             false
         }
     }
@@ -101,10 +107,11 @@ class Qwen3TtsMnnEngine : TtsEngine {
 
     override suspend fun initialize(modelDir: File?, config: EngineRuntimeConfig) = withContext(Dispatchers.IO) {
         require(Qwen3MnnNativeBridge.isNativeLoaded) {
-            "Native library liblocaltts_qwen3_jni.so is not packaged in this build."
+            val detail = Qwen3MnnNativeBridge.loadError?.let { " ($it)" }.orEmpty()
+            "Native library liblocaltts_qwen3_jni.so is not packaged or failed to load in this build$detail."
         }
         require(Qwen3MnnNativeBridge.nativeIsMnnLinked()) {
-            "JNI bridge compiled without MNN (LOCAL_TTS_ENABLE_MNN=OFF). Run server-app/scripts/build_mnn_android.sh first."
+            "JNI bridge compiled without MNN (LOCAL_TTS_ENABLE_MNN=OFF). Run server-app/scripts/build_mnn_android.ps1 (or .sh) first."
         }
         val dir = requireNotNull(modelDir) { "modelDir is required for Qwen3TtsMnnEngine" }
         require(dir.isDirectory) { "Model directory does not exist: ${dir.absolutePath}" }

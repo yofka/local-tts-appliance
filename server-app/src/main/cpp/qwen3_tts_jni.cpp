@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -11,7 +12,6 @@
 
 #ifdef LOCAL_TTS_ENABLE_MNN
 #include "llm/llm.hpp"
-#include "omni.hpp"
 #endif
 
 namespace {
@@ -19,6 +19,22 @@ namespace {
 constexpr const char* kTag = "LocalTtsQwen3JNI";
 constexpr int kSampleRate = 24000;
 constexpr int kSamplesPerChunk = 1920 * 4; // 4 frames @ 12.5 Hz (~320 ms)
+
+std::string escapeJsonString(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (char c : input) {
+        switch (c) {
+            case '\\': out += "\\\\"; break;
+            case '"': out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
 
 struct Qwen3Context {
     std::string modelDir;
@@ -98,12 +114,13 @@ Java_com_wearai_localtts_server_engine_Qwen3MnnNativeBridge_nativeInit(
     // Apply PR #5064-aligned runtime & sampling configuration to avoid greedy digital silence loops
     std::string runtimeConfig =
         "{"
-        "\"backend_type\":\"" + ctx->backend + "\","
+        "\"backend_type\":\"" + escapeJsonString(ctx->backend) + "\","
         "\"thread_num\":" + std::to_string(ctx->backend == "opencl" ? 68 : ctx->threads) + ","
         "\"precision\":\"low\","
         "\"memory\":\"low\","
+        "\"async\":false,"
         "\"use_mmap\":" + std::string(ctx->useMmap ? "true" : "false") + ","
-        "\"tmp_path\":\"" + ctx->gpuCacheDir + "\","
+        "\"tmp_path\":\"" + escapeJsonString(ctx->gpuCacheDir) + "\","
         "\"sampler_type\":\"mixed\","
         "\"mixed_samplers\":[\"topK\",\"topP\",\"temperature\",\"penalty\"],"
         "\"temperature\":" + std::to_string(ctx->temperature) + ","
@@ -112,7 +129,10 @@ Java_com_wearai_localtts_server_engine_Qwen3MnnNativeBridge_nativeInit(
         "\"repetition_penalty\":" + std::to_string(ctx->repetitionPenalty) +
         "}";
     ctx->llm->set_config(runtimeConfig);
-    ctx->llm->load();
+    if (!ctx->llm->load()) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "Failed to load MNN Qwen3-TTS model from %s", configPath.c_str());
+        return 0;
+    }
     __android_log_print(ANDROID_LOG_INFO, kTag, "Initialized MNN Qwen3-TTS (%s, backend=%s)",
                         ctx->modelDir.c_str(), ctx->backend.c_str());
     return reinterpret_cast<jlong>(ctx.release());
@@ -137,10 +157,12 @@ Java_com_wearai_localtts_server_engine_Qwen3MnnNativeBridge_nativeLoadSpeakerRef
 
 #ifdef LOCAL_TTS_ENABLE_MNN
     if (!ctx->llm || ctx->refWavPath.empty()) return JNI_FALSE;
-    // Pre-cache speaker reference path / embedding in MNN Omni runtime
-    std::string refCfg = "{\"ref_audio\":\"" + ctx->refWavPath + "\"}";
-    ctx->llm->set_config(refCfg);
-    __android_log_print(ANDROID_LOG_INFO, kTag, "Cached speaker reference WAV: %s", ctx->refWavPath.c_str());
+    std::ifstream refFile(ctx->refWavPath, std::ios::binary);
+    if (!refFile.good()) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "Speaker reference WAV unreadable: %s", ctx->refWavPath.c_str());
+        return JNI_FALSE;
+    }
+    __android_log_print(ANDROID_LOG_INFO, kTag, "Set speaker reference WAV: %s", ctx->refWavPath.c_str());
     return JNI_TRUE;
 #else
     return JNI_FALSE;
@@ -165,67 +187,103 @@ Java_com_wearai_localtts_server_engine_Qwen3MnnNativeBridge_nativeSynthesizeStre
     const std::string textStr = jstringToStdString(env, text);
     const std::string langStr = jstringToStdString(env, language);
     const std::string instructStr = jstringToStdString(env, styleInstruct);
-    (void)textStr;
-    (void)langStr;
     (void)instructStr;
-    (void)maxFrames;
 
 #ifdef LOCAL_TTS_ENABLE_MNN
+    if (!ctx->llm) return -1;
+
     jclass cbClass = env->GetObjectClass(callback);
     jmethodID onChunkMethod = env->GetMethodID(cbClass, "onChunk", "([BIZ)Z");
+    env->DeleteLocalRef(cbClass);
     if (!onChunkMethod) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "Failed to resolve PcmChunkCallback.onChunk");
         return -2;
     }
 
-    auto* omni = dynamic_cast<MNN::Transformer::Omni*>(ctx->llm.get());
-    if (!omni) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag, "Loaded MNN Llm instance is not an Omni Qwen3-TTS runtime");
-        return -3;
-    }
-
-    // Configure per-utterance language and max codec frames
-    std::string reqCfg =
-        "{\"language\":\"" + langStr + "\",\"max_frames\":" + std::to_string(maxFrames) + "}";
-    ctx->llm->set_config(reqCfg);
-
-    std::vector<float> waveform;
-    omni->generateWavform(textStr, waveform);
-
-    // Stream decoded waveform in fixed PCM16LE chunks with barge-in abort checks
-    const size_t totalSamples = waveform.size();
     int seq = 0;
-    for (size_t offset = 0; offset < totalSamples; offset += kSamplesPerChunk) {
-        const size_t count = std::min<size_t>(kSamplesPerChunk, totalSamples - offset);
-        const bool isLast = (offset + count >= totalSamples);
+    size_t emittedSamples = 0;
+    bool cancelled = false;
+    bool hadAllocError = false;
+    bool hadJniException = false;
 
-        jbyteArray chunkArray = env->NewByteArray(static_cast<jsize>(count * 2));
-        if (!chunkArray) return -4;
-
-        std::vector<int16_t> pcm16(count);
-        for (size_t i = 0; i < count; ++i) {
-            float s = waveform[offset + i];
-            if (s > 1.0f) s = 1.0f;
-            if (s < -1.0f) s = -1.0f;
-            pcm16[i] = static_cast<int16_t>(std::lrintf(s * 32767.0f));
+    ctx->llm->setWavformCallback([&](const float* data, size_t totalSamples, bool lastFromMnn) -> bool {
+        if (cancelled || hadAllocError || hadJniException) {
+            return true;
         }
-
-        env->SetByteArrayRegion(
-            chunkArray,
-            0,
-            static_cast<jsize>(count * 2),
-            reinterpret_cast<const jbyte*>(pcm16.data())
-        );
-
-        jboolean keepGoing = env->CallBooleanMethod(callback, onChunkMethod, chunkArray, seq++, isLast ? JNI_TRUE : JNI_FALSE);
-        env->DeleteLocalRef(chunkArray);
-
-        if (env->ExceptionCheck() || keepGoing == JNI_FALSE) {
-            return 0; // Cancelled cleanly by barge-in
+        if (!data || totalSamples == 0) {
+            return true;
         }
+        for (size_t offset = 0; offset < totalSamples; offset += kSamplesPerChunk) {
+            const size_t count = std::min<size_t>(kSamplesPerChunk, totalSamples - offset);
+            const bool isLast = lastFromMnn && (offset + count >= totalSamples);
+
+            jbyteArray chunkArray = env->NewByteArray(static_cast<jsize>(count * 2));
+            if (!chunkArray) {
+                hadAllocError = true;
+                return true;
+            }
+
+            std::vector<int16_t> pcm16(count);
+            for (size_t i = 0; i < count; ++i) {
+                float s = data[offset + i];
+                if (s > 1.0f) s = 1.0f;
+                if (s < -1.0f) s = -1.0f;
+                pcm16[i] = static_cast<int16_t>(std::lrintf(s * 32767.0f));
+            }
+
+            env->SetByteArrayRegion(
+                chunkArray,
+                0,
+                static_cast<jsize>(count * 2),
+                reinterpret_cast<const jbyte*>(pcm16.data())
+            );
+
+            jboolean keepGoing = env->CallBooleanMethod(
+                callback, onChunkMethod, chunkArray, seq++, isLast ? JNI_TRUE : JNI_FALSE);
+            env->DeleteLocalRef(chunkArray);
+            emittedSamples += count;
+
+            if (env->ExceptionCheck()) {
+                hadJniException = true;
+                return true;
+            }
+            if (keepGoing == JNI_FALSE) {
+                cancelled = true;
+                return true;
+            }
+        }
+        return true;
+    });
+
+    const std::string effectiveLang = langStr.empty() ? "auto" : langStr;
+    const int effectiveMaxFrames = maxFrames > 0 ? maxFrames : 256;
+    const bool ok = ctx->llm->generateTTS(textStr, effectiveLang, effectiveMaxFrames, ctx->refWavPath);
+    ctx->llm->setWavformCallback(nullptr);
+
+    if (hadJniException) {
+        return -7;
+    }
+    if (hadAllocError) {
+        return -4;
+    }
+    if (cancelled) {
+        return 0;
+    }
+    if (!ok) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag,
+                            "MNN Llm::generateTTS failed (lang=%s, maxFrames=%d, ref=%s)",
+                            effectiveLang.c_str(), effectiveMaxFrames, ctx->refWavPath.c_str());
+        return -5;
+    }
+    if (emittedSamples == 0) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "MNN Llm::generateTTS produced 0 audio samples");
+        return -6;
     }
     return 0;
 #else
+    (void)textStr;
+    (void)langStr;
+    (void)maxFrames;
     return -100; // MNN not linked
 #endif
 }

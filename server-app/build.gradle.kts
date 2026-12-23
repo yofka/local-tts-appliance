@@ -11,6 +11,9 @@ val localSdkDir: String? = rootProject.file("local.properties").takeIf { it.isFi
     Properties().apply { propsFile.inputStream().use(::load) }.getProperty("sdk.dir")
 } ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 
+val mnnStaged = file("src/main/jniLibs/arm64-v8a/libMNN.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libllm.so").isFile &&
+    file("src/main/cpp/third_party/mnn/include/llm/llm.hpp").isFile
 val phononStaged = file("src/main/jniLibs/arm64-v8a/libptts_ffi.so").isFile &&
     file("third_party/phonon/include/ptts.h").isFile
 val irodoriCpuStaged = file("third_party/irodori-cpu/android-arm64/lib/arm64-v8a/libirodori.a").isFile &&
@@ -18,7 +21,7 @@ val irodoriCpuStaged = file("third_party/irodori-cpu/android-arm64/lib/arm64-v8a
 val neuTtsStaged = file("src/main/jniLibs/arm64-v8a/libneutts.so").isFile &&
     file("third_party/neutts-stage/include/neutts.h").isFile
 
-val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() == true)
+val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() ?: mnnStaged)
 val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() ?: phononStaged)
 val enableIrodoriCpu = (findProperty("localTtsEnableIrodoriCpu")?.toString()?.toBoolean() ?: irodoriCpuStaged)
 val enableNeuTts = (findProperty("localTtsEnableNeuTts")?.toString()?.toBoolean() ?: neuTtsStaged)
