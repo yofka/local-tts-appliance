@@ -90,11 +90,47 @@ class EngineLaunchParamsTest {
 
         val qwenTag = EngineLaunchParams(
             engineId = "qwen3-tts-mnn",
+            qwen3QuantBits = 8,
             sampling = SamplingConfig(temperature = 0.8f, topK = 30, topP = 0.95f),
         ).compactTag()
+        assertTrue(qwenTag.contains("q8"))
         assertTrue(qwenTag.contains("T0.80"))
         assertTrue(qwenTag.contains("K30"))
         assertTrue(qwenTag.contains("P0.95"))
+    }
+
+    @Test
+    fun qwen3MnnVariantDirResolvesInt4AndInt8AndRejectsUnconvertedSafetensors() {
+        val root = java.nio.file.Files.createTempDirectory("qwen3-mnn-test").toFile()
+        try {
+            // Raw PyTorch safetensors without .mnn should produce a clear conversion error
+            java.io.File(root, "config.json").writeText("{}")
+            java.io.File(root, "model.safetensors").writeText("raw")
+            val err = runCatching {
+                com.wearai.localtts.server.engine.Qwen3TtsMnnEngine.resolveMnnModelDir(root, 4)
+            }.exceptionOrNull()
+            assertTrue(err is IllegalArgumentException)
+            assertTrue(err?.message.orEmpty().contains("safetensors"))
+
+            // Placing int4/ and int8/ MNN directories lets 4bit and 8bit resolve independently
+            val int4Dir = java.io.File(root, "int4").apply { mkdirs() }
+            java.io.File(int4Dir, "config.json").writeText("{}")
+            java.io.File(int4Dir, "talker.mnn").writeText("mnn4")
+            val int8Dir = java.io.File(root, "int8").apply { mkdirs() }
+            java.io.File(int8Dir, "config.json").writeText("{}")
+            java.io.File(int8Dir, "talker.mnn").writeText("mnn8")
+
+            assertEquals(
+                int4Dir,
+                com.wearai.localtts.server.engine.Qwen3TtsMnnEngine.resolveMnnModelDir(root, 4),
+            )
+            assertEquals(
+                int8Dir,
+                com.wearai.localtts.server.engine.Qwen3TtsMnnEngine.resolveMnnModelDir(root, 8),
+            )
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

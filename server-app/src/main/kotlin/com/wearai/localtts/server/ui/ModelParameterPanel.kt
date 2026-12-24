@@ -801,6 +801,25 @@ private fun AutoregressiveLlmParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
 ) {
+    if (params.engineId == "qwen3-tts-mnn") {
+        Text("量子化ビット幅 (MNN モデル選択)", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = params.qwen3QuantBits != 8,
+                onClick = { onChange(params.copy(qwen3QuantBits = 4)) },
+                label = { Text("4bit (INT4・軽量/高速)") },
+            )
+            FilterChip(
+                selected = params.qwen3QuantBits == 8,
+                onClick = { onChange(params.copy(qwen3QuantBits = 8)) },
+                label = { Text("8bit (INT8・高精度)") },
+            )
+        }
+    }
+
     val s: SamplingConfig = params.sampling
     ParameterSliderRow(
         label = "温度 (Temperature)",

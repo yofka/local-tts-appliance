@@ -105,6 +105,10 @@ class Qwen3TtsMnnEngine : TtsEngine {
     override val isReady: Boolean
         get() = nativeHandle != 0L && speakerLoaded
 
+    @Volatile
+    var runtimeDiagnostics: String = ""
+        private set
+
     override suspend fun initialize(modelDir: File?, config: EngineRuntimeConfig) = withContext(Dispatchers.IO) {
         require(Qwen3MnnNativeBridge.isNativeLoaded) {
             val detail = Qwen3MnnNativeBridge.loadError?.let { " ($it)" }.orEmpty()
@@ -113,18 +117,21 @@ class Qwen3TtsMnnEngine : TtsEngine {
         require(Qwen3MnnNativeBridge.nativeIsMnnLinked()) {
             "JNI bridge compiled without MNN (LOCAL_TTS_ENABLE_MNN=OFF). Run server-app/scripts/build_mnn_android.ps1 (or .sh) first."
         }
-        val dir = requireNotNull(modelDir) { "modelDir is required for Qwen3TtsMnnEngine" }
-        require(dir.isDirectory) { "Model directory does not exist: ${dir.absolutePath}" }
+        val baseDir = requireNotNull(modelDir) { "modelDir is required for Qwen3TtsMnnEngine" }
+        require(baseDir.isDirectory) { "Model directory does not exist: ${baseDir.absolutePath}" }
+
+        val quantBits = if (config.qwen3QuantBits == 8) 8 else 4
+        val resolvedDir = resolveMnnModelDir(baseDir, quantBits)
 
         val backendName = when (config.preferredBackend) {
             EngineBackend.OPENCL -> "opencl"
-            EngineBackend.QNN_HTP -> "qnn"
+            EngineBackend.QNN_HTP -> "cpu" // MNN Android build links CPU + OpenCL; fall back to CPU when QNN_HTP is selected
             EngineBackend.CPU -> "cpu"
         }
         val cacheDir = config.gpuCacheDir?.apply { mkdirs() }?.absolutePath.orEmpty()
 
         val handle = Qwen3MnnNativeBridge.nativeInit(
-            modelDir = dir.absolutePath,
+            modelDir = resolvedDir.absolutePath,
             backend = backendName,
             threads = config.cpuThreads,
             gpuCacheDir = cacheDir,
@@ -134,8 +141,11 @@ class Qwen3TtsMnnEngine : TtsEngine {
             topP = config.sampling.topP,
             repetitionPenalty = config.sampling.repetitionPenalty,
         )
-        check(handle != 0L) { "Failed to initialize MNN Qwen3-TTS engine from ${dir.absolutePath}" }
+        check(handle != 0L) {
+            "Failed to initialize MNN Qwen3-TTS engine (${quantBits}bit, backend=$backendName) from ${resolvedDir.absolutePath}"
+        }
         nativeHandle = handle
+        runtimeDiagnostics = "Qwen3-TTS MNN (${quantBits}bit / $backendName / ${resolvedDir.name})"
     }
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
@@ -212,6 +222,38 @@ class Qwen3TtsMnnEngine : TtsEngine {
     }
 
     companion object {
+        private fun isValidMnnModelDir(dir: File): Boolean {
+            if (!dir.isDirectory) return false
+            if (!File(dir, "config.json").isFile) return false
+            return dir.listFiles()?.any { it.isFile && it.name.endsWith(".mnn", ignoreCase = true) } == true
+        }
+
+        internal fun resolveMnnModelDir(baseDir: File, quantBits: Int): File {
+            val normalizedBits = if (quantBits == 8) 8 else 4
+            val preferredNames = if (normalizedBits == 8) listOf("int8", "q8", "8bit") else listOf("int4", "q4", "4bit")
+            val otherBits = if (normalizedBits == 8) 4 else 8
+            val otherNames = if (otherBits == 8) listOf("int8", "q8", "8bit") else listOf("int4", "q4", "4bit")
+
+            preferredNames.map { File(baseDir, it) }.firstOrNull(::isValidMnnModelDir)?.let { return it }
+            if (isValidMnnModelDir(baseDir)) return baseDir
+
+            val otherAvailable = otherNames.map { File(baseDir, it) }.firstOrNull(::isValidMnnModelDir)
+            if (otherAvailable != null) {
+                throw IllegalArgumentException(
+                    "Qwen3-TTS ${normalizedBits}bit (int${normalizedBits}/) が未配置です（利用可能: ${otherAvailable.name}/）。量子化設定を切り替えるか ${normalizedBits}bit モデルを配置してください。",
+                )
+            }
+
+            if (File(baseDir, "model.safetensors").isFile) {
+                throw IllegalArgumentException(
+                    "MNN 変換済みモデル (.mnn / llm_config.json) が見つかりません（未変換の PyTorch safetensors のみ配置されています）。server-app/scripts/export_qwen3_tts_mnn.ps1 で変換して配置してください。",
+                )
+            }
+            throw IllegalArgumentException(
+                "MNN 変換済みモデル (.mnn + config.json) が ${baseDir.absolutePath} に見つかりません。",
+            )
+        }
+
         fun mapLanguageTag(tag: String): String = when (tag.lowercase()) {
             "ja", "jp", "japanese" -> "japanese"
             "en", "english" -> "english"

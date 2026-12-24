@@ -921,11 +921,17 @@ class ModelStorageManager(
                 }
             }
             "qwen3-tts-mnn" -> {
+                val hasInt4 = names.any { (it.startsWith("int4/") || it.startsWith("q4/") || it.startsWith("4bit/")) && it.endsWith(".mnn") }
+                val hasInt8 = names.any { (it.startsWith("int8/") || it.startsWith("q8/") || it.startsWith("8bit/")) && it.endsWith(".mnn") }
                 val mnnCount = names.count { it.endsWith(".mnn") }
-                if (mnnCount > 0) {
-                    ModelReadiness.READY to "MNN ${mnnCount}個配置済み（実推論には liblocaltts_qwen3_jni.so 同梱APKが必要）"
-                } else {
-                    ModelReadiness.INCOMPLETE to ".mnn モデルファイルが見つかりません"
+                val hasSafetensors = names.any { it.endsWith(".safetensors") }
+                when {
+                    hasInt4 && hasInt8 -> ModelReadiness.READY to "MNN 4bit (int4/) + 8bit (int8/) 両方配置済み（計 ${mnnCount} .mnn）"
+                    hasInt4 -> ModelReadiness.READY to "MNN 4bit (int4/) 配置済み（${mnnCount} .mnn）"
+                    hasInt8 -> ModelReadiness.READY to "MNN 8bit (int8/) 配置済み（${mnnCount} .mnn）"
+                    mnnCount > 0 -> ModelReadiness.READY to "MNN ${mnnCount}個配置済み"
+                    hasSafetensors -> ModelReadiness.INCOMPLETE to "未変換の PyTorch safetensors のみ検出（MNN .mnn 形式への変換が必要）"
+                    else -> ModelReadiness.INCOMPLETE to ".mnn モデルファイルが見つかりません"
                 }
             }
             GoogleTtsSeedVcEngine.ENGINE_ID -> {

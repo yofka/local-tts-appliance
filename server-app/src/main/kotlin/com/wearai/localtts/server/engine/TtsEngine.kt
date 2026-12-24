@@ -80,6 +80,8 @@ data class EngineRuntimeConfig(
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
     val chibiSpeed: Float = 1.0f,
+    // Qwen3-TTS MNN specific (4 = int4/, 8 = int8/)
+    val qwen3QuantBits: Int = 4,
     // Voice / speaker selection (applied live without restart when supported)
     val defaultVoiceId: String = "",
     val defaultStyleInstruct: String = "",
@@ -142,6 +144,7 @@ data class EngineLaunchParams(
     val chibiUseInt8: Boolean = false,
     val chibiSpeed: Float = 1.0f,
     // Qwen3 / Autoregressive LLM-TTS sampling
+    val qwen3QuantBits: Int = 4,
     val sampling: SamplingConfig = SamplingConfig(),
     // Initial voice / speaker selection
     val selectedVoiceId: String = "",
@@ -202,6 +205,7 @@ data class EngineLaunchParams(
         chibiReaderMode = chibiReaderMode,
         chibiUseInt8 = chibiUseInt8,
         chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
+        qwen3QuantBits = if (qwen3QuantBits == 8) 8 else 4,
         defaultVoiceId = selectedVoiceId,
         defaultStyleInstruct = customVoicePrompt,
         vcReferenceVoiceId = vcReferenceVoiceId,
@@ -278,7 +282,13 @@ data class EngineLaunchParams(
                     append("/").append("%.1fx".format(chibiSpeed))
                 }
             }
-            "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> {
+            "qwen3-tts-mnn" -> {
+                append("/q").append(if (qwen3QuantBits == 8) 8 else 4)
+                append("/T").append("%.2f".format(sampling.temperature))
+                append("/K").append(sampling.topK)
+                append("/P").append("%.2f".format(sampling.topP))
+            }
+            "zonos3-mini-ggml", "cosyvoice3-mnn" -> {
                 append("/T").append("%.2f".format(sampling.temperature))
                 append("/K").append(sampling.topK)
                 append("/P").append("%.2f".format(sampling.topP))
@@ -324,6 +334,13 @@ data class EngineLaunchParams(
                 chibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
                 chibiUseInt8 = false,
                 chibiSpeed = 1.0f,
+            )
+            "qwen3-tts-mnn" -> EngineLaunchParams(
+                engineId = "qwen3-tts-mnn",
+                backend = EngineBackend.CPU,
+                cpuThreads = 4,
+                useMmap = true,
+                qwen3QuantBits = 4,
             )
             else -> EngineLaunchParams(
                 engineId = engineId,
