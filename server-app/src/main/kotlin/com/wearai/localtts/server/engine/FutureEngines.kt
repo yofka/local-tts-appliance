@@ -86,6 +86,7 @@ class EngineRegistry(
         neuTtsBackendFactory: (() -> NeuTtsRuntimeBackend)? = null,
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
         irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
+        llamaCppBackendFactory: (() -> LlamaCppTtsRuntimeBackend)? = null,
     ) : this(
         buildMap {
             put("mock-pcm") { MockPcmTtsEngine() }
@@ -102,6 +103,9 @@ class EngineRegistry(
             }
             put(NeuTtsMiniEngine.ENGINE_ID) {
                 NeuTtsMiniEngine(backend = neuTtsBackendFactory?.invoke() ?: NativeNeuTtsRuntimeBackend())
+            }
+            put(Lfm3AudioGgufEngine.ENGINE_ID) {
+                Lfm3AudioGgufEngine(backend = llamaCppBackendFactory?.invoke() ?: NativeLlamaCppTtsRuntimeBackend())
             }
             if (chibiBackendFactory != null) {
                 put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }

@@ -4,6 +4,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.coroutines.CancellationException
@@ -898,6 +899,24 @@ class ModelStorageManager(
                     }
                 }
             }
+            Lfm3AudioGgufEngine.ENGINE_ID -> {
+                val backbones = names.filter { Lfm3AudioGgufEngine.isBackboneFile(it.substringAfterLast('/')) }
+                val mmprojs = names.filter { Lfm3AudioGgufEngine.isMmprojFile(it.substringAfterLast('/')) }
+                when {
+                    backbones.isNotEmpty() && mmprojs.isNotEmpty() -> {
+                        ModelReadiness.READY to "Backbone (${backbones.size}個) + mmproj (${mmprojs.size}個) 準備完了"
+                    }
+                    backbones.isNotEmpty() -> {
+                        ModelReadiness.INCOMPLETE to "Backbone GGUFあり（mmproj-LFM3-Audio-2B-*.gguf が不足しています）"
+                    }
+                    mmprojs.isNotEmpty() -> {
+                        ModelReadiness.INCOMPLETE to "mmproj GGUFあり（LFM3-Audio-2B-*.gguf 本体が不足しています）"
+                    }
+                    else -> {
+                        ModelReadiness.INCOMPLETE to "LFM3-Audio-2B-Q4_0.gguf + mmproj-LFM3-Audio-2B-Q4_0.gguf が見つかりません"
+                    }
+                }
+            }
             ChibiTtsEngine.ENGINE_ID -> {
                 val hasTts = names.any { it.endsWith(".gguf") && !it.contains("yomi") }
                 val hasYomi = names.any { it.endsWith(".gguf") && it.contains("yomi") }
@@ -1002,6 +1021,13 @@ class ModelStorageManager(
                 defaultSourceUrl = NEUTTS_DEFAULT_REPO,
                 sourceHint = "Gatedモデル (NeuTTS Open License 1.1・年商100万ドル未満商用可): 事前に huggingface.co/neuphonic/neutts-mini-1 で利用規約に同意しHFトークンを設定してください（本体75MB + 日本語辞書102MB + クローン用47MB）",
                 requiredExtensions = setOf(".gguf", ".dic", ".bin", ".def"),
+            ),
+            ModelCatalogSpec(
+                engineId = Lfm3AudioGgufEngine.ENGINE_ID,
+                displayName = "LFM3-Audio-2B (llama.cpp・18言語)",
+                defaultSourceUrl = Lfm3AudioGgufEngine.DEFAULT_REPO_ID,
+                sourceHint = "HFトークン不要 (LFM Open License v1.0): 既定で最速・最小の Q4_0 + mmproj-Q4_0 (計約1.23GB) を自動取得。Q4_K_M / Q8_0 / mmproj-Q8_0 を追加配置すれば UI から量子化切替可",
+                requiredExtensions = setOf(".gguf"),
             ),
             ModelCatalogSpec(
                 engineId = ChibiTtsEngine.ENGINE_ID,
@@ -1170,6 +1196,25 @@ class ModelStorageManager(
                     return@filter false
                 }
                 DOWNLOADABLE_EXTENSIONS.any { lower.endsWith(it) }
+            }
+            // For LFM3-Audio-2B GGUF, default to fastest/smallest Q4_0 + mmproj-Q4_0 (~1.23 GB) instead of pulling all quantizations (>10 GB)
+            if (engineId == Lfm3AudioGgufEngine.ENGINE_ID) {
+                val q40Pair = filtered.filter { node ->
+                    val baseName = node.path.substringAfterLast('/').lowercase()
+                    baseName == Lfm3AudioGgufEngine.DEFAULT_BACKBONE_FILE.lowercase() ||
+                        baseName == Lfm3AudioGgufEngine.DEFAULT_MMPROJ_FILE.lowercase()
+                }
+                if (q40Pair.size == 2) {
+                    return q40Pair
+                }
+                val firstBackbone = filtered
+                    .filter { Lfm3AudioGgufEngine.isBackboneFile(it.path.substringAfterLast('/')) }
+                    .minByOrNull { it.effectiveSize.takeIf { s -> s > 0 } ?: Long.MAX_VALUE }
+                val firstMmproj = filtered
+                    .filter { Lfm3AudioGgufEngine.isMmprojFile(it.path.substringAfterLast('/')) }
+                    .minByOrNull { it.effectiveSize.takeIf { s -> s > 0 } ?: Long.MAX_VALUE }
+                val pair = listOfNotNull(firstBackbone, firstMmproj)
+                if (pair.isNotEmpty()) return pair
             }
             // For NeuTTS Mini 1, exclude Apple Neural Engine (.mlmodelc/) files on Android and keep GGUF + japanese/ dict + config.json
             if (engineId == NeuTtsMiniEngine.ENGINE_ID) {

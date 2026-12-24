@@ -6,6 +6,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
@@ -57,6 +58,17 @@ object SystemTtsLocaleVoiceMapper {
         "spa" to "es",
         "por" to "pt",
         "ita" to "it",
+        "ara" to "ar",
+        "dan" to "da",
+        "ell" to "el",
+        "gre" to "el",
+        "fin" to "fi",
+        "heb" to "he",
+        "nld" to "nl",
+        "dut" to "nl",
+        "pol" to "pl",
+        "swe" to "sv",
+        "tur" to "tr",
     )
 
     private val iso2ToIso3Map = mapOf(
@@ -69,6 +81,15 @@ object SystemTtsLocaleVoiceMapper {
         "es" to "spa",
         "pt" to "por",
         "it" to "ita",
+        "ar" to "ara",
+        "da" to "dan",
+        "el" to "ell",
+        "fi" to "fin",
+        "he" to "heb",
+        "nl" to "nld",
+        "pl" to "pol",
+        "sv" to "swe",
+        "tr" to "tur",
     )
 
     private val iso3CountryToIso2Map = mapOf(
@@ -118,6 +139,10 @@ object SystemTtsLocaleVoiceMapper {
         -> setOf("ja")
         PhononTtsEngine.ENGINE_ID -> setOf("ja", "en")
         NeuTtsMiniEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es", "pt", "it")
+        Lfm3AudioGgufEngine.ENGINE_ID -> setOf(
+            "ja", "en", "zh", "ko", "fr", "de", "es", "it", "pt",
+            "ar", "da", "el", "fi", "he", "nl", "pl", "sv", "tr",
+        )
         GoogleTtsSeedVcEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es")
         "qwen3-tts-mnn", "mock-pcm" -> setOf("ja", "en", "zh", "ko")
         else -> setOf("ja")
@@ -204,6 +229,7 @@ object SystemTtsLocaleVoiceMapper {
             -> EngineVoiceCatalog.IRODORI_CAPTION_VOICES
             ChibiTtsEngine.ENGINE_ID -> EngineVoiceCatalog.CHIBI_VOICES
             NeuTtsMiniEngine.ENGINE_ID -> EngineVoiceCatalog.buildNeuTtsVoices(modelDir)
+            Lfm3AudioGgufEngine.ENGINE_ID -> EngineVoiceCatalog.buildLfm3Voices()
             PhononTtsEngine.ENGINE_ID -> EngineVoiceCatalog.buildPhononVoices(modelDir)
                 .filter { it.isInstalled }
                 .ifEmpty {
@@ -250,6 +276,7 @@ object SystemTtsLocaleVoiceMapper {
             -> Voice.QUALITY_VERY_HIGH
             PhononTtsEngine.ENGINE_ID,
             NeuTtsMiniEngine.ENGINE_ID,
+            Lfm3AudioGgufEngine.ENGINE_ID,
             ChibiTtsEngine.ENGINE_ID,
             GoogleTtsSeedVcEngine.ENGINE_ID,
             "qwen3-tts-mnn",

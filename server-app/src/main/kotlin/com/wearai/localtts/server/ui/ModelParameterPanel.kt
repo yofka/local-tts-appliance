@@ -32,10 +32,15 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriBenchmarkPreset
 import com.wearai.localtts.server.engine.IrodoriBenchmarkPresets
 import com.wearai.localtts.server.engine.IrodoriCpuBenchmarkPresets
+import com.wearai.localtts.server.engine.EngineBackend
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriModelVariant
 import com.wearai.localtts.server.engine.IrodoriPresetDivision
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
+import com.wearai.localtts.server.engine.Lfm3BenchmarkPreset
+import com.wearai.localtts.server.engine.Lfm3BenchmarkPresets
+import com.wearai.localtts.server.engine.Lfm3PresetDivision
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
@@ -53,6 +58,7 @@ fun ModelParameterPanel(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
     modifier: Modifier = Modifier,
+    installedModelFiles: List<String> = emptyList(),
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -89,6 +95,7 @@ fun ModelParameterPanel(
             GoogleTtsSeedVcEngine.ENGINE_ID -> GoogleSeedVcParamsSection(params, onChange)
             PhononTtsEngine.ENGINE_ID -> PhononParamsSection(params, onChange)
             NeuTtsMiniEngine.ENGINE_ID -> NeuTtsParamsSection(params, onChange)
+            Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioParamsSection(params, installedModelFiles, onChange)
             ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
             "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> AutoregressiveLlmParamsSection(params, onChange)
             else -> BasicEngineParamsSection(params, onChange)
@@ -213,6 +220,7 @@ private fun IrodoriParamsSection(
     CpuThreadsRow(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(4, 5, 6, 8),
     )
 }
 
@@ -272,6 +280,7 @@ private fun IrodoriCpuNativeParamsSection(
     CpuThreadsRow(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(4, 5, 6, 8),
     )
 }
 
@@ -797,6 +806,326 @@ private fun NeuTtsParamsSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun Lfm3AudioParamsSection(
+    params: EngineLaunchParams,
+    installedModelFiles: List<String>,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    val installedBaseNames = installedModelFiles
+        .map { it.substringAfterLast('/') }
+        .toSet()
+
+    Lfm3BenchmarkPresetSelector(
+        params = params,
+        installedBaseNames = installedBaseNames,
+        onChange = onChange,
+    )
+    HorizontalDivider()
+
+    val backboneFiles = installedModelFiles
+        .map { it.substringAfterLast('/') }
+        .filter { Lfm3AudioGgufEngine.isBackboneFile(it) }
+        .distinct()
+        .sorted()
+    val mmprojFiles = installedModelFiles
+        .map { it.substringAfterLast('/') }
+        .filter { Lfm3AudioGgufEngine.isMmprojFile(it) }
+        .distinct()
+        .sorted()
+
+    if (backboneFiles.isNotEmpty()) {
+        Text("バックボーン量子化 (配置済み GGUF)", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = params.lfm3BackboneFile.isBlank(),
+                onClick = { onChange(params.copy(lfm3BackboneFile = "")) },
+                label = { Text("自動 (Q4_0優先)") },
+            )
+            backboneFiles.forEach { fileName ->
+                val shortLabel = fileName
+                    .removePrefix("LFM3-Audio-2B-")
+                    .removeSuffix(".gguf")
+                FilterChip(
+                    selected = params.lfm3BackboneFile.equals(fileName, ignoreCase = true),
+                    onClick = { onChange(params.copy(lfm3BackboneFile = fileName)) },
+                    label = { Text(shortLabel) },
+                )
+            }
+        }
+    }
+
+    if (mmprojFiles.isNotEmpty()) {
+        Text("mmproj / LiquidCodec 量子化", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = params.lfm3MmprojFile.isBlank(),
+                onClick = { onChange(params.copy(lfm3MmprojFile = "")) },
+                label = { Text("自動 (Q4_0優先)") },
+            )
+            mmprojFiles.forEach { fileName ->
+                val shortLabel = fileName
+                    .removePrefix("mmproj-LFM3-Audio-2B-")
+                    .removeSuffix(".gguf")
+                FilterChip(
+                    selected = params.lfm3MmprojFile.equals(fileName, ignoreCase = true),
+                    onClick = { onChange(params.copy(lfm3MmprojFile = fileName)) },
+                    label = { Text("mmproj-$shortLabel") },
+                )
+            }
+        }
+    }
+
+    Text("既定言語 (18言語・19ロケール対応)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(
+            "ja" to "日本語",
+            "en" to "英語(US)",
+            "en-gb" to "英語(UK)",
+            "zh" to "中国語",
+            "ko" to "韓国語",
+            "fr" to "仏語",
+            "de" to "独語",
+            "es" to "西語",
+        ).forEach { (lang, label) ->
+            FilterChip(
+                selected = params.lfm3Language == lang,
+                onClick = { onChange(params.copy(lfm3Language = lang)) },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    if (params.backend == EngineBackend.OPENCL) {
+        Text("Adreno GPU (OpenCL) オフロード設定", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FilterChip(
+                selected = !params.lfm3MmprojUseGpu,
+                onClick = { onChange(params.copy(lfm3MmprojUseGpu = false)) },
+                label = { Text("mmproj: CPU (安定推奨)") },
+            )
+            FilterChip(
+                selected = params.lfm3MmprojUseGpu,
+                onClick = { onChange(params.copy(lfm3MmprojUseGpu = true)) },
+                label = { Text("mmproj: GPU (OpenCL)") },
+            )
+        }
+    }
+
+    CpuThreadsRow(
+        cpuThreads = params.cpuThreads,
+        onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(4, 5, 6, 8),
+    )
+
+    Text("音声サンプリング温度 (公式既定 1.0 / 安定寄り 0.4)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(0.4f to "0.4 (安定)", 0.7f to "0.7", 1.0f to "1.0 (公式既定)").forEach { (t, label) ->
+            FilterChip(
+                selected = kotlin.math.abs(params.lfm3Temperature - t) < 0.05f,
+                onClick = { onChange(params.copy(lfm3Temperature = t)) },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    Text("乱数シード & 前処理", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(0L to "ランダム (0)", 42L to "固定 42").forEach { (seed, label) ->
+            FilterChip(
+                selected = params.lfm3Seed == seed,
+                onClick = { onChange(params.copy(lfm3Seed = seed)) },
+                label = { Text(label) },
+            )
+        }
+        FilterChip(
+            selected = params.enableJapaneseNormalization,
+            onClick = { onChange(params.copy(enableJapaneseNormalization = !params.enableJapaneseNormalization)) },
+            label = { Text(if (params.enableJapaneseNormalization) "日本語正規化: ON" else "生テキスト入力 (推奨)") },
+        )
+    }
+}
+
+@Composable
+private fun Lfm3BenchmarkPresetSelector(
+    params: EngineLaunchParams,
+    installedBaseNames: Set<String>,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    val activePreset = Lfm3BenchmarkPresets.findMatching(params)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "おすすめプリセット（最速 / 音声高品質・各ベスト3）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Text(
+            text = "※ 表示の秒数 = エンジン入力〜最初の発音までの遅延 (TTFA) / 倍率 = RTF",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Lfm3PresetDivisionRow(
+            division = Lfm3PresetDivision.FASTEST,
+            presets = Lfm3BenchmarkPresets.FASTEST_TOP_3,
+            activePresetId = activePreset?.id,
+            onSelect = { preset -> onChange(preset.applyTo(params)) },
+        )
+
+        Lfm3PresetDivisionRow(
+            division = Lfm3PresetDivision.HIGH_QUALITY,
+            presets = Lfm3BenchmarkPresets.HIGH_QUALITY_TOP_3,
+            activePresetId = activePreset?.id,
+            onSelect = { preset -> onChange(preset.applyTo(params)) },
+        )
+
+        Text(
+            text = if (activePreset != null) {
+                "選択中: ${activePreset.shortTitle} — ${activePreset.summary}"
+            } else {
+                "選択中: カスタム設定（手動調整中）"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (activePreset != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+
+        if (activePreset != null && installedBaseNames.isNotEmpty()) {
+            val missingFiles = buildList {
+                if (activePreset.lfm3BackboneFile.isNotBlank() &&
+                    installedBaseNames.none { it.equals(activePreset.lfm3BackboneFile, ignoreCase = true) }
+                ) {
+                    add(activePreset.lfm3BackboneFile)
+                }
+                if (activePreset.lfm3MmprojFile.isNotBlank() &&
+                    installedBaseNames.none { it.equals(activePreset.lfm3MmprojFile, ignoreCase = true) }
+                ) {
+                    add(activePreset.lfm3MmprojFile)
+                }
+            }
+            if (missingFiles.isNotEmpty()) {
+                Text(
+                    text = "※ ${missingFiles.joinToString(", ")} は未配置のため、配置済み GGUF へ自動フォールバックして動作します。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Lfm3PresetDivisionRow(
+    division: Lfm3PresetDivision,
+    presets: List<Lfm3BenchmarkPreset>,
+    activePresetId: String?,
+    onSelect: (Lfm3BenchmarkPreset) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "${division.title}（${division.subtitle}）",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            presets.forEach { preset ->
+                val selected = preset.id == activePresetId
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(preset) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.shortTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.specLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.metricsBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun AutoregressiveLlmParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
@@ -888,6 +1217,7 @@ private fun AutoregressiveLlmParamsSection(
     CpuThreadsRow(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(4, 5, 6, 8),
     )
 }
 
@@ -971,6 +1301,7 @@ private fun BasicEngineParamsSection(
     CpuThreadsRow(
         cpuThreads = params.cpuThreads,
         onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(4, 5, 6, 8),
     )
 }
 
@@ -1009,6 +1340,7 @@ private fun ParameterSliderRow(
 private fun CpuThreadsRow(
     cpuThreads: Int,
     onSelect: (Int) -> Unit,
+    options: List<Int> = listOf(2, 4, 6, 8),
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1017,7 +1349,7 @@ private fun CpuThreadsRow(
     ) {
         Text("CPU スレッド数", style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(2, 4, 6, 8).forEach { count ->
+            options.forEach { count ->
                 FilterChip(
                     selected = cpuThreads == count,
                     onClick = { onSelect(count) },

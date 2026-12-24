@@ -10,6 +10,8 @@ import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeBridge
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
+import com.wearai.localtts.server.engine.LlamaCppNativeBridge
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.NeuTtsNativeBridge
 import com.wearai.localtts.server.engine.PhononNativeBridge
@@ -64,11 +66,12 @@ object AutoDetectEngineSelector {
         ChibiTtsEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
         IrodoriCpuNativeEngine.ENGINE_ID,
+        Lfm3AudioGgufEngine.ENGINE_ID,
         GoogleTtsSeedVcEngine.ENGINE_ID,
     )
 
     const val AUTO_DETECT_PRIORITY_LABEL: String =
-        "Irodori ONNX → NeuTTS Mini 1 → chibi-tts → Phonon 40M → Irodori C++ → Google+SeedVC"
+        "Irodori ONNX → NeuTTS Mini 1 → chibi-tts → Phonon 40M → Irodori C++ → LFM3-Audio-2B → Google+SeedVC"
 
     fun resolveModelDir(engineId: String, modelsRootDirs: List<File>): File? {
         for (root in modelsRootDirs) {
@@ -98,6 +101,7 @@ object AutoDetectEngineSelector {
         hasNativeIrodoriCpu: Boolean,
         hasExternalTtsEngine: Boolean,
         hasNativeNeuTts: Boolean = false,
+        hasNativeLlamaCpp: Boolean = false,
     ): Boolean {
         val dir = resolveModelDir(engineId, modelsRootDirs)
         return when (engineId) {
@@ -130,6 +134,11 @@ object AutoDetectEngineSelector {
                         !f.name.lowercase(Locale.ROOT).contains("fast_24k")
                 }
             }
+            Lfm3AudioGgufEngine.ENGINE_ID -> {
+                if (!hasNativeLlamaCpp || dir == null) return false
+                Lfm3AudioGgufEngine.findBackboneFile(dir) != null &&
+                    Lfm3AudioGgufEngine.findMmprojFile(dir) != null
+            }
             GoogleTtsSeedVcEngine.ENGINE_ID -> hasExternalTtsEngine
             else -> false
         }
@@ -148,6 +157,7 @@ object AutoDetectEngineSelector {
         hasNativeIrodoriCpu: Boolean,
         hasExternalTtsEngine: Boolean,
         hasNativeNeuTts: Boolean = false,
+        hasNativeLlamaCpp: Boolean = false,
     ): ResolvedSystemTtsConfig? {
         if (explicitParams != null) {
             return ResolvedSystemTtsConfig(
@@ -164,6 +174,7 @@ object AutoDetectEngineSelector {
                     hasNativeIrodoriCpu = hasNativeIrodoriCpu,
                     hasExternalTtsEngine = hasExternalTtsEngine,
                     hasNativeNeuTts = hasNativeNeuTts,
+                    hasNativeLlamaCpp = hasNativeLlamaCpp,
                 )
             ) {
                 var params = EngineLaunchParams.recommendedForEngine(engineId)
@@ -286,6 +297,7 @@ class SystemTtsPreferences(
         }
         val hasPhonon = PhononNativeBridge.isNativeLoaded && runCatching { PhononNativeBridge.nativeIsPhononLinked() }.getOrDefault(false)
         val hasNeuTts = NeuTtsNativeBridge.isNativeLoaded && runCatching { NeuTtsNativeBridge.nativeIsNeuTtsLinked() }.getOrDefault(false)
+        val hasLlamaCpp = LlamaCppNativeBridge.isNativeLoaded && runCatching { LlamaCppNativeBridge.nativeIsLinked() }.getOrDefault(false)
         val hasIrodoriCpu = IrodoriCpuNativeBridge.isNativeLoaded && runCatching { IrodoriCpuNativeBridge.nativeIsLinked() }.getOrDefault(false)
         val hasExternalTts = AndroidSystemTtsSource.resolveExternalTtsEnginePackage(context.applicationContext) != null
 
@@ -296,6 +308,7 @@ class SystemTtsPreferences(
             hasNativeIrodoriCpu = hasIrodoriCpu,
             hasExternalTtsEngine = hasExternalTts,
             hasNativeNeuTts = hasNeuTts,
+            hasNativeLlamaCpp = hasLlamaCpp,
         ) ?: return null
 
         val voice = resolvePersistedVoiceSelection(resolved.launchParams.engineId)

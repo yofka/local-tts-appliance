@@ -11,7 +11,9 @@ import com.wearai.localtts.server.engine.EngineSynthesisRequest
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.MockPcmTtsEngine
+import com.wearai.localtts.server.engine.NativeLlamaCppTtsRuntimeBackend
 import com.wearai.localtts.server.engine.NativeNeuTtsRuntimeBackend
 import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
@@ -577,6 +579,7 @@ class SharedTtsEngineHost(
                 guideTtsFactory = { AndroidSystemTtsSource(appContext) },
                 phononBackendFactory = { NativePhononRuntimeBackend(appContext) },
                 neuTtsBackendFactory = { NativeNeuTtsRuntimeBackend(appContext) },
+                llamaCppBackendFactory = { NativeLlamaCppTtsRuntimeBackend(appContext) },
                 chibiBackendFactory = { AndroidJsEngineChibiBackend(appContext) },
             )
             return SharedTtsEngineHost(
@@ -615,6 +618,7 @@ class SharedTtsEngineHost(
             is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
             is PhononTtsEngine -> engine.runtimeDiagnostics
             is NeuTtsMiniEngine -> engine.runtimeDiagnostics
+            is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
             is ChibiTtsEngine -> engine.runtimeDiagnostics
             else -> ""
         }
@@ -678,6 +682,11 @@ class SharedTtsEngineHost(
                     if (voiceId.isNotBlank()) {
                         val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
                         engine.setActiveVoice(voiceId, file)
+                    }
+                }
+                is Lfm3AudioGgufEngine -> {
+                    if (voiceId.isNotBlank()) {
+                        engine.setActiveVoice(voiceId)
                     }
                 }
                 is ChibiTtsEngine -> {

@@ -82,6 +82,14 @@ data class EngineRuntimeConfig(
     val chibiSpeed: Float = 1.0f,
     // Qwen3-TTS MNN specific (4 = int4/, 8 = int8/)
     val qwen3QuantBits: Int = 4,
+    // LFM3-Audio-2B GGUF (llama.cpp + libmtmd) specific
+    val lfm3Language: String = "ja",
+    val lfm3Temperature: Float = 1.0f,
+    val lfm3Seed: Long = 0L,
+    val lfm3GpuLayers: Int = 99,
+    val lfm3MmprojUseGpu: Boolean = false,
+    val lfm3BackboneFile: String = "",
+    val lfm3MmprojFile: String = "",
     // Voice / speaker selection (applied live without restart when supported)
     val defaultVoiceId: String = "",
     val defaultStyleInstruct: String = "",
@@ -146,6 +154,14 @@ data class EngineLaunchParams(
     // Qwen3 / Autoregressive LLM-TTS sampling
     val qwen3QuantBits: Int = 4,
     val sampling: SamplingConfig = SamplingConfig(),
+    // LFM3-Audio-2B GGUF (llama.cpp + libmtmd)
+    val lfm3Language: String = "ja",
+    val lfm3Temperature: Float = 1.0f,
+    val lfm3Seed: Long = 0L,
+    val lfm3GpuLayers: Int = 99,
+    val lfm3MmprojUseGpu: Boolean = false,
+    val lfm3BackboneFile: String = "",
+    val lfm3MmprojFile: String = "",
     // Initial voice / speaker selection
     val selectedVoiceId: String = "",
     val customVoicePrompt: String = "",
@@ -206,6 +222,13 @@ data class EngineLaunchParams(
         chibiUseInt8 = chibiUseInt8,
         chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
         qwen3QuantBits = if (qwen3QuantBits == 8) 8 else 4,
+        lfm3Language = lfm3Language.ifBlank { "ja" },
+        lfm3Temperature = lfm3Temperature.coerceIn(0.0f, 1.5f),
+        lfm3Seed = lfm3Seed.coerceAtLeast(0L),
+        lfm3GpuLayers = lfm3GpuLayers.coerceIn(0, 99),
+        lfm3MmprojUseGpu = lfm3MmprojUseGpu,
+        lfm3BackboneFile = lfm3BackboneFile.trim(),
+        lfm3MmprojFile = lfm3MmprojFile.trim(),
         defaultVoiceId = selectedVoiceId,
         defaultStyleInstruct = customVoicePrompt,
         vcReferenceVoiceId = vcReferenceVoiceId,
@@ -288,6 +311,22 @@ data class EngineLaunchParams(
                 append("/K").append(sampling.topK)
                 append("/P").append("%.2f".format(sampling.topP))
             }
+            Lfm3AudioGgufEngine.ENGINE_ID -> {
+                append("/").append(lfm3Language.ifBlank { "ja" })
+                if (lfm3BackboneFile.isNotBlank()) {
+                    val quantLabel = lfm3BackboneFile
+                        .removeSuffix(".gguf")
+                        .substringAfterLast('-')
+                    append("/").append(quantLabel)
+                }
+                if (backend == EngineBackend.OPENCL) {
+                    append("/ngl").append(lfm3GpuLayers)
+                    if (lfm3MmprojUseGpu) append("/mmGPU")
+                }
+                append("/T").append(cpuThreads)
+                append("/temp").append("%.1f".format(lfm3Temperature))
+                if (lfm3Seed > 0L) append("/s").append(lfm3Seed)
+            }
             "zonos3-mini-ggml", "cosyvoice3-mnn" -> {
                 append("/T").append("%.2f".format(sampling.temperature))
                 append("/K").append(sampling.topK)
@@ -341,6 +380,13 @@ data class EngineLaunchParams(
                 cpuThreads = 4,
                 useMmap = true,
                 qwen3QuantBits = 4,
+            )
+            Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3BenchmarkPresets.F1_FASTEST_6T.applyTo(
+                EngineLaunchParams(
+                    engineId = Lfm3AudioGgufEngine.ENGINE_ID,
+                    lfm3Language = "ja",
+                    selectedVoiceId = Lfm3AudioGgufEngine.DEFAULT_VOICE_ID,
+                ),
             )
             else -> EngineLaunchParams(
                 engineId = engineId,
@@ -610,6 +656,164 @@ object IrodoriCpuBenchmarkPresets {
 
     fun findMatching(params: EngineLaunchParams): IrodoriCpuBenchmarkPreset? =
         TOP_3.firstOrNull { it.matches(params) }
+}
+
+enum class Lfm3PresetDivision(
+    val title: String,
+    val subtitle: String,
+) {
+    FASTEST("最速部門 Top 3", "低遅延・実時間2倍速重視"),
+    HIGH_QUALITY("音声高品質部門 Top 3", "8bit LiquidCodec・発音安定・自然さ重視"),
+}
+
+data class Lfm3BenchmarkPreset(
+    val id: String,
+    val division: Lfm3PresetDivision,
+    val rank: Int,
+    val shortTitle: String,
+    val specLine: String,
+    val metricsBadge: String,
+    val summary: String,
+    val backend: EngineBackend = EngineBackend.CPU,
+    val cpuThreads: Int,
+    val lfm3BackboneFile: String,
+    val lfm3MmprojFile: String,
+    val lfm3Temperature: Float,
+    val lfm3GpuLayers: Int = 99,
+    val lfm3MmprojUseGpu: Boolean = false,
+    val enableJapaneseNormalization: Boolean = false,
+) {
+    /**
+     * Applies this preset's LFM3 backend, thread count, quantization files, and audio sampling
+     * parameters while preserving the user's selected voice, language, and random seed.
+     */
+    fun applyTo(base: EngineLaunchParams): EngineLaunchParams = base.copy(
+        engineId = Lfm3AudioGgufEngine.ENGINE_ID,
+        backend = backend,
+        cpuThreads = cpuThreads,
+        useMmap = true,
+        enableJapaneseNormalization = enableJapaneseNormalization,
+        lfm3Temperature = lfm3Temperature,
+        lfm3GpuLayers = lfm3GpuLayers,
+        lfm3MmprojUseGpu = lfm3MmprojUseGpu,
+        lfm3BackboneFile = lfm3BackboneFile,
+        lfm3MmprojFile = lfm3MmprojFile,
+    )
+
+    fun matches(params: EngineLaunchParams): Boolean =
+        params.engineId == Lfm3AudioGgufEngine.ENGINE_ID &&
+            params.backend == backend &&
+            params.cpuThreads == cpuThreads &&
+            params.enableJapaneseNormalization == enableJapaneseNormalization &&
+            kotlin.math.abs(params.lfm3Temperature - lfm3Temperature) < 0.05f &&
+            params.lfm3MmprojUseGpu == lfm3MmprojUseGpu &&
+            params.lfm3BackboneFile.trim().equals(lfm3BackboneFile, ignoreCase = true) &&
+            params.lfm3MmprojFile.trim().equals(lfm3MmprojFile, ignoreCase = true)
+}
+
+object Lfm3BenchmarkPresets {
+    // --- 最速部門 Top 3 (SM8750 実測順) ---
+    val F1_FASTEST_6T = Lfm3BenchmarkPreset(
+        id = "lfm3_f1_fastest_6t",
+        division = Lfm3PresetDivision.FASTEST,
+        rank = 1,
+        shortTitle = "1位 最速6T",
+        specLine = "6T/Q4+mQ4/T1.0",
+        metricsBadge = "0.25秒・0.53x",
+        summary = "総合最速・初音0.25秒 / 実時間2倍速（TTFA 241〜301ms・RTF 0.53・バージイン0.43秒）",
+        cpuThreads = 6,
+        lfm3BackboneFile = Lfm3AudioGgufEngine.DEFAULT_BACKBONE_FILE,
+        lfm3MmprojFile = Lfm3AudioGgufEngine.DEFAULT_MMPROJ_FILE,
+        lfm3Temperature = 1.0f,
+    )
+
+    val F2_STEADY_5T = Lfm3BenchmarkPreset(
+        id = "lfm3_f2_steady_5t",
+        division = Lfm3PresetDivision.FASTEST,
+        rank = 2,
+        shortTitle = "2位 安定5T",
+        specLine = "5T/Q4+mQ4/T1.0",
+        metricsBadge = "0.29秒・0.55x",
+        summary = "連続発話でもクロック低下しにくい5スレッド高速設定（TTFA 290〜335ms・RTF 0.55）",
+        cpuThreads = 5,
+        lfm3BackboneFile = Lfm3AudioGgufEngine.DEFAULT_BACKBONE_FILE,
+        lfm3MmprojFile = Lfm3AudioGgufEngine.DEFAULT_MMPROJ_FILE,
+        lfm3Temperature = 1.0f,
+    )
+
+    val F3_ECO_4T = Lfm3BenchmarkPreset(
+        id = "lfm3_f3_eco_4t",
+        division = Lfm3PresetDivision.FASTEST,
+        rank = 3,
+        shortTitle = "3位 省電力4T",
+        specLine = "4T/Q4+mQ4/T1.0",
+        metricsBadge = "0.30秒・0.59x",
+        summary = "発熱・電力控えめで実時間1.7倍速を維持する4スレッド設定（TTFA 296〜421ms・RTF 0.59）",
+        cpuThreads = 4,
+        lfm3BackboneFile = Lfm3AudioGgufEngine.DEFAULT_BACKBONE_FILE,
+        lfm3MmprojFile = Lfm3AudioGgufEngine.DEFAULT_MMPROJ_FILE,
+        lfm3Temperature = 1.0f,
+    )
+
+    // --- 音声高品質部門 Top 3 (LiquidCodec Q8_0 + 発音安定/抑揚バランス) ---
+    val Q1_STABLE_HQ_MMQ8 = Lfm3BenchmarkPreset(
+        id = "lfm3_q1_stable_mmq8",
+        division = Lfm3PresetDivision.HIGH_QUALITY,
+        rank = 1,
+        shortTitle = "1位 安定高音質",
+        specLine = "6T/mQ8/T0.4",
+        metricsBadge = "0.30秒・0.53x",
+        summary = "公式UTMOSv2(3.83)評価温度0.4＋8bit LiquidCodec(mmproj-Q8_0)・実測TTFA 240〜302ms / RTF 0.53（連続高負荷時0.6秒前後）",
+        cpuThreads = 6,
+        lfm3BackboneFile = "",
+        lfm3MmprojFile = "mmproj-LFM3-Audio-2B-Q8_0.gguf",
+        lfm3Temperature = 0.4f,
+    )
+
+    val Q2_NATURAL_HQ_MMQ8 = Lfm3BenchmarkPreset(
+        id = "lfm3_q2_natural_mmq8",
+        division = Lfm3PresetDivision.HIGH_QUALITY,
+        rank = 2,
+        shortTitle = "2位 自然抑揚HQ",
+        specLine = "6T/mQ8/T0.7",
+        metricsBadge = "0.30秒・0.53x",
+        summary = "8bit LiquidCodec(mmproj-Q8_0)＋temp=0.7で自然な抑揚と安定性を両立・演算量は1位と同一（冷却時TTFA約0.30秒 / 連続時0.5〜0.7秒）",
+        cpuThreads = 6,
+        lfm3BackboneFile = "",
+        lfm3MmprojFile = "mmproj-LFM3-Audio-2B-Q8_0.gguf",
+        lfm3Temperature = 0.7f,
+    )
+
+    val Q3_MAX_FULL_Q8 = Lfm3BenchmarkPreset(
+        id = "lfm3_q3_max_full_q8",
+        division = Lfm3PresetDivision.HIGH_QUALITY,
+        rank = 3,
+        shortTitle = "3位 フルQ8最高",
+        specLine = "6T/Q8+mQ8/T0.7",
+        metricsBadge = "約0.48秒・0.9x",
+        summary = "本体Q8_0＋mmproj-Q8_0の最高精度構成（約2.15GB・TTFA目安0.48秒 / 未配置時は配置済み本体＋mmproj-Q8_0で0.30秒動作）",
+        cpuThreads = 6,
+        lfm3BackboneFile = "LFM3-Audio-2B-Q8_0.gguf",
+        lfm3MmprojFile = "mmproj-LFM3-Audio-2B-Q8_0.gguf",
+        lfm3Temperature = 0.7f,
+    )
+
+    val FASTEST_TOP_3: List<Lfm3BenchmarkPreset> = listOf(
+        F1_FASTEST_6T,
+        F2_STEADY_5T,
+        F3_ECO_4T,
+    )
+
+    val HIGH_QUALITY_TOP_3: List<Lfm3BenchmarkPreset> = listOf(
+        Q1_STABLE_HQ_MMQ8,
+        Q2_NATURAL_HQ_MMQ8,
+        Q3_MAX_FULL_Q8,
+    )
+
+    val ALL: List<Lfm3BenchmarkPreset> = FASTEST_TOP_3 + HIGH_QUALITY_TOP_3
+
+    fun findMatching(params: EngineLaunchParams): Lfm3BenchmarkPreset? =
+        ALL.firstOrNull { it.matches(params) }
 }
 
 data class EngineCapabilities(

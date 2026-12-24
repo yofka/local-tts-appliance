@@ -3,6 +3,7 @@ package com.wearai.localtts.server.voice
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.coroutines.CoroutineScope
@@ -152,6 +153,7 @@ class VoiceCatalogManager(
             IrodoriTtsOnnxEngine.ENGINE_ID to irodoriVoices,
             PhononTtsEngine.ENGINE_ID to phononVoices,
             NeuTtsMiniEngine.ENGINE_ID to neuTtsVoices,
+            Lfm3AudioGgufEngine.ENGINE_ID to EngineVoiceCatalog.buildLfm3Voices(),
             ChibiTtsEngine.ENGINE_ID to EngineVoiceCatalog.CHIBI_VOICES,
             "qwen3-tts-mnn" to qwenVoices,
             "zonos3-mini-ggml" to refWavs,

@@ -5,6 +5,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import kotlinx.serialization.SerialName
@@ -24,6 +25,7 @@ enum class VoiceSourceKind {
     QWEN3_SPEAKER,
     CHIBI_SPEAKER,
     NEUTTS_VOICE,
+    LFM3_VOICE,
     MOCK_PRESET,
 }
 
@@ -133,6 +135,21 @@ object EngineVoiceCatalog {
         }
         return result
     }
+
+    fun buildLfm3Voices(): List<EngineVoiceOption> =
+        Lfm3AudioGgufEngine.BUILTIN_VOICES.map { spec ->
+            EngineVoiceOption(
+                id = spec.id,
+                displayName = spec.displayName,
+                language = spec.language,
+                locale = spec.locale,
+                gender = spec.gender,
+                description = spec.description,
+                kind = VoiceSourceKind.LFM3_VOICE,
+                isInstalled = true,
+                isOffline = true,
+            )
+        }
 
     val CHIBI_VOICES: List<EngineVoiceOption> = listOf(
         EngineVoiceOption(
@@ -614,6 +631,7 @@ object EngineVoiceCatalog {
         GoogleTtsSeedVcEngine.ENGINE_ID -> AUTO_VOICE_ID
         PhononTtsEngine.ENGINE_ID -> PHONON_DEFAULT_VOICE_ID
         NeuTtsMiniEngine.ENGINE_ID -> NeuTtsMiniEngine.DEFAULT_VOICE_ID
+        Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioGgufEngine.DEFAULT_VOICE_ID
         ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
         IrodoriTtsOnnxEngine.ENGINE_ID,
         IrodoriCpuNativeEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID

@@ -20,14 +20,20 @@ val irodoriCpuStaged = file("third_party/irodori-cpu/android-arm64/lib/arm64-v8a
     file("third_party/irodori-cpu/src/synthesizer.h").isFile
 val neuTtsStaged = file("src/main/jniLibs/arm64-v8a/libneutts.so").isFile &&
     file("third_party/neutts-stage/include/neutts.h").isFile
+val llamaCppStaged = file("src/main/jniLibs/arm64-v8a/libllama.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libmtmd.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libggml.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libggml-base.so").isFile &&
+    file("third_party/llamacpp-stage/include/mtmd-helper.h").isFile
 
 val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() ?: mnnStaged)
 val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() ?: phononStaged)
 val enableIrodoriCpu = (findProperty("localTtsEnableIrodoriCpu")?.toString()?.toBoolean() ?: irodoriCpuStaged)
 val enableNeuTts = (findProperty("localTtsEnableNeuTts")?.toString()?.toBoolean() ?: neuTtsStaged)
+val enableLlamaCpp = (findProperty("localTtsEnableLlamaCpp")?.toString()?.toBoolean() ?: llamaCppStaged)
 val ndkDirPresent = System.getenv("ANDROID_NDK_HOME")?.let { file(it).exists() } == true ||
     file("${localSdkDir ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
-val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn || enableIrodoriCpu || enableNeuTts))
+val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn || enableIrodoriCpu || enableNeuTts || enableLlamaCpp))
 
 android {
     namespace = "com.wearai.localtts.server"
@@ -57,6 +63,7 @@ android {
                         "-DLOCAL_TTS_ENABLE_PHONON=${if (enablePhonon) "ON" else "OFF"}",
                         "-DLOCAL_TTS_ENABLE_IRODORI_CPU=${if (enableIrodoriCpu) "ON" else "OFF"}",
                         "-DLOCAL_TTS_ENABLE_NEUTTS=${if (enableNeuTts) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_LLAMACPP=${if (enableLlamaCpp) "ON" else "OFF"}",
                     )
                 }
             }

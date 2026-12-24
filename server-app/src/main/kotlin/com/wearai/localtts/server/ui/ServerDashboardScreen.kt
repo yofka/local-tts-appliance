@@ -71,6 +71,7 @@ import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
@@ -497,6 +498,11 @@ fun ServerDashboardScreen(
                         onCopyDiagnosticLogs = onCopyDiagnosticLogs,
                         selfTestLog = selfTestLog,
                         showCompactHistory = false,
+                        installedModelFiles = modelManagerState.models
+                            .firstOrNull { it.engineId == draftParams.engineId }
+                            ?.files
+                            ?.map { it.relativePath }
+                            .orEmpty(),
                         modifier = Modifier
                             .weight(0.50f)
                             .fillMaxHeight(),
@@ -704,6 +710,11 @@ fun ServerDashboardScreen(
                 onCopyDiagnosticLogs = onCopyDiagnosticLogs,
                 selfTestLog = selfTestLog,
                 showCompactHistory = true,
+                installedModelFiles = modelManagerState.models
+                    .firstOrNull { it.engineId == draftParams.engineId }
+                    ?.files
+                    ?.map { it.relativePath }
+                    .orEmpty(),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -764,6 +775,7 @@ private fun DashboardGeneratorPane(
     onCopyDiagnosticLogs: () -> Unit,
     selfTestLog: String,
     showCompactHistory: Boolean,
+    installedModelFiles: List<String> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -837,6 +849,7 @@ private fun DashboardGeneratorPane(
                                         id == IrodoriCpuNativeEngine.ENGINE_ID ||
                                         id == RemoteIrodoriServerEngine.ENGINE_ID ||
                                         id == NeuTtsMiniEngine.ENGINE_ID ||
+                                        id == Lfm3AudioGgufEngine.ENGINE_ID ||
                                         id == ChibiTtsEngine.ENGINE_ID)
                                 ) {
                                     EngineLaunchParams.recommendedForEngine(id)
@@ -942,7 +955,15 @@ private fun DashboardGeneratorPane(
                     FilterChip(
                         selected = draftParams.backend == EngineBackend.OPENCL,
                         onClick = { onDraftParamsChange(draftParams.copy(backend = EngineBackend.OPENCL)) },
-                        label = { Text("GPU (QNN GPU)") },
+                        label = {
+                            Text(
+                                if (draftParams.engineId == Lfm3AudioGgufEngine.ENGINE_ID) {
+                                    "GPU (Adreno OpenCL)"
+                                } else {
+                                    "GPU (QNN GPU)"
+                                },
+                            )
+                        },
                     )
                     FilterChip(
                         selected = draftParams.backend == EngineBackend.CPU,
@@ -954,6 +975,7 @@ private fun DashboardGeneratorPane(
                 ModelParameterPanel(
                     params = draftParams,
                     onChange = onDraftParamsChange,
+                    installedModelFiles = installedModelFiles,
                 )
 
                 val recentStartupLogs = remember(state.startupLogs, state.runtimeDiagnostics) {
@@ -1344,6 +1366,19 @@ internal fun engineBackendGuide(engineId: String): BackendGuideInfo = when (engi
             append("まず「スレッド: 自動最適（公式推奨）」を試し、発熱や安定性を比べたい場合は手動 2T〜4T を試してください（モデルが小さいため 6T〜8T では同期コストで逆効果になる場合があります）。")
         },
     )
+    Lfm3AudioGgufEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "LFM3-Audio-2B (llama.cpp) の演算バックエンド",
+        recommendedLabel = "CPU (ARMv9 i8mm) または GPU (Adreno OpenCL)",
+        body = buildString {
+            appendLine("【対応状況】")
+            appendLine("• CPU: 対応（ARMv9 fp16+dotprod+i8mm、Q4_0 最速カーネル）。最も安定。")
+            appendLine("• GPU (Adreno OpenCL): 対応（ggml-opencl 動的ロード）。Adreno 830/840 でバックボーンを GPU オフロード可能。失敗時は自動 CPU フォールバック。")
+            appendLine("• NPU: 現ビルドでは未同梱（NPU を選んだ場合は自動で CPU 動作）。")
+            appendLine()
+            append("【チューニングの目安】")
+            append("Q4_0 + mmproj-Q4_0 が最速・最小（約1.23GB）です。OpenCL 時はまず mmproj=CPU でバックボーンのみ GPU に載せ、CPU 6T/8T と TTFA/RTF を比べてみてください。")
+        },
+    )
     IrodoriCpuNativeEngine.ENGINE_ID -> BackendGuideInfo(
         title = "Irodori-TTS C++ の演算バックエンド",
         recommendedLabel = "CPUのみ（ARM64 NEON / i8mm / BF16）",
@@ -1389,6 +1424,7 @@ private fun engineDisplayName(engineId: String): String = when (engineId) {
     "irodori-remote-server" -> "Irodori-TTS リモート (w-okada)"
     "phonon-40m-ja" -> "Phonon 40M (日本語)"
     "neutts-mini-1" -> "NeuTTS Mini 1 (48ms・9言語)"
+    "lfm3-audio-gguf" -> "LFM3-Audio-2B (llama.cpp・18言語)"
     "chibi-tts" -> "chibi-tts (yomi / Mecari)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"
     "zonos3-mini-ggml" -> "Zonos3-Mini"

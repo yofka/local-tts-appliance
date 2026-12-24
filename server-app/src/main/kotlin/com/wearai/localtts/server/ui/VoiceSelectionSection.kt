@@ -31,6 +31,7 @@ import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
 import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
 import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
@@ -141,6 +142,12 @@ fun VoiceSelectionSection(
             )
 
             NeuTtsMiniEngine.ENGINE_ID, ChibiTtsEngine.ENGINE_ID, "mock-pcm" -> SimpleVoiceChipGrid(
+                voices = voices,
+                selectedVoiceId = selectedVoiceId,
+                onSelect = { onSelectVoice(engineId, it) },
+            )
+
+            Lfm3AudioGgufEngine.ENGINE_ID -> ScrollableVoiceChipGrid(
                 voices = voices,
                 selectedVoiceId = selectedVoiceId,
                 onSelect = { onSelectVoice(engineId, it) },

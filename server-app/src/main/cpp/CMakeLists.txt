@@ -151,3 +151,53 @@ else()
         ${log-lib}
     )
 endif()
+
+option(LOCAL_TTS_ENABLE_LLAMACPP "Link against prebuilt ggml-org/llama.cpp (libllama + libmtmd + libggml) for LFM3-Audio / llama-tts" OFF)
+
+add_library(localtts_llamacpp_jni SHARED
+    llamacpp_tts_jni.cpp
+)
+target_link_options(localtts_llamacpp_jni PRIVATE "-Wl,-z,max-page-size=16384")
+
+if(LOCAL_TTS_ENABLE_LLAMACPP)
+    set(LLAMACPP_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/llamacpp-stage/include")
+    set(LLAMACPP_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
+
+    if(NOT EXISTS "${LLAMACPP_INCLUDE_DIR}/mtmd-helper.h" OR
+       NOT EXISTS "${LLAMACPP_LIB_DIR}/libllama.so" OR
+       NOT EXISTS "${LLAMACPP_LIB_DIR}/libmtmd.so" OR
+       NOT EXISTS "${LLAMACPP_LIB_DIR}/libggml.so" OR
+       NOT EXISTS "${LLAMACPP_LIB_DIR}/libggml-base.so")
+        message(FATAL_ERROR
+            "LOCAL_TTS_ENABLE_LLAMACPP=ON requires headers in ${LLAMACPP_INCLUDE_DIR} "
+            "and libllama.so, libmtmd.so, libggml.so, libggml-base.so in ${LLAMACPP_LIB_DIR}. "
+            "Run server-app/scripts/build_llamacpp_android.ps1 first.")
+    endif()
+
+    target_compile_definitions(localtts_llamacpp_jni PRIVATE LOCAL_TTS_ENABLE_LLAMACPP=1)
+    target_include_directories(localtts_llamacpp_jni PRIVATE "${LLAMACPP_INCLUDE_DIR}")
+
+    add_library(llamacpp_ggml_base SHARED IMPORTED)
+    set_target_properties(llamacpp_ggml_base PROPERTIES IMPORTED_LOCATION "${LLAMACPP_LIB_DIR}/libggml-base.so")
+
+    add_library(llamacpp_ggml SHARED IMPORTED)
+    set_target_properties(llamacpp_ggml PROPERTIES IMPORTED_LOCATION "${LLAMACPP_LIB_DIR}/libggml.so")
+
+    add_library(llamacpp_llama SHARED IMPORTED)
+    set_target_properties(llamacpp_llama PROPERTIES IMPORTED_LOCATION "${LLAMACPP_LIB_DIR}/libllama.so")
+
+    add_library(llamacpp_mtmd SHARED IMPORTED)
+    set_target_properties(llamacpp_mtmd PROPERTIES IMPORTED_LOCATION "${LLAMACPP_LIB_DIR}/libmtmd.so")
+
+    target_link_libraries(localtts_llamacpp_jni PRIVATE
+        llamacpp_mtmd
+        llamacpp_llama
+        llamacpp_ggml
+        llamacpp_ggml_base
+        ${log-lib}
+    )
+else()
+    target_link_libraries(localtts_llamacpp_jni PRIVATE
+        ${log-lib}
+    )
+endif()
