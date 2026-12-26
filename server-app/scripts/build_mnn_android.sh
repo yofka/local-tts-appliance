@@ -43,6 +43,16 @@ else
   echo "=== Using existing MNN checkout at ${WORK_DIR} ==="
 fi
 
+PR5064_PATCH="${ROOT_DIR}/server-app/scripts/patches/mnn_qwen3_tts_pr5064.patch"
+if [[ -f "${PR5064_PATCH}" && -f "${WORK_DIR}/transformers/llm/engine/src/omni.cpp" ]]; then
+  if ! grep -q "buildQwen3TTSCodecPrefix" "${WORK_DIR}/transformers/llm/engine/src/omni.cpp"; then
+    echo "=== Applying Qwen3-TTS PR #5064 patch (${PR5064_PATCH}) ==="
+    git -C "${WORK_DIR}" apply --whitespace=nowarn "${PR5064_PATCH}" || echo "[WARN] PR #5064 patch skipped (may already be upstream)"
+  else
+    echo "[mnn] Qwen3-TTS PR #5064 fix already present in ${WORK_DIR}"
+  fi
+fi
+
 QNN_FLAGS=()
 if [[ "${ENABLE_QNN}" == "ON" ]]; then
   QNN_FLAGS+=(-DMNN_QNN=ON -DMNN_WITH_PLUGIN=ON)

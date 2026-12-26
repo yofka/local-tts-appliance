@@ -74,6 +74,20 @@ if (-not (Test-Path (Join-Path $WorkDir ".git"))) {
     Write-Host "=== Using existing MNN checkout at $WorkDir ==="
 }
 
+$Pr5064Patch = Join-Path $PSScriptRoot "patches\mnn_qwen3_tts_pr5064.patch"
+if (Test-Path $Pr5064Patch) {
+    $omniCpp = Join-Path $WorkDir "transformers\llm\engine\src\omni.cpp"
+    if ((Test-Path $omniCpp) -and -not (Select-String -Path $omniCpp -Pattern "buildQwen3TTSCodecPrefix" -Quiet)) {
+        Write-Host "=== Applying Qwen3-TTS PR #5064 patch ($Pr5064Patch) ==="
+        git -C $WorkDir apply --whitespace=nowarn $Pr5064Patch
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "PR #5064 patch did not apply cleanly (upstream may have merged it already); continuing."
+        }
+    } else {
+        Write-Host "[mnn] Qwen3-TTS PR #5064 fix already present in $WorkDir"
+    }
+}
+
 $CmakeArgs = @(
     "-S", $WorkDir,
     "-B", $BuildDir,
