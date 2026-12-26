@@ -43,6 +43,9 @@ import com.wearai.localtts.server.engine.Lfm3BenchmarkPresets
 import com.wearai.localtts.server.engine.Lfm3PresetDivision
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaModelVariant
+import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3JaReadingMode
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
 import com.wearai.localtts.server.engine.SamplingConfig
@@ -95,6 +98,7 @@ fun ModelParameterPanel(
             GoogleTtsSeedVcEngine.ENGINE_ID -> GoogleSeedVcParamsSection(params, onChange)
             PhononTtsEngine.ENGINE_ID -> PhononParamsSection(params, onChange)
             NeuTtsMiniEngine.ENGINE_ID -> NeuTtsParamsSection(params, onChange)
+            PokkaTtsEngine.ENGINE_ID -> PokkaParamsSection(params, installedModelFiles, onChange)
             Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioParamsSection(params, installedModelFiles, onChange)
             ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
             "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> AutoregressiveLlmParamsSection(params, onChange)
@@ -1139,6 +1143,107 @@ private fun Lfm3PresetDivisionRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun PokkaParamsSection(
+    params: EngineLaunchParams,
+    installedModelFiles: List<String>,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    val installedLower = installedModelFiles.map { it.lowercase() }
+    Text("Pokka モデルバンドル（Apache-2.0・商用OK）", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        PokkaModelVariant.entries.forEach { variant ->
+            val installed = installedLower.any { it.startsWith("${variant.hfSubdir}/model.safetensors") }
+            val badge = if (installed) " ✓" else ""
+            FilterChip(
+                selected = params.pokkaVariantId == variant.id,
+                onClick = { onChange(params.copy(pokkaVariantId = variant.id)) },
+                label = { Text("${variant.displayName}$badge") },
+            )
+        }
+    }
+
+    Text("既定言語 (Mini: 15言語 / 1.0: 25言語)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(
+            "ja" to "日本語",
+            "en" to "英語",
+            "es" to "西語",
+            "zh" to "中国語",
+            "ko" to "韓国語",
+            "fr" to "仏語",
+            "de" to "独語",
+            "auto" to "自動判別",
+        ).forEach { (lang, label) ->
+            FilterChip(
+                selected = params.pokkaLanguage == lang,
+                onClick = { onChange(params.copy(pokkaLanguage = lang)) },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    Text("日本語 漢字読み・アクセント G2P (chibi-tts 辞書流用)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Qwen3JaReadingMode.entries.forEach { mode ->
+            FilterChip(
+                selected = params.pokkaJaReadingMode == mode,
+                onClick = { onChange(params.copy(pokkaJaReadingMode = mode)) },
+                label = { Text(mode.label) },
+            )
+        }
+    }
+
+    CpuThreadsRow(
+        cpuThreads = params.cpuThreads,
+        onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(2, 4, 6, 8),
+    )
+
+    Text("ストリーミング単位 (フレーム数: 1f=80ms / 既定 4f)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(2 to "2f (低TTFA)", 4 to "4f (標準推奨)", 8 to "8f (スループット)").forEach { (cf, label) ->
+            FilterChip(
+                selected = params.pokkaChunkFrames == cf,
+                onClick = { onChange(params.copy(pokkaChunkFrames = cf)) },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    Text("サンプリング温度 & 前処理", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(0.25f to "0.25 (安定)", 0.30f to "0.30 (公式既定)", 0.50f to "0.50 (抑揚増)").forEach { (t, label) ->
+            FilterChip(
+                selected = kotlin.math.abs(params.pokkaTemperature - t) < 0.03f,
+                onClick = { onChange(params.copy(pokkaTemperature = t)) },
+                label = { Text(label) },
+            )
+        }
+        FilterChip(
+            selected = params.enableJapaneseNormalization,
+            onClick = { onChange(params.copy(enableJapaneseNormalization = !params.enableJapaneseNormalization)) },
+            label = { Text(if (params.enableJapaneseNormalization) "日本語正規化: ON" else "日本語正規化: OFF") },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun AutoregressiveLlmParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
@@ -1160,6 +1265,24 @@ private fun AutoregressiveLlmParamsSection(
                 label = { Text("8bit (INT8・高精度)") },
             )
         }
+        Text("日本語 漢字読み前処理（難読漢字対策）", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Qwen3JaReadingMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = params.qwen3JaReadingMode == mode,
+                    onClick = { onChange(params.copy(qwen3JaReadingMode = mode)) },
+                    label = { Text(mode.label) },
+                )
+            }
+        }
+        Text(
+            "※ chibi-tts の Google Mecari 辞書 / chibi-yomi を使って漢字をひらがな読みへ変換してから Qwen3-TTS へ渡します（英・西・中など非日本語時は自動スキップ）。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     val s: SamplingConfig = params.sampling

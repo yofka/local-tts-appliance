@@ -8,6 +8,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -25,6 +26,7 @@ enum class VoiceSourceKind {
     QWEN3_SPEAKER,
     CHIBI_SPEAKER,
     NEUTTS_VOICE,
+    POKKA_VOICE,
     LFM3_VOICE,
     MOCK_PRESET,
 }
@@ -150,6 +152,62 @@ object EngineVoiceCatalog {
                 isOffline = true,
             )
         }
+
+    fun buildPokkaVoices(modelDir: File? = null): List<EngineVoiceOption> {
+        val result = ArrayList<EngineVoiceOption>()
+        val seenIds = HashSet<String>()
+        PokkaTtsEngine.BUILTIN_VOICES.forEach { spec ->
+            seenIds.add(spec.id.lowercase(Locale.ROOT))
+            result.add(
+                EngineVoiceOption(
+                    id = spec.id,
+                    displayName = spec.displayName,
+                    language = spec.language,
+                    locale = spec.locale,
+                    gender = spec.gender,
+                    description = spec.description,
+                    kind = VoiceSourceKind.POKKA_VOICE,
+                    isInstalled = true,
+                    isOffline = true,
+                ),
+            )
+        }
+        if (modelDir != null && modelDir.isDirectory) {
+            val scanDirs = buildList {
+                add(File(modelDir, "voices"))
+                add(File(modelDir, "voices/presets"))
+                modelDir.listFiles { f -> f.isDirectory && f.name.startsWith("pokka") }?.forEach { sub ->
+                    add(File(sub, "voices"))
+                    add(File(sub, "voices/presets"))
+                }
+            }
+            scanDirs.forEach { dir ->
+                if (!dir.isDirectory) return@forEach
+                dir.listFiles { f -> f.isFile && f.extension.equals("safetensors", ignoreCase = true) }
+                    ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                    ?.forEach { st ->
+                        val stem = st.nameWithoutExtension
+                        if (seenIds.add(stem.lowercase(Locale.ROOT))) {
+                            val isCloned = stem.startsWith("cloned_", ignoreCase = true)
+                            result.add(
+                                EngineVoiceOption(
+                                    id = stem,
+                                    displayName = if (isCloned) "$stem (クローン話者)" else "$stem (Pokka プリセット)",
+                                    language = "ja",
+                                    locale = "ja-JP",
+                                    description = "Pokka voice_latents (${st.name})",
+                                    kind = VoiceSourceKind.POKKA_VOICE,
+                                    isInstalled = true,
+                                    isOffline = true,
+                                    filePath = st.absolutePath,
+                                ),
+                            )
+                        }
+                    }
+            }
+        }
+        return result
+    }
 
     val CHIBI_VOICES: List<EngineVoiceOption> = listOf(
         EngineVoiceOption(
@@ -631,6 +689,7 @@ object EngineVoiceCatalog {
         GoogleTtsSeedVcEngine.ENGINE_ID -> AUTO_VOICE_ID
         PhononTtsEngine.ENGINE_ID -> PHONON_DEFAULT_VOICE_ID
         NeuTtsMiniEngine.ENGINE_ID -> NeuTtsMiniEngine.DEFAULT_VOICE_ID
+        PokkaTtsEngine.ENGINE_ID -> PokkaTtsEngine.DEFAULT_VOICE_ID
         Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioGgufEngine.DEFAULT_VOICE_ID
         ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
         IrodoriTtsOnnxEngine.ENGINE_ID,

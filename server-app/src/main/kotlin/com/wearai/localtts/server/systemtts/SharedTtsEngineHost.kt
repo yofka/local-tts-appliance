@@ -3,6 +3,7 @@ package com.wearai.localtts.server.systemtts
 import android.content.ComponentCallbacks2
 import android.content.Context
 import com.wearai.localtts.server.engine.AndroidJsEngineChibiBackend
+import com.wearai.localtts.server.engine.AndroidJsEngineJapaneseReadingConverter
 import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
@@ -20,6 +21,7 @@ import com.wearai.localtts.server.engine.NativePhononRuntimeBackend
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PcmAudioChunk
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.engine.VoiceProfile
@@ -629,6 +631,7 @@ class SharedTtsEngineHost(
                 neuTtsBackendFactory = { NativeNeuTtsRuntimeBackend(appContext) },
                 llamaCppBackendFactory = { NativeLlamaCppTtsRuntimeBackend(appContext) },
                 chibiBackendFactory = { AndroidJsEngineChibiBackend(appContext) },
+                qwen3ReadingConverterFactory = { AndroidJsEngineJapaneseReadingConverter(appContext) },
             )
             return SharedTtsEngineHost(
                 engineRegistry = registry,
@@ -667,6 +670,7 @@ class SharedTtsEngineHost(
             is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
             is PhononTtsEngine -> engine.runtimeDiagnostics
             is NeuTtsMiniEngine -> engine.runtimeDiagnostics
+            is PokkaTtsEngine -> engine.runtimeDiagnostics
             is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
             is ChibiTtsEngine -> engine.runtimeDiagnostics
             else -> ""
@@ -748,6 +752,13 @@ class SharedTtsEngineHost(
                 is NeuTtsMiniEngine -> {
                     if (voiceId.isNotBlank()) {
                         val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
+                        engine.setActiveVoice(voiceId, file)
+                    }
+                }
+                is PokkaTtsEngine -> {
+                    if (voiceId.isNotBlank()) {
+                        val file = voiceFilePath?.let { File(it) }?.takeIf { it.isFile }
+                            ?: voiceStore.findOrNull(voiceId)?.referenceWavPath?.takeIf { it.isFile }
                         engine.setActiveVoice(voiceId, file)
                     }
                 }

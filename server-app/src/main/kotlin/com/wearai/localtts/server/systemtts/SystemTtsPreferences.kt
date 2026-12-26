@@ -16,6 +16,8 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.NeuTtsNativeBridge
 import com.wearai.localtts.server.engine.PhononNativeBridge
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaNativeBridge
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.ResolvedVoiceSelection
 import kotlinx.serialization.encodeToString
@@ -62,6 +64,7 @@ object AutoDetectEngineSelector {
 
     val AUTO_DETECT_PRIORITY: List<String> = listOf(
         IrodoriTtsOnnxEngine.ENGINE_ID,
+        PokkaTtsEngine.ENGINE_ID,
         NeuTtsMiniEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
@@ -71,7 +74,7 @@ object AutoDetectEngineSelector {
     )
 
     const val AUTO_DETECT_PRIORITY_LABEL: String =
-        "Irodori ONNX → NeuTTS Mini 1 → chibi-tts → Phonon 40M → Irodori C++ → LFM3-Audio-2B → Google+SeedVC"
+        "Irodori ONNX → Pokka Mini → NeuTTS Mini 1 → chibi-tts → Phonon 40M → Irodori C++ → LFM3-Audio-2B → Google+SeedVC"
 
     fun resolveModelDir(engineId: String, modelsRootDirs: List<File>): File? {
         for (root in modelsRootDirs) {
@@ -102,6 +105,7 @@ object AutoDetectEngineSelector {
         hasExternalTtsEngine: Boolean,
         hasNativeNeuTts: Boolean = false,
         hasNativeLlamaCpp: Boolean = false,
+        hasNativePokka: Boolean = false,
     ): Boolean {
         val dir = resolveModelDir(engineId, modelsRootDirs)
         return when (engineId) {
@@ -117,6 +121,10 @@ object AutoDetectEngineSelector {
                 NeuTtsMiniEngine.findBackboneFile(dir) != null &&
                     NeuTtsMiniEngine.findDecoderFile(dir) != null &&
                     NeuTtsMiniEngine.hasJapaneseDictionary(dir)
+            }
+            PokkaTtsEngine.ENGINE_ID -> {
+                if (!hasNativePokka || dir == null) return false
+                PokkaTtsEngine.listInstalledVariants(dir).isNotEmpty()
             }
             ChibiTtsEngine.ENGINE_ID -> resolveChibiReadyMode(dir) != null
             PhononTtsEngine.ENGINE_ID -> {
@@ -158,6 +166,7 @@ object AutoDetectEngineSelector {
         hasExternalTtsEngine: Boolean,
         hasNativeNeuTts: Boolean = false,
         hasNativeLlamaCpp: Boolean = false,
+        hasNativePokka: Boolean = false,
     ): ResolvedSystemTtsConfig? {
         if (explicitParams != null) {
             return ResolvedSystemTtsConfig(
@@ -175,6 +184,7 @@ object AutoDetectEngineSelector {
                     hasExternalTtsEngine = hasExternalTtsEngine,
                     hasNativeNeuTts = hasNativeNeuTts,
                     hasNativeLlamaCpp = hasNativeLlamaCpp,
+                    hasNativePokka = hasNativePokka,
                 )
             ) {
                 var params = EngineLaunchParams.recommendedForEngine(engineId)
@@ -297,6 +307,7 @@ class SystemTtsPreferences(
         }
         val hasPhonon = PhononNativeBridge.isNativeLoaded && runCatching { PhononNativeBridge.nativeIsPhononLinked() }.getOrDefault(false)
         val hasNeuTts = NeuTtsNativeBridge.isNativeLoaded && runCatching { NeuTtsNativeBridge.nativeIsNeuTtsLinked() }.getOrDefault(false)
+        val hasPokka = PokkaNativeBridge.isNativeLoaded && runCatching { PokkaNativeBridge.nativeIsPokkaLinked() }.getOrDefault(false)
         val hasLlamaCpp = LlamaCppNativeBridge.isNativeLoaded && runCatching { LlamaCppNativeBridge.nativeIsLinked() }.getOrDefault(false)
         val hasIrodoriCpu = IrodoriCpuNativeBridge.isNativeLoaded && runCatching { IrodoriCpuNativeBridge.nativeIsLinked() }.getOrDefault(false)
         val hasExternalTts = AndroidSystemTtsSource.resolveExternalTtsEnginePackage(context.applicationContext) != null
@@ -309,6 +320,7 @@ class SystemTtsPreferences(
             hasExternalTtsEngine = hasExternalTts,
             hasNativeNeuTts = hasNeuTts,
             hasNativeLlamaCpp = hasLlamaCpp,
+            hasNativePokka = hasPokka,
         ) ?: return null
 
         val voice = resolvePersistedVoiceSelection(resolved.launchParams.engineId)

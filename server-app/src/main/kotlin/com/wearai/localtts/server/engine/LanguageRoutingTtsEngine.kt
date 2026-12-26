@@ -322,6 +322,7 @@ class LanguageRoutingTtsEngine(
 
         val SUPPORTED_NON_JA_ENGINES: List<String> = listOf(
             NeuTtsMiniEngine.ENGINE_ID,
+            PokkaTtsEngine.ENGINE_ID,
             Lfm3AudioGgufEngine.ENGINE_ID,
             GoogleTtsSeedVcEngine.ENGINE_ID,
             "qwen3-tts-mnn",
@@ -331,6 +332,7 @@ class LanguageRoutingTtsEngine(
             val lang = LanguageTagNormalizer.normalizeExplicit(language) ?: "en"
             return when (engineId) {
                 NeuTtsMiniEngine.ENGINE_ID -> NeuTtsMiniEngine.defaultVoiceIdForLanguage(lang)
+                PokkaTtsEngine.ENGINE_ID -> PokkaTtsEngine.defaultVoiceIdForLanguage(lang)
                 Lfm3AudioGgufEngine.ENGINE_ID -> when (lang) {
                     "es" -> "es_female"
                     "en" -> "en_female"
@@ -351,6 +353,11 @@ class LanguageRoutingTtsEngine(
                 NeuTtsMiniEngine.ENGINE_ID -> {
                     val spec = NeuTtsMiniEngine.BUILTIN_VOICES_BY_ID[lower]
                     // Allow custom .mtv voices, or built-ins whose language matches detectedLang
+                    spec == null || spec.language.equals(detectedLang, ignoreCase = true)
+                }
+                PokkaTtsEngine.ENGINE_ID -> {
+                    val spec = PokkaTtsEngine.BUILTIN_VOICES_BY_ID[lower]
+                    // Allow custom .safetensors cloned voices, or built-ins whose language matches detectedLang
                     spec == null || spec.language.equals(detectedLang, ignoreCase = true)
                 }
                 Lfm3AudioGgufEngine.ENGINE_ID -> {
@@ -374,6 +381,7 @@ class LanguageRoutingTtsEngine(
             is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
             is PhononTtsEngine -> engine.runtimeDiagnostics
             is NeuTtsMiniEngine -> engine.runtimeDiagnostics
+            is PokkaTtsEngine -> engine.runtimeDiagnostics
             is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
             is ChibiTtsEngine -> engine.runtimeDiagnostics
             is Qwen3TtsMnnEngine -> engine.runtimeDiagnostics

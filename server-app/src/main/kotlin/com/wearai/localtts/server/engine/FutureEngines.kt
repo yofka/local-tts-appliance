@@ -84,9 +84,11 @@ class EngineRegistry(
         guideTtsFactory: (() -> GuideTtsSource)? = null,
         phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
         neuTtsBackendFactory: (() -> NeuTtsRuntimeBackend)? = null,
+        pokkaBackendFactory: (() -> PokkaRuntimeBackend)? = null,
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
         irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
         llamaCppBackendFactory: (() -> LlamaCppTtsRuntimeBackend)? = null,
+        qwen3ReadingConverterFactory: (() -> JapaneseKanaReadingConverter)? = null,
     ) : this(
         buildMap {
             put("mock-pcm") { MockPcmTtsEngine() }
@@ -104,13 +106,21 @@ class EngineRegistry(
             put(NeuTtsMiniEngine.ENGINE_ID) {
                 NeuTtsMiniEngine(backend = neuTtsBackendFactory?.invoke() ?: NativeNeuTtsRuntimeBackend())
             }
+            put(PokkaTtsEngine.ENGINE_ID) {
+                PokkaTtsEngine(
+                    backend = pokkaBackendFactory?.invoke() ?: NativePokkaRuntimeBackend(),
+                    readingConverter = qwen3ReadingConverterFactory?.invoke(),
+                )
+            }
             put(Lfm3AudioGgufEngine.ENGINE_ID) {
                 Lfm3AudioGgufEngine(backend = llamaCppBackendFactory?.invoke() ?: NativeLlamaCppTtsRuntimeBackend())
             }
             if (chibiBackendFactory != null) {
                 put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
             }
-            put("qwen3-tts-mnn") { Qwen3TtsMnnEngine() }
+            put("qwen3-tts-mnn") {
+                Qwen3TtsMnnEngine(readingConverter = qwen3ReadingConverterFactory?.invoke())
+            }
             put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
             put("cosyvoice3-mnn") { CosyVoice3MnnEngine() }
         },

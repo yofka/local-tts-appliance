@@ -32,6 +32,7 @@ import com.wearai.localtts.server.engine.LanguageDetectionMode
 import com.wearai.localtts.server.engine.LanguageRoutingTtsEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.RoutingLoadPolicy
 import com.wearai.localtts.server.voice.EngineVoiceOption
 import com.wearai.localtts.server.voice.VoiceCatalogUiState
@@ -120,7 +121,7 @@ fun MultilingualRoutingSection(
                             selected = params.nonJaEngineId == eid,
                             onClick = {
                                 val nextBackend = when (eid) {
-                                    NeuTtsMiniEngine.ENGINE_ID -> EngineBackend.CPU
+                                    NeuTtsMiniEngine.ENGINE_ID, PokkaTtsEngine.ENGINE_ID -> EngineBackend.CPU
                                     Lfm3AudioGgufEngine.ENGINE_ID -> EngineBackend.CPU
                                     GoogleTtsSeedVcEngine.ENGINE_ID -> EngineBackend.QNN_HTP
                                     else -> EngineBackend.CPU
@@ -145,7 +146,10 @@ fun MultilingualRoutingSection(
 
                 // Optional backend selector for secondary engine when distinct from primary
                 val sharesSingle = params.nonJaEngineId == params.engineId
-                if (!sharesSingle && params.nonJaEngineId != NeuTtsMiniEngine.ENGINE_ID) {
+                if (!sharesSingle &&
+                    params.nonJaEngineId != NeuTtsMiniEngine.ENGINE_ID &&
+                    params.nonJaEngineId != PokkaTtsEngine.ENGINE_ID
+                ) {
                     Text(
                         text = "英・西エンジンの演算バックエンド",
                         style = MaterialTheme.typography.labelMedium,

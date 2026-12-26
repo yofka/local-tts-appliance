@@ -201,3 +201,36 @@ else()
         ${log-lib}
     )
 endif()
+
+option(LOCAL_TTS_ENABLE_POKKA "Link against prebuilt bgub/pokka libpokka_ffi.so for Pokka 1.0 / Pokka Mini TTS" OFF)
+
+add_library(localtts_pokka_jni SHARED
+    pokka_tts_jni.cpp
+)
+target_link_options(localtts_pokka_jni PRIVATE "-Wl,-z,max-page-size=16384")
+
+if(LOCAL_TTS_ENABLE_POKKA)
+    set(POKKA_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../third_party/pokka-stage/include")
+    set(POKKA_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
+
+    if(NOT EXISTS "${POKKA_INCLUDE_DIR}/pokka_ffi.h" OR NOT EXISTS "${POKKA_LIB_DIR}/libpokka_ffi.so")
+        message(FATAL_ERROR
+            "LOCAL_TTS_ENABLE_POKKA=ON requires pokka_ffi.h in ${POKKA_INCLUDE_DIR} "
+            "and libpokka_ffi.so in ${POKKA_LIB_DIR}. Run server-app/scripts/build_pokka_android.sh (or .ps1) first.")
+    endif()
+
+    target_compile_definitions(localtts_pokka_jni PRIVATE LOCAL_TTS_ENABLE_POKKA=1)
+    target_include_directories(localtts_pokka_jni PRIVATE "${POKKA_INCLUDE_DIR}")
+
+    add_library(pokka_ffi SHARED IMPORTED)
+    set_target_properties(pokka_ffi PROPERTIES IMPORTED_LOCATION "${POKKA_LIB_DIR}/libpokka_ffi.so")
+
+    target_link_libraries(localtts_pokka_jni PRIVATE
+        pokka_ffi
+        ${log-lib}
+    )
+else()
+    target_link_libraries(localtts_pokka_jni PRIVATE
+        ${log-lib}
+    )
+endif()
