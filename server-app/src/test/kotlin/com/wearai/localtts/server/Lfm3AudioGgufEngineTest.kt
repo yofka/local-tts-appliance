@@ -24,6 +24,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class Lfm3AudioGgufEngineTest {
@@ -36,6 +38,7 @@ class Lfm3AudioGgufEngineTest {
             FloatArray(1920) { i -> kotlin.math.sin(i * 0.05).toFloat() * 0.4f },
             FloatArray(1920) { i -> kotlin.math.sin(i * 0.08).toFloat() * 0.4f },
         ),
+        private val onAfterChunkEmitted: ((Int) -> Unit)? = null,
     ) : LlamaCppTtsRuntimeBackend {
         override val sampleRate: Int = 24_000
         override val diagnostics: String = "FakeLfm3 (CPU)"
@@ -47,6 +50,7 @@ class Lfm3AudioGgufEngineTest {
         var lastTemperature: Float = -1f
         var lastSeed: Long = -1L
         var released: Boolean = false
+        @Volatile
         var chunksEmitted: Int = 0
 
         override fun load(modelDir: File, config: EngineRuntimeConfig) {
@@ -70,6 +74,7 @@ class Lfm3AudioGgufEngineTest {
             for (chunk in chunks) {
                 chunksEmitted++
                 if (!onFloatChunk(chunk)) break
+                onAfterChunkEmitted?.invoke(chunksEmitted)
             }
         }
 
@@ -173,8 +178,17 @@ class Lfm3AudioGgufEngineTest {
 
         // Barge-in cancellation during streaming
         val cancelFlag = AtomicBoolean(false)
+        val firstChunkCancelled = CountDownLatch(1)
         val multiChunkBackend = FakeLlamaCppBackend(
             chunks = List(5) { FloatArray(1920) { 0.25f } },
+            onAfterChunkEmitted = { emitted ->
+                if (emitted == 1) {
+                    assertTrue(
+                        "Collector should cancel after receiving the first chunk",
+                        firstChunkCancelled.await(5, TimeUnit.SECONDS),
+                    )
+                }
+            },
         )
         val cancelEngine = Lfm3AudioGgufEngine(backend = multiChunkBackend)
         cancelEngine.initialize(modelDir, EngineRuntimeConfig())
@@ -186,9 +200,13 @@ class Lfm3AudioGgufEngineTest {
             collected.add(chunk)
             if (collected.size == 1) {
                 cancelFlag.set(true)
+                firstChunkCancelled.countDown()
             }
         }
-        assertTrue(multiChunkBackend.chunksEmitted < 5)
+        assertTrue(
+            "Expected barge-in cancel before all 5 chunks (emitted=${multiChunkBackend.chunksEmitted})",
+            multiChunkBackend.chunksEmitted < 5,
+        )
         engine.release()
         assertTrue(fakeBackend.released)
     }
