@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>多言語ルーティング機能 マニュアル | Local TTS Server</title>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --border: #dfe3ec;
+      --fg: #181c24;
+      --muted: #5a6475;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --primary-soft: rgba(37, 99, 235, 0.12);
+      --accent2: #7c3aed;
+      --success: #15803d;
+      --warning: #b45309;
+      --code-bg: #eef1f7;
+      --code-fg: #1d4ed8;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+      --shadow-lg: 0 10px 30px rgba(15, 23, 42, 0.22);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f131a;
+        --card: #181e29;
+        --border: #2a3345;
+        --fg: #edf1f8;
+        --muted: #9aa6bc;
+        --primary: #60a5fa;
+        --primary-fg: #0b1220;
+        --primary-soft: rgba(96, 165, 250, 0.18);
+        --accent2: #a78bfa;
+        --success: #4ade80;
+        --warning: #fbbf24;
+        --code-bg: #111622;
+        --code-fg: #93c5fd;
+        --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+        --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      background: var(--bg);
+      color: var(--fg);
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+    }
+
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    code {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 0.12em 0.4em;
+      border-radius: 5px;
+      font-size: 0.88em;
+    }
+
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.82rem;
+      line-height: 1.5;
+      margin: 8px 0 0;
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      color: var(--fg);
+    }
+
+    /* Sticky Header */
+    .top-bar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      box-shadow: var(--shadow);
+    }
+
+    .progress-track {
+      height: 3px;
+      width: 100%;
+      background: var(--border);
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 6%;
+      background: var(--primary);
+      transition: width 0.15s ease;
+    }
+
+    .top-bar-inner {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .location-pill {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 0.82rem;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .location-pill:active { border-color: var(--primary); }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--primary);
+      flex-shrink: 0;
+    }
+
+    .location-prefix {
+      color: var(--muted);
+      flex-shrink: 0;
+      font-size: 0.78rem;
+    }
+
+    .location-label {
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .location-caret {
+      margin-left: auto;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .toc-btn {
+      flex-shrink: 0;
+      border: none;
+      border-radius: 10px;
+      padding: 8px 12px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Main Layout */
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 16px 14px 104px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    section[data-toc], div[data-toc] {
+      scroll-margin-top: 70px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+
+    .badge-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .badge-outline {
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 1.32rem;
+      line-height: 1.35;
+    }
+
+    .sec-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .sec-num {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 0.76rem;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 1.08rem;
+      line-height: 1.35;
+    }
+
+    h3 {
+      margin: 14px 0 6px;
+      font-size: 0.94rem;
+      line-height: 1.4;
+    }
+
+    p {
+      margin: 0 0 10px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    p strong, li strong { color: var(--fg); }
+
+    ul, ol {
+      margin: 6px 0 10px;
+      padding-left: 20px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    li { margin-bottom: 4px; }
+
+    .quick-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+
+    .quick-links a {
+      text-decoration: none;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--primary);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+
+    .sub-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      margin-top: 10px;
+    }
+
+    .sub-box.highlight {
+      border-color: var(--primary);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    @media (min-width: 600px) {
+      .grid-2 { grid-template-columns: 1fr 1fr; }
+    }
+
+    .svg-wrap {
+      overflow-x: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      margin-top: 8px;
+    }
+
+    .svg-caption {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    /* Table */
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* Simulator */
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0 10px;
+    }
+
+    .chip-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+
+    .chip-btn:active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .sim-inputs {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    @media (min-width: 600px) {
+      .sim-inputs { grid-template-columns: 2fr 1fr; }
+    }
+
+    .sim-inputs input, .sim-inputs select {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 0.85rem;
+    }
+
+    .sim-result {
+      margin-top: 10px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1.5px solid var(--primary);
+      font-size: 0.84rem;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .step-list {
+      list-style: none;
+      padding: 0;
+      margin: 8px 0 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .step-list li {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      margin: 0;
+    }
+
+    .step-title {
+      font-weight: 700;
+      color: var(--fg);
+      font-size: 0.88rem;
+      margin-bottom: 3px;
+    }
+
+    details {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      margin-top: 8px;
+    }
+
+    summary {
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+      color: var(--fg);
+    }
+
+    details p {
+      margin: 8px 0 0;
+      font-size: 0.85rem;
+    }
+
+    .tag-ok { color: var(--success); font-weight: 700; }
+    .tag-warn { color: var(--warning); font-weight: 700; }
+    .tag-primary { color: var(--primary); font-weight: 700; }
+    .tag-accent { color: var(--accent2); font-weight: 700; }
+
+    /* Floating Action Button (Thumb friendly) */
+    .fab-toc {
+      position: fixed;
+      right: 16px;
+      bottom: max(18px, env(safe-area-inset-bottom, 18px));
+      z-index: 35;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 11px 16px;
+      border-radius: 999px;
+      border: none;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 0.86rem;
+      font-weight: 800;
+      box-shadow: var(--shadow-lg);
+      cursor: pointer;
+    }
+
+    .fab-toc:active { transform: scale(0.96); }
+
+    .fab-num {
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.22);
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 0.78rem;
+    }
+
+    /* Bottom-Sheet TOC Drawer */
+    .toc-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(0, 0, 0, 0.52);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .toc-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .toc-sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 50;
+      max-width: 640px;
+      margin: 0 auto;
+      background: var(--card);
+      border-top: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-radius: 20px 20px 0 0;
+      box-shadow: var(--shadow-lg);
+      transform: translateY(105%);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      padding-bottom: env(safe-area-inset-bottom, 8px);
+    }
+
+    .toc-sheet.open {
+      transform: translateY(0);
+    }
+
+    .toc-handle-wrap {
+      display: flex;
+      justify-content: center;
+      padding: 10px 0 4px;
+    }
+
+    .toc-handle {
+      width: 40px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--border);
+    }
+
+    .toc-header {
+      padding: 6px 16px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .toc-header-title {
+      font-size: 0.96rem;
+      font-weight: 800;
+    }
+
+    .toc-header-sub {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .toc-close {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .toc-nav {
+      max-height: 62vh;
+      overflow-y: auto;
+      padding: 8px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .toc-item {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      border-left: 4px solid transparent;
+      border-radius: 10px;
+      padding: 10px 12px;
+      color: var(--fg);
+      font-size: 0.9rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+    }
+
+    .toc-item.level-2 {
+      padding: 8px 12px 8px 28px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .toc-item.active {
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-weight: 800;
+      border-left-color: var(--primary);
+    }
+
+    .toc-item-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    .toc-item.active .toc-item-dot {
+      background: var(--primary);
+    }
+
+    .toc-here-badge {
+      margin-left: auto;
+      font-size: 0.7rem;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      flex-shrink: 0;
+      display: none;
+    }
+
+    .toc-item.active .toc-here-badge {
+      display: inline-block;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Sticky Top Bar: Reading Progress + Current Location Pill + TOC Button -->
+  <header class="top-bar">
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+    <div class="top-bar-inner">
+      <button id="headerLocationBtn" type="button" class="location-pill" aria-label="目次を開いて現在地を確認">
+        <span class="dot"></span>
+        <span class="location-prefix">現在地:</span>
+        <span id="currentSectionLabel" class="location-label">1. 多言語ルーティングとは</span>
+        <span class="location-caret">▾</span>
+      </button>
+      <button id="headerTocBtn" type="button" class="toc-btn">☰ 目次</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <div class="card">
+      <div class="hero-badges">
+        <span class="badge badge-primary">Local TTS Server マニュアル</span>
+        <span class="badge badge-outline">完全オフライン / 日・英・西 3言語対応</span>
+      </div>
+      <h1>多言語ルーティング機能 ガイド</h1>
+      <p>
+        日本語は <strong>Irodori-TTS / chibi-tts</strong> などの日本語特化エンジンで高品質に、
+        英語・スペイン語は <strong>NeuTTS Mini 1 / LFM3-Audio-2B / Google TTS</strong> などの多言語エンジンへ自動振り分けするための解説書です。
+      </p>
+      <div class="quick-links">
+        <a href="#sec-concept">1. 概念</a>
+        <a href="#sec-simulator">2. シミュレータ</a>
+        <a href="#sec-detect">3. 言語判別</a>
+        <a href="#sec-load">4. ロード方式</a>
+        <a href="#sec-presets">5. おすすめ構成</a>
+        <a href="#sec-steps">6. 設定手順</a>
+        <a href="#sec-protocol">7. 通信仕様</a>
+        <a href="#sec-trouble">8. FAQ</a>
+      </div>
+    </div>
+
+    <!-- Section 1 -->
+    <section id="sec-concept" data-toc="1. 多言語ルーティングとは" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">01</span>
+        <h2>多言語ルーティングとは</h2>
+      </div>
+      <p>
+        日本語に特化した高性能モデル（Irodori-TTS や chibi-tts）は日本語の発音が非常に自然ですが、英語やスペイン語の長文読み上げには不向きです。
+        <strong>多言語ルーティング</strong>を ON にすると、サーバーの入口で言語を判定し、<strong>日本語エンジン</strong>と<strong>英・西エンジン</strong>を1発話ごとに自動で使い分けます。
+      </p>
+
+      <div class="svg-wrap">
+        <div class="svg-caption">処理フロー（WebSocket サーバー / Android 標準TTS 共通）</div>
+        <svg viewBox="0 0 640 210" style="width:100%;min-width:440px;height:auto;display:block;" role="img" aria-label="多言語ルーティング処理フロー">
+          <rect x="8" y="68" width="128" height="72" rx="10" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+          <text x="72" y="95" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)">読み上げ原稿</text>
+          <text x="72" y="113" text-anchor="middle" font-size="11" fill="var(--muted)">text + language</text>
+          <text x="72" y="129" text-anchor="middle" font-size="11" fill="var(--muted)">(auto / ja / en / es)</text>
+
+          <line x1="136" y1="104" x2="168" y2="104" stroke="var(--primary)" stroke-width="2" />
+          <polygon points="168,99 178,104 168,109" fill="var(--primary)" />
+
+          <rect x="178" y="56" width="150" height="96" rx="10" fill="var(--card)" stroke="var(--primary)" stroke-width="2" />
+          <text x="253" y="81" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">言語ルーター</text>
+          <text x="253" y="101" text-anchor="middle" font-size="11" fill="var(--fg)">① language指定を優先</text>
+          <text x="253" y="119" text-anchor="middle" font-size="11" fill="var(--fg)">② auto時は自動判別</text>
+          <text x="253" y="137" text-anchor="middle" font-size="11" fill="var(--muted)">(純Kotlin / ML Kit)</text>
+
+          <path d="M328,84 C355,84 355,46 382,46" fill="none" stroke="var(--primary)" stroke-width="2" />
+          <polygon points="380,41 390,46 380,51" fill="var(--primary)" />
+          <text x="358" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="var(--primary)">ja</text>
+
+          <rect x="390" y="14" width="142" height="64" rx="10" fill="var(--card)" stroke="var(--primary)" stroke-width="1.5" />
+          <text x="461" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)">日本語エンジン</text>
+          <text x="461" y="56" text-anchor="middle" font-size="11" fill="var(--muted)">Irodori / chibi-tts 等</text>
+
+          <path d="M328,124 C355,124 355,162 382,162" fill="none" stroke="var(--accent2)" stroke-width="2" />
+          <polygon points="380,157 390,162 380,167" fill="var(--accent2)" />
+          <text x="358" y="176" text-anchor="middle" font-size="11" font-weight="700" fill="var(--accent2)">en/es</text>
+
+          <rect x="390" y="130" width="142" height="64" rx="10" fill="var(--card)" stroke="var(--accent2)" stroke-width="1.5" />
+          <text x="461" y="154" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)">英・西エンジン</text>
+          <text x="461" y="172" text-anchor="middle" font-size="11" fill="var(--muted)">NeuTTS / LFM3 / Google</text>
+
+          <path d="M532,46 C552,46 552,96 566,96" fill="none" stroke="var(--muted)" stroke-width="1.5" />
+          <path d="M532,162 C552,162 552,112 566,112" fill="none" stroke="var(--muted)" stroke-width="1.5" />
+
+          <rect x="566" y="68" width="66" height="72" rx="10" fill="var(--card)" stroke="var(--success)" stroke-width="1.5" />
+          <text x="599" y="95" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">24kHz</text>
+          <text x="599" y="113" text-anchor="middle" font-size="11" fill="var(--fg)">PCM統一</text>
+          <text x="599" y="129" text-anchor="middle" font-size="11" fill="var(--muted)">出力</text>
+        </svg>
+      </div>
+
+      <div id="sec-concept-24k" data-toc="1.1 24kHz統一とシームレス再生" data-level="2" class="sub-box">
+        <h3 style="margin-top:0;">1.1 サンプルレート 24kHz 統一</h3>
+        <p style="margin-bottom:0;">
+          48kHz の日本語モデルと 24kHz の英語モデルを組み合わせても、ルーター内部で自動的に <strong>24,000 Hz モノラル PCM16LE</strong> へ統一します（既に 24kHz の場合は無加工ゼロコピー）。言語がランダムに切り替わっても Bluetooth イヤホンやクライアント側で音切れ・再初期化が起きません。
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 2 -->
+    <section id="sec-simulator" data-toc="2. 動作シミュレータ（試してみよう）" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">02</span>
+        <h2>動作シミュレータ（試してみよう）</h2>
+      </div>
+      <p>
+        サンプルを押すか原稿・<code>language</code> を入力すると、実際にどの言語・エンジン・話者へルーティングされるかを体験できます。
+      </p>
+
+      <div class="chip-row">
+        <button type="button" class="chip-btn sim-sample" data-text="Galaxy S26 Ultra の USB-C で音声をストリーミングしています。" data-lang="auto">日英混在(auto)</button>
+        <button type="button" class="chip-btn sim-sample" data-text="Hello! Everything is running completely offline." data-lang="auto">英語(auto)</button>
+        <button type="button" class="chip-btn sim-sample" data-text="¡Hola! Gracias por tu ayuda hoy." data-lang="auto">スペイン語(auto)</button>
+        <button type="button" class="chip-btn sim-sample" data-text="Hola, como estas? Gracias por tu ayuda." data-lang="auto">アクセント無しの西語</button>
+        <button type="button" class="chip-btn sim-sample" data-text="Hello world" data-lang="es">リクエスト強制(es)</button>
+      </div>
+
+      <div class="sim-inputs">
+        <input id="simText" type="text" value="Galaxy S26 Ultra の USB-C で音声をストリーミングしています。" aria-label="テスト原稿" />
+        <select id="simLang" aria-label="言語指定">
+          <option value="auto">language: auto (自動判別)</option>
+          <option value="ja">language: ja (明示指定)</option>
+          <option value="en">language: en (明示指定)</option>
+          <option value="es">language: es (明示指定)</option>
+        </select>
+      </div>
+
+      <div id="simOutput" class="sim-result"></div>
+    </section>
+
+    <!-- Section 3 -->
+    <section id="sec-detect" data-toc="3. 言語判別の仕組み（案A / 案B）" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">03</span>
+        <h2>言語判別の仕組み（案A / 案B）</h2>
+      </div>
+
+      <div id="sec-detect-priority" data-toc="3.1 リクエスト指定と自動判別の優先順位" data-level="2">
+        <h3>3.1 優先順位ルール</h3>
+        <ol>
+          <li><strong>リクエスト指定が最優先</strong>: <code>language</code> に <code>"ja"</code> / <code>"en"</code> / <code>"es"</code> が入っていれば、原稿内容に関わらずその言語へ振り分けます。</li>
+          <li><strong>未指定・<code>"auto"</code> 時は自動判別</strong>: 設定で選んだ判別方式（案A / 案B）を使って原稿テキストから自動判定します。</li>
+          <li><strong>日英混在文の保護</strong>: ひらがな・カタカナ・漢字・日本語句読点が1文字でも含まれる文（例：「API のテストです」）は案A・案Bどちらでも <code>ja</code> と判定し、日本語エンジンで自然に読み上げます。</li>
+        </ol>
+      </div>
+
+      <div id="sec-detect-compare" data-toc="3.2 案A(純Kotlin) vs 案B(ML Kit)" data-level="2">
+        <h3>3.2 案A（純Kotlin）と案B（ML Kit）の違い</h3>
+        <div class="grid-2">
+          <div class="sub-box">
+            <div class="tag-primary">案A: 純Kotlin判別（超軽量・既定）</div>
+            <p style="margin-top:6px;">文字種（かな・漢字・<code>¿¡ñáéíóú</code>）と英西ストップワード／語尾パターンで判定します。</p>
+            <ul>
+              <li>処理速度: 1 ms 未満</li>
+              <li>追加メモリ・外部ライブラリ依存なし</li>
+              <li>通常の会話文なら十分高精度</li>
+            </ul>
+          </div>
+          <div class="sub-box">
+            <div class="tag-accent">案B: ML Kit Language ID（高精度）</div>
+            <p style="margin-top:6px;">Google オンデバイス言語識別モデルで英西を統計判定します（判定不能時は案Aへ自動フォールバック）。</p>
+            <ul>
+              <li>アクセント省略の短いスペイン語に強い</li>
+              <li>固有名詞が多い欧文でも安定</li>
+              <li>完全オフライン動作（数 ms）</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4 -->
+    <section id="sec-load" data-toc="4. ロード方式（起動時ロード vs 遅延ロード）" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">04</span>
+        <h2>ロード方式（起動時ロード vs 遅延ロード）</h2>
+      </div>
+      <div class="grid-2">
+        <div class="sub-box highlight">
+          <div class="tag-primary">案A: 起動時に両方ロード（推奨・切替 0 ms）</div>
+          <p style="margin-top:6px;">サーバー起動時に日本語エンジンと英・西エンジンの両方をメモリへ展開します。ランダムに言語が切り替わっても待ち時間がありません。</p>
+          <div class="tag-ok">向いている用途: 日・英・西がランダムに混ざるリアルタイム応答</div>
+        </div>
+        <div class="sub-box">
+          <div style="font-weight:700;">案B: 初回時に遅延ロード（省メモリ）</div>
+          <p style="margin-top:6px;">起動時は日本語エンジンのみ読み込み、英語またはスペイン語が初めて来た瞬間に英・西エンジンを読み込みます（2回目以降はキャッシュ）。</p>
+          <div class="tag-warn">向いている用途: 日本語中心でたまに英・西を使う／LFM3併用でメモリを節約したい</div>
+        </div>
+      </div>
+      <p style="margin-top:10px;margin-bottom:0;">
+        ※ 日本語と英・西に<strong>同じ多言語エンジン</strong>（例：両方 NeuTTS Mini 1 や両方 LFM3-Audio-2B）を選んだ場合は、モデルを1つだけロードして言語と話者だけ切り替えるため追加メモリは増えません。
+      </p>
+    </section>
+
+    <!-- Section 5 -->
+    <section id="sec-presets" data-toc="5. おすすめエンジン組み合わせ＆RAM目安" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">05</span>
+        <h2>おすすめエンジン組み合わせ＆RAM目安</h2>
+      </div>
+      <p>Galaxy S26 Ultra（12GB / 16GB RAM）で実用しやすい代表的な組み合わせです。</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>目的</th>
+              <th>日本語 (ja)</th>
+              <th>英・西 (en/es)</th>
+              <th>RAM目安</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="tag-primary">バランス最有力</td>
+              <td>Irodori C++ (fast-24k)</td>
+              <td>NeuTTS Mini 1</td>
+              <td><code>~2.2 GB</code></td>
+            </tr>
+            <tr>
+              <td><strong>超軽量・省電力</strong></td>
+              <td>chibi-tts</td>
+              <td>NeuTTS Mini 1</td>
+              <td><code>~0.3 GB</code></td>
+            </tr>
+            <tr>
+              <td><strong>英西も最高音質</strong></td>
+              <td>Irodori C++</td>
+              <td>LFM3-Audio-2B (Q4)</td>
+              <td><code>~3.5 GB</code></td>
+            </tr>
+            <tr>
+              <td><strong>追加モデル不要</strong></td>
+              <td>Irodori / chibi</td>
+              <td>Google音声 + Seed-VC (VC OFF)</td>
+              <td><code>主のみ</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 6 -->
+    <section id="sec-steps" data-toc="6. 画面での設定手順（4ステップ）" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">06</span>
+        <h2>画面での設定手順（4ステップ）</h2>
+      </div>
+      <ol class="step-list">
+        <li>
+          <div class="step-title">Step 1: 日本語（主）エンジンと話者を選ぶ</div>
+          <p style="margin:0;">「TTSエンジン・モデル切替」で日本語に使うエンジン（Irodori C++ / chibi-tts 等）と話者を選びます。</p>
+        </li>
+        <li>
+          <div class="step-title">Step 2: 多言語ルーティングを ON にする</div>
+          <p style="margin:0;">「多言語ルーティング（日本語 / 英・西 切替）」スイッチを ON にし、英・西用エンジン・ロード方式（案A/案B）・言語自動判別方式（案A/案B）を選びます。</p>
+        </li>
+        <li>
+          <div class="step-title">Step 3: 英語・スペイン語の話者を選ぶ（任意）</div>
+          <p style="margin:0;">「自動」のままでも標準話者（例：NeuTTS なら <code>amelia</code> / <code>lucia</code>）が使われます。話者チップの変更は<strong>サーバー再起動なしで即時反映</strong>されます。</p>
+        </li>
+        <li>
+          <div class="step-title">Step 4: サーバー起動 → アプリ内テストで動作確認</div>
+          <p style="margin:0;">「アプリ内 TTS生成・再生テスト」で言語を <code>自動判別 (auto)</code> にし、<code>短文</code>・<code>英語</code>・<code>スペイン語</code> のプリセットを順に再生して切替を確認します。</p>
+        </li>
+      </ol>
+    </section>
+
+    <!-- Section 7 -->
+    <section id="sec-protocol" data-toc="7. WebSocket クライアントからの送信例" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">07</span>
+        <h2>WebSocket クライアントからの送信例</h2>
+      </div>
+      <p>端末 A（<code>client-sdk</code> / クライアントアプリ）からは <code>SynthesizeRequest</code> の <code>language</code> フィールドで挙動を制御できます。</p>
+      <div class="sub-box">
+        <div style="font-weight:700;font-size:0.84rem;">① 言語を自動判別させたい場合（<code>"auto"</code>）</div>
+        <pre><code>{
+  "type": "synthesize",
+  "uttId": "utt-001",
+  "segIndex": 0,
+  "text": "¡Hola! Todo funciona sin conexión.",
+  "language": "auto",
+  "voiceId": "default"
+}</code></pre>
+      </div>
+      <div class="sub-box">
+        <div style="font-weight:700;font-size:0.84rem;">② 言語を明示指定したい場合（<code>"ja"</code> / <code>"en"</code> / <code>"es"</code>）</div>
+        <pre><code>{
+  "type": "synthesize",
+  "uttId": "utt-002",
+  "segIndex": 0,
+  "text": "Gracias por confirmar.",
+  "language": "es",
+  "voiceId": "default"
+}</code></pre>
+      </div>
+    </section>
+
+    <!-- Section 8 -->
+    <section id="sec-trouble" data-toc="8. よくある質問・トラブル対策" data-level="1" class="card">
+      <div class="sec-head">
+        <span class="sec-num">08</span>
+        <h2>よくある質問・トラブル対策</h2>
+      </div>
+      <details open>
+        <summary>Q. 英・西エンジンで「モデル未配置」エラーになる</summary>
+        <p>「モデル」タブから英・西用に選んだエンジン（NeuTTS Mini 1 や LFM3-Audio-2B）のモデルをダウンロードしてください。モデルなしで試したい場合は英・西エンジンに <strong>Google音声 + Seed-VC</strong> を選び、端末設定で英語・スペイン語のオフライン音声を入れておくと動作します。</p>
+      </details>
+      <details>
+        <summary>Q. 短いスペイン語が英語として判定される</summary>
+        <p>言語自動判別方式を <strong>案B: ML Kit Language ID</strong> に切り替えるか、リクエストに <code>"language": "es"</code> を明示指定してください。</p>
+      </details>
+      <details>
+        <summary>Q. どのエンジンで発話されたかログで確認したい</summary>
+        <p>ダッシュボードの「サーバー起動ログ」または <code>GET /v1/diagnostics</code> に、直近のルーティング結果（例: <code>route=es(mlkit)-&gt;neutts-mini-1[lucia]</code>）が記録されます。</p>
+      </details>
+      <details>
+        <summary>Q. 英語・スペイン語の話者を変えたらサーバー再起動は必要？</summary>
+        <p>不要です。英語話者・スペイン語話者のチップ変更は稼働中のルーターへライブ反映されます。エンジン種別・ロード方式・自動判別方式を変更したときだけ再起動が必要です。</p>
+      </details>
+    </section>
+  </main>
+
+  <!-- Floating Thumb-Friendly TOC Button -->
+  <button id="fabTocBtn" type="button" class="fab-toc" aria-label="目次を開く">
+    <span>☰ 目次</span>
+    <span id="fabSectionNum" class="fab-num">01</span>
+  </button>
+
+  <!-- Bottom-Sheet TOC Drawer -->
+  <div id="tocBackdrop" class="toc-backdrop"></div>
+  <aside id="tocSheet" class="toc-sheet" aria-hidden="true">
+    <div class="toc-handle-wrap"><div class="toc-handle"></div></div>
+    <div class="toc-header">
+      <div>
+        <div class="toc-header-title">目次（タップでジャンプ）</div>
+        <div class="toc-header-sub">今読んでいる見出しをハイライト表示</div>
+      </div>
+      <button id="closeTocBtn" type="button" class="toc-close">閉じる</button>
+    </div>
+    <nav id="tocList" class="toc-nav"></nav>
+  </aside>
+
+  <script>
+    (function () {
+      const targets = Array.from(document.querySelectorAll('[data-toc]'));
+      const tocList = document.getElementById('tocList');
+      const tocSheet = document.getElementById('tocSheet');
+      const tocBackdrop = document.getElementById('tocBackdrop');
+      const currentSectionLabel = document.getElementById('currentSectionLabel');
+      const fabSectionNum = document.getElementById('fabSectionNum');
+      const progressFill = document.getElementById('progressFill');
+
+      const tocItems = new Map();
+      targets.forEach((el) => {
+        const title = el.getAttribute('data-toc') || '';
+        const level = Number(el.getAttribute('data-level') || '1');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'toc-item' + (level === 2 ? ' level-2' : '');
+        btn.innerHTML =
+          '<span class="toc-item-dot"></span>' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + title + '</span>' +
+          '<span class="toc-here-badge">今ここ</span>';
+        btn.addEventListener('click', () => {
+          closeToc();
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (history.replaceState) {
+            history.replaceState(null, '', '#' + el.id);
+          }
+          setActive(el.id);
+        });
+        tocList.appendChild(btn);
+        tocItems.set(el.id, { btn, title, el });
+      });
+
+      let activeId = targets[0] ? targets[0].id : '';
+
+      function setActive(id) {
+        if (!id || !tocItems.has(id)) return;
+        activeId = id;
+        tocItems.forEach(({ btn }, key) => {
+          btn.classList.toggle('active', key === id);
+        });
+        const info = tocItems.get(id);
+        currentSectionLabel.textContent = info.title;
+        const m = info.title.match(/^(\d+)/);
+        if (m) {
+          fabSectionNum.textContent = m[1].padStart(2, '0');
+        }
+      }
+
+      function updateScrollSpy() {
+        const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        const pct = Math.min(100, Math.max(3, (scrollTop / maxScroll) * 100));
+        progressFill.style.width = pct.toFixed(1) + '%';
+
+        const offset = 100;
+        let chosen = targets[0] ? targets[0].id : '';
+        for (let i = 0; i < targets.length; i++) {
+          const rect = targets[i].getBoundingClientRect();
+          if (rect.top <= offset) {
+            chosen = targets[i].id;
+          } else {
+            break;
+          }
+        }
+        if (chosen && chosen !== activeId) {
+          setActive(chosen);
+        }
+      }
+
+      function openToc() {
+        tocBackdrop.classList.add('open');
+        tocSheet.classList.add('open');
+        tocSheet.setAttribute('aria-hidden', 'false');
+        const activeEntry = tocItems.get(activeId);
+        if (activeEntry) {
+          activeEntry.btn.scrollIntoView({ block: 'nearest' });
+        }
+      }
+
+      function closeToc() {
+        tocBackdrop.classList.remove('open');
+        tocSheet.classList.remove('open');
+        tocSheet.setAttribute('aria-hidden', 'true');
+      }
+
+      document.getElementById('headerLocationBtn').addEventListener('click', openToc);
+      document.getElementById('headerTocBtn').addEventListener('click', openToc);
+      document.getElementById('fabTocBtn').addEventListener('click', openToc);
+      document.getElementById('closeTocBtn').addEventListener('click', closeToc);
+      tocBackdrop.addEventListener('click', closeToc);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeToc();
+      });
+
+      window.addEventListener('scroll', updateScrollSpy, { passive: true });
+      window.addEventListener('hashchange', () => {
+        const hashId = (location.hash || '').replace(/^#/, '');
+        if (hashId && tocItems.has(hashId)) {
+          setActive(hashId);
+        }
+      });
+
+      // Handle initial deep link hash (#sec-load, #sec-detect, etc.)
+      const initialHash = (location.hash || '').replace(/^#/, '');
+      if (initialHash && tocItems.has(initialHash)) {
+        setTimeout(() => {
+          tocItems.get(initialHash).el.scrollIntoView({ behavior: 'auto', block: 'start' });
+          setActive(initialHash);
+          updateScrollSpy();
+        }, 60);
+      } else {
+        setActive(activeId);
+        updateScrollSpy();
+      }
+
+      // Interactive Routing Simulator
+      const simText = document.getElementById('simText');
+      const simLang = document.getElementById('simLang');
+      const simOutput = document.getElementById('simOutput');
+
+      const esWords = new Set(['el','la','los','las','una','que','por','para','con','hola','gracias','buenos','buenas','como','estas','esta','hoy','ayuda','servidor','local','voz','espanol','todo','muy','pero','tu','dias','tardes','noches','favor','donde','cuando','porque','tambien']);
+      const enWords = new Set(['the','and','is','are','you','this','that','with','for','hello','thank','thanks','please','good','today','running','everything','offline','local','speech','server','world','check','confirm','weather','morning','help']);
+
+      function runSim() {
+        const text = (simText.value || '').trim();
+        const reqLang = simLang.value;
+        let lang = 'ja';
+        let source = 'req';
+
+        if (reqLang !== 'auto') {
+          lang = reqLang;
+          source = 'req（リクエスト指定を優先）';
+        } else if (!text) {
+          lang = 'ja';
+          source = 'fallback（空文字）';
+        } else if (/[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF。、「」]/.test(text)) {
+          lang = 'ja';
+          source = 'auto（かな/漢字を検出 → 日本語優先）';
+        } else {
+          let es = 0;
+          let en = 0;
+          for (const ch of text) {
+            if ('¿¡ñÑ'.includes(ch)) es += 6;
+            if ('áéíóúüÁÉÍÓÚÜ'.includes(ch)) es += 3.5;
+          }
+          const tokens = text
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .split(/[^a-z']+/)
+            .filter(Boolean);
+          for (const t of tokens) {
+            if (esWords.has(t)) es += 3;
+            if (enWords.has(t)) en += 3;
+          }
+          lang = es > en ? 'es' : 'en';
+          source = 'auto（英=' + en.toFixed(1) + ' vs 西=' + es.toFixed(1) + ' スコア判定）';
+        }
+
+        const isJa = lang === 'ja';
+        const engine = isJa ? 'irodori-cpu-native（日本語エンジン）' : 'neutts-mini-1（英・西エンジン）';
+        const voice = lang === 'ja' ? 'irodori_female_calm' : (lang === 'es' ? 'lucia（西・女性）' : 'amelia（英・女性）');
+        simOutput.innerHTML =
+          '<div><span class="badge badge-primary">判定: ' + lang.toUpperCase() + '</span> ' +
+          '<span style="color:var(--muted);margin-left:6px;">' + source + '</span></div>' +
+          '<div>送り先エンジン: <strong>' + engine + '</strong></div>' +
+          '<div>適用話者: <code>' + voice + '</code> ／ 出力: <span class="tag-ok">24,000 Hz PCM16LE</span></div>';
+      }
+
+      document.querySelectorAll('.sim-sample').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          simText.value = btn.getAttribute('data-text') || '';
+          simLang.value = btn.getAttribute('data-lang') || 'auto';
+          runSim();
+        });
+      });
+      simText.addEventListener('input', runSim);
+      simLang.addEventListener('change', runSim);
+      runSim();
+    })();
+  </script>
+</body>
+</html>

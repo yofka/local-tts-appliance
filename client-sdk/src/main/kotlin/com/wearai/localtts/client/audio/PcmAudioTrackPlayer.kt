@@ -27,6 +27,7 @@ interface PcmAudioSink {
  */
 class PcmAudioTrackPlayer(
     private val preRollMs: Int = 100,
+    private val onPlaybackStarted: (() -> Unit)? = null,
 ) : PcmAudioSink {
 
     private val lock = Any()
@@ -95,6 +96,7 @@ class PcmAudioTrackPlayer(
         preRollBuffer.reset()
         activeTrack.play()
         isPlaying = true
+        onPlaybackStarted?.invoke()
         if (buffered.isNotEmpty()) {
             activeTrack.write(buffered, 0, buffered.size, AudioTrack.WRITE_BLOCKING)
         }

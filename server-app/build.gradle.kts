@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,21 +7,47 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() == true)
+val localSdkDir: String? = rootProject.file("local.properties").takeIf { it.isFile }?.let { propsFile ->
+    Properties().apply { propsFile.inputStream().use(::load) }.getProperty("sdk.dir")
+} ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+
+val mnnStaged = file("src/main/jniLibs/arm64-v8a/libMNN.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libllm.so").isFile &&
+    file("src/main/cpp/third_party/mnn/include/llm/llm.hpp").isFile
+val phononStaged = file("src/main/jniLibs/arm64-v8a/libptts_ffi.so").isFile &&
+    file("third_party/phonon/include/ptts.h").isFile
+val irodoriCpuStaged = file("third_party/irodori-cpu/android-arm64/lib/arm64-v8a/libirodori.a").isFile &&
+    file("third_party/irodori-cpu/src/synthesizer.h").isFile
+val neuTtsStaged = file("src/main/jniLibs/arm64-v8a/libneutts.so").isFile &&
+    file("third_party/neutts-stage/include/neutts.h").isFile
+val llamaCppStaged = file("src/main/jniLibs/arm64-v8a/libllama.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libmtmd.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libggml.so").isFile &&
+    file("src/main/jniLibs/arm64-v8a/libggml-base.so").isFile &&
+    file("third_party/llamacpp-stage/include/mtmd-helper.h").isFile
+
+val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() ?: mnnStaged)
+val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() ?: phononStaged)
+val enableIrodoriCpu = (findProperty("localTtsEnableIrodoriCpu")?.toString()?.toBoolean() ?: irodoriCpuStaged)
+val enableNeuTts = (findProperty("localTtsEnableNeuTts")?.toString()?.toBoolean() ?: neuTtsStaged)
+val enableLlamaCpp = (findProperty("localTtsEnableLlamaCpp")?.toString()?.toBoolean() ?: llamaCppStaged)
 val ndkDirPresent = System.getenv("ANDROID_NDK_HOME")?.let { file(it).exists() } == true ||
-    file("${System.getenv("ANDROID_HOME") ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
-val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: ndkDirPresent)
+    file("${localSdkDir ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
+val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn || enableIrodoriCpu || enableNeuTts || enableLlamaCpp))
 
 android {
     namespace = "com.wearai.localtts.server"
     compileSdk = 35
+    if (enableNativeBuild) {
+        ndkVersion = "27.2.12479018"
+    }
 
     defaultConfig {
         applicationId = "com.wearai.localtts.server"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = findProperty("localTtsVersionCode")?.toString()?.toIntOrNull() ?: 1
+        versionName = findProperty("localTtsVersionName")?.toString() ?: "0.1.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -32,8 +60,24 @@ android {
                     arguments += listOf(
                         "-DANDROID_STL=c++_shared",
                         "-DLOCAL_TTS_ENABLE_MNN=${if (enableMnn) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_PHONON=${if (enablePhonon) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_IRODORI_CPU=${if (enableIrodoriCpu) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_NEUTTS=${if (enableNeuTts) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_LLAMACPP=${if (enableLlamaCpp) "ON" else "OFF"}",
                     )
                 }
+            }
+        }
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val sharedDebugKeystore = file("debug.keystore")
+            if (sharedDebugKeystore.exists()) {
+                storeFile = sharedDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }
@@ -81,10 +125,14 @@ android {
 
 dependencies {
     implementation(project(":protocol"))
+    implementation(project(":client-sdk"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    implementation(libs.onnxruntime.android.qnn)
+    implementation(libs.mlkit.language.id)
 
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
@@ -96,6 +144,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.javascriptengine)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

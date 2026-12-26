@@ -109,12 +109,25 @@ data class PongMessage(
 ) : ServerMessage
 
 @Serializable
+data class ChunkTimingRecord(
+    val seqNo: Int,
+    val genStartMs: Long,
+    val genEndMs: Long,
+    val sendStartMs: Long,
+    val sendEndMs: Long,
+    val audioMs: Long,
+)
+
+@Serializable
 data class SynthesisMetrics(
     val totalAudioMs: Long,
     val ttfaMs: Long,
     val totalGenMs: Long,
     val rtf: Double,
     val chunkCount: Int,
+    val prefillStartMs: Long = 0L,
+    val prefillEndMs: Long = 0L,
+    val chunkTimings: List<ChunkTimingRecord> = emptyList(),
 )
 
 @Serializable

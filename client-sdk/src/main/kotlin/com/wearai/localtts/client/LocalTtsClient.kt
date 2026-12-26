@@ -273,16 +273,14 @@ class LocalTtsClient(
                 val key = "${msg.uttId}:${msg.segIndex}"
                 val e2eTtfa = segmentFirstAudioMs.remove(key) ?: msg.metrics.ttfaMs
                 segmentSendTimeNs.remove(key)
-                scope.launch {
-                    _segmentMetrics.emit(
-                        ClientSegmentMetrics(
-                            uttId = msg.uttId,
-                            segIndex = msg.segIndex,
-                            endToEndTtfaMs = e2eTtfa,
-                            serverMetrics = msg.metrics,
-                        ),
-                    )
-                }
+                _segmentMetrics.tryEmit(
+                    ClientSegmentMetrics(
+                        uttId = msg.uttId,
+                        segIndex = msg.segIndex,
+                        endToEndTtfaMs = e2eTtfa,
+                        serverMetrics = msg.metrics,
+                    ),
+                )
                 segmentCompletions.remove(key)?.complete(true)
             }
             is CancelledAck -> {
@@ -297,10 +295,11 @@ class LocalTtsClient(
             }
             is ErrorMessage -> {
                 scope.launch { _errors.emit(msg) }
+                val err = IllegalStateException("${msg.code}: ${msg.message}")
                 msg.uttId?.let { uId ->
                     segmentCompletions.entries
                         .filter { it.key.startsWith("$uId:") }
-                        .forEach { it.value.complete(false) }
+                        .forEach { it.value.completeExceptionally(err) }
                 }
             }
             is PongMessage -> Unit

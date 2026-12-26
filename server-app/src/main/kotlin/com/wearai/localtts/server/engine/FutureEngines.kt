@@ -78,13 +78,44 @@ class CosyVoice3MnnEngine : TtsEngine {
 }
 
 class EngineRegistry(
-    private val factories: Map<String, () -> TtsEngine> = mapOf(
-        "mock-pcm" to { MockPcmTtsEngine() },
-        "qwen3-tts-mnn" to { Qwen3TtsMnnEngine() },
-        "zonos3-mini-ggml" to { Zonos3MiniGgmlEngine() },
-        "cosyvoice3-mnn" to { CosyVoice3MnnEngine() },
-    ),
+    private val factories: Map<String, () -> TtsEngine>,
 ) {
+    constructor(
+        guideTtsFactory: (() -> GuideTtsSource)? = null,
+        phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
+        neuTtsBackendFactory: (() -> NeuTtsRuntimeBackend)? = null,
+        chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
+        irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
+        llamaCppBackendFactory: (() -> LlamaCppTtsRuntimeBackend)? = null,
+    ) : this(
+        buildMap {
+            put("mock-pcm") { MockPcmTtsEngine() }
+            if (guideTtsFactory != null) {
+                put(GoogleTtsSeedVcEngine.ENGINE_ID) { GoogleTtsSeedVcEngine(guideTts = guideTtsFactory()) }
+            }
+            put(IrodoriTtsOnnxEngine.ENGINE_ID) { IrodoriTtsOnnxEngine() }
+            put(IrodoriCpuNativeEngine.ENGINE_ID) {
+                IrodoriCpuNativeEngine(backend = irodoriCpuBackendFactory?.invoke() ?: NativeIrodoriCpuRuntimeBackend())
+            }
+            put(RemoteIrodoriServerEngine.ENGINE_ID) { RemoteIrodoriServerEngine() }
+            put(PhononTtsEngine.ENGINE_ID) {
+                PhononTtsEngine(backend = phononBackendFactory?.invoke() ?: NativePhononRuntimeBackend())
+            }
+            put(NeuTtsMiniEngine.ENGINE_ID) {
+                NeuTtsMiniEngine(backend = neuTtsBackendFactory?.invoke() ?: NativeNeuTtsRuntimeBackend())
+            }
+            put(Lfm3AudioGgufEngine.ENGINE_ID) {
+                Lfm3AudioGgufEngine(backend = llamaCppBackendFactory?.invoke() ?: NativeLlamaCppTtsRuntimeBackend())
+            }
+            if (chibiBackendFactory != null) {
+                put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
+            }
+            put("qwen3-tts-mnn") { Qwen3TtsMnnEngine() }
+            put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
+            put("cosyvoice3-mnn") { CosyVoice3MnnEngine() }
+        },
+    )
+
     fun availableEngineIds(): List<String> = factories.keys.toList()
 
     fun create(engineId: String): TtsEngine {
