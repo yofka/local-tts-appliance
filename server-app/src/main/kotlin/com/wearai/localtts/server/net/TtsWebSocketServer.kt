@@ -14,9 +14,26 @@ import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.SynthesizeRequest
 import com.wearai.localtts.protocol.TtsJson
 import com.wearai.localtts.protocol.TtsProtocolConstants
+import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.protocol.VoicesResponse
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
+import com.wearai.localtts.server.engine.IrodoriStageProfile
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.ChibiTtsEngine
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.LanguageRoutingTtsEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
+import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
+import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.TtsEngine
+import com.wearai.localtts.server.service.DiagnosticsResourceSnapshot
+import com.wearai.localtts.server.service.ResourceSample
 import com.wearai.localtts.server.voice.VoiceProfileStore
+import kotlinx.serialization.Serializable
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
@@ -26,6 +43,7 @@ import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
@@ -45,6 +63,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
+import java.net.BindException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -52,6 +73,22 @@ data class DeviceTelemetrySnapshot(
     val thermalState: String = "NONE",
     val memoryPssMb: Int = 0,
     val localAddresses: List<String> = emptyList(),
+    val resourceSample: ResourceSample? = null,
+)
+
+@Serializable
+data class DiagnosticsResponse(
+    val status: String,
+    val activeEngine: String,
+    val activeVoiceId: String,
+    val sampleRate: Int,
+    val thermalState: String,
+    val memoryPssMb: Int,
+    val launchParamsTag: String = "",
+    val runtimeDiagnostics: String = "",
+    val irodoriStageProfile: IrodoriStageProfile? = null,
+    val effectiveBackend: String = "",
+    val resource: DiagnosticsResourceSnapshot? = null,
 )
 
 /**
@@ -64,6 +101,13 @@ class TtsWebSocketServer(
     private val engineProvider: () -> TtsEngine,
     private val voiceStore: VoiceProfileStore,
     private val telemetryProvider: () -> DeviceTelemetrySnapshot = { DeviceTelemetrySnapshot() },
+    private val voicesProvider: () -> List<VoiceInfo> = { voiceStore.listVoiceInfos() },
+    private val activeVoiceIdProvider: () -> String = { voiceStore.activeVoiceId },
+    private val launchParamsTagProvider: () -> String = { "" },
+    private val inferenceMutex: Mutex = Mutex(),
+    private val onSynthesisStateChanged: (active: Boolean, engineId: String, uttId: String) -> Unit = { _, _, _ -> },
+    private val diagnosticsResourceProvider: () -> DiagnosticsResourceSnapshot? = { null },
+    private val manualHtmlProvider: () -> String? = { null },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeConnections = AtomicInteger(0)
@@ -78,12 +122,17 @@ class TtsWebSocketServer(
         scope = scope,
         engineProvider = engineProvider,
         onMetricsRecorded = { _lastMetrics.value = it },
+        inferenceMutex = inferenceMutex,
+        onSynthesisStateChanged = onSynthesisStateChanged,
     )
 
     private var server: CIOApplicationEngine? = null
 
     fun start(wait: Boolean = false) {
         if (server != null) return
+        if (port > 0) {
+            waitUntilPortAvailable(port)
+        }
         val instance = embeddedServer(CIO, host = host, port = port) {
             configureTtsRoutes()
         }
@@ -91,9 +140,28 @@ class TtsWebSocketServer(
         instance.start(wait = wait)
     }
 
+    private fun waitUntilPortAvailable(targetPort: Int, maxAttempts: Int = 12, intervalMs: Long = 100L) {
+        var lastError: Throwable? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                ServerSocket().use { probe ->
+                    probe.reuseAddress = true
+                    probe.bind(InetSocketAddress(host, targetPort))
+                }
+                return
+            } catch (t: Throwable) {
+                lastError = t
+                if (attempt < maxAttempts - 1) {
+                    runCatching { Thread.sleep(intervalMs) }
+                }
+            }
+        }
+        throw BindException("ポート $targetPort が使用中です (${lastError?.message ?: "Address already in use"})")
+    }
+
     fun stop(gracePeriodMillis: Long = 500L, timeoutMillis: Long = 1500L) {
-        scheduler.close()
-        server?.stop(gracePeriodMillis, timeoutMillis)
+        runCatching { scheduler.close() }
+        runCatching { server?.stop(gracePeriodMillis, timeoutMillis) }
         server = null
         scope.cancel()
     }
@@ -122,7 +190,7 @@ class TtsWebSocketServer(
                     HealthResponse(
                         status = if (engine.isReady) "ok" else "initializing",
                         activeEngine = engine.id,
-                        activeVoiceId = voiceStore.activeVoiceId,
+                        activeVoiceId = activeVoiceIdProvider(),
                         sampleRate = engine.capabilities.nativeSampleRate,
                         thermalState = snap.thermalState,
                         memoryPssMb = snap.memoryPssMb,
@@ -135,8 +203,59 @@ class TtsWebSocketServer(
             get(TtsProtocolConstants.VOICES_PATH) {
                 call.respond(
                     VoicesResponse(
-                        activeVoiceId = voiceStore.activeVoiceId,
-                        voices = voiceStore.listVoiceInfos(),
+                        activeVoiceId = activeVoiceIdProvider(),
+                        voices = voicesProvider(),
+                    ),
+                )
+            }
+
+            get("/docs/multilingual-routing") {
+                val html = manualHtmlProvider()
+                if (html != null) {
+                    call.respondText(html, contentType = ContentType.Text.Html)
+                } else {
+                    call.respond(HttpStatusCode.NotFound, "Manual HTML is not bundled in this runtime.")
+                }
+            }
+
+            get("/v1/diagnostics") {
+                val engine = engineProvider()
+                val snap = telemetryProvider()
+                val diag = when (engine) {
+                    is LanguageRoutingTtsEngine -> engine.runtimeDiagnostics
+                    is IrodoriTtsOnnxEngine -> engine.runtimeDiagnostics
+                    is IrodoriCpuNativeEngine -> engine.runtimeDiagnostics
+                    is RemoteIrodoriServerEngine -> engine.runtimeDiagnostics
+                    is GoogleTtsSeedVcEngine -> engine.runtimeDiagnostics
+                    is PhononTtsEngine -> engine.runtimeDiagnostics
+                    is NeuTtsMiniEngine -> engine.runtimeDiagnostics
+                    is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
+                    is ChibiTtsEngine -> engine.runtimeDiagnostics
+                    is Qwen3TtsMnnEngine -> engine.runtimeDiagnostics
+                    else -> ""
+                }
+                val profile = when (engine) {
+                    is LanguageRoutingTtsEngine ->
+                        (engine.currentJaEngine as? IrodoriTtsOnnxEngine)?.lastStageProfile
+                            ?: (engine.currentJaEngine as? IrodoriCpuNativeEngine)?.lastStageProfile
+                    is IrodoriTtsOnnxEngine -> engine.lastStageProfile
+                    is IrodoriCpuNativeEngine -> engine.lastStageProfile
+                    else -> null
+                }
+                val resourceDiag = diagnosticsResourceProvider()
+                call.respond(
+                    DiagnosticsResponse(
+                        status = if (engine.isReady) "ok" else "initializing",
+                        activeEngine = engine.id,
+                        activeVoiceId = activeVoiceIdProvider(),
+                        sampleRate = engine.capabilities.nativeSampleRate,
+                        thermalState = snap.thermalState,
+                        memoryPssMb = snap.memoryPssMb,
+                        launchParamsTag = launchParamsTagProvider(),
+                        runtimeDiagnostics = diag,
+                        irodoriStageProfile = profile,
+                        effectiveBackend = resourceDiag?.effectiveBackend?.displayLabel.orEmpty(),
+                        resource = resourceDiag,
                     ),
                 )
             }
@@ -164,7 +283,7 @@ class TtsWebSocketServer(
                     sendServerMessage(
                         ServerHello(
                             activeEngine = engine.id,
-                            availableVoices = voiceStore.listVoiceInfos(),
+                            availableVoices = voicesProvider(),
                             sampleRate = engine.capabilities.nativeSampleRate,
                             thermalState = snap.thermalState,
                         ),
