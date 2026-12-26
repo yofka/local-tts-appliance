@@ -1,5 +1,6 @@
 # Gradle / Android
 .gradle/
+.kotlin/
 build/
 **/build/
 local.properties
@@ -17,7 +18,9 @@ captures/
 third_party/
 server-app/src/main/jniLibs/**/*.so
 server-app/src/main/cpp/third_party/
+server-app/src/main/assets/neutts/
 eval-tools/output/
+server-app/output/
 *.mnn
 *.gguf
 *.onnx

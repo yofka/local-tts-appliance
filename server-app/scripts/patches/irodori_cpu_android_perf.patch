@@ -1,0 +1,169 @@
+diff --git a/src/kernels.h b/src/kernels.h
+index a45e139..39586b5 100644
+--- a/src/kernels.h
++++ b/src/kernels.h
+@@ -31,6 +31,7 @@ struct Precisions {
+     Precision dit = Precision::F32;
+     Precision codec = Precision::F32;
+     Precision attention = Precision::F32;
++    Precision text = Precision::F32;
+ };
+ 
+ /**
+diff --git a/src/kernels/dispatch.cpp b/src/kernels/dispatch.cpp
+index 4d10e8e..5182cd0 100644
+--- a/src/kernels/dispatch.cpp
++++ b/src/kernels/dispatch.cpp
+@@ -82,7 +82,7 @@ Precisions parse_precisions(const std::string & text) {
+     Precisions p;
+     const size_t comma = text.find(',');
+     p.dit = p.codec = parse_precision(text.substr(0, comma));
+-    bool named[3] = {false, false, false};
++    bool named[4] = {false, false, false, false};
+     for (size_t at = comma; at != std::string::npos;) {
+         const size_t next = text.find(',', at + 1);
+         const std::string item = text.substr(at + 1, next == std::string::npos ? std::string::npos : next - at - 1);
+@@ -91,12 +91,12 @@ Precisions parse_precisions(const std::string & text) {
+         if (eq == std::string::npos) throw std::runtime_error("--precision takes P[,PART=P]..., not " + text);
+         const std::string part = item.substr(0, eq);
+         const Precision value = parse_precision(item.substr(eq + 1));
+-        const int i = part == "dit" ? 0 : part == "codec" ? 1 : part == "attention" ? 2 : -1;
+-        if (i < 0) throw std::runtime_error("the parts of --precision are dit, codec and attention, not " + part);
++        const int i = part == "dit" ? 0 : part == "codec" ? 1 : part == "attention" ? 2 : part == "text" ? 3 : -1;
++        if (i < 0) throw std::runtime_error("the parts of --precision are dit, codec, attention and text, not " + part);
+         if (named[i]) throw std::runtime_error("--precision names " + part + " twice");
+         named[i] = true;
+         if (i == 2 && value == Precision::Int8) throw std::runtime_error("the attention runs f32 or bf16, not int8");
+-        (i == 0 ? p.dit : i == 1 ? p.codec : p.attention) = value;
++        (i == 0 ? p.dit : i == 1 ? p.codec : i == 2 ? p.attention : p.text) = value;
+     }
+     return p;
+ }
+@@ -105,12 +105,13 @@ std::string precisions_name(const Precisions & p) {
+     std::string s = precision_name(p.dit);
+     if (p.codec != p.dit) s += std::string(",codec=") + precision_name(p.codec);
+     if (p.attention != Precision::F32) s += std::string(",attention=") + precision_name(p.attention);
++    if (p.text != Precision::F32) s += std::string(",text=") + precision_name(p.text);
+     return s;
+ }
+ 
+ namespace {
+ 
+-[[maybe_unused]] bool uses(const Precisions & p, Precision q) { return p.dit == q || p.codec == q || p.attention == q; }
++[[maybe_unused]] bool uses(const Precisions & p, Precision q) { return p.dit == q || p.codec == q || p.attention == q || p.text == q; }
+ 
+ Fit plain_fit(const Precisions &, std::string & note) {
+     note = "it runs anywhere";
+diff --git a/src/synthesizer.cpp b/src/synthesizer.cpp
+index 561d4fa..4ff85af 100644
+--- a/src/synthesizer.cpp
++++ b/src/synthesizer.cpp
+@@ -78,7 +78,7 @@ void Synthesizer::ConditionCache::put(const std::string & key, CachedCondition v
+ 
+ Synthesizer::Synthesizer(const Gguf & model, const Kernels & kernels, const Precisions & p, bool low_memory, std::string fast_path)
+     : m_(model), k_(kernels), dit_k_(kernels_at(kernels, p.dit, p.attention)), codec_k_(kernels_at(kernels, p.codec)),
+-      low_memory_(low_memory), text_(model, kernels, low_memory), fast_path_(std::move(fast_path)) {
++      text_k_(kernels_at(kernels, p.text)), low_memory_(low_memory), text_(model, text_k_, low_memory), fast_path_(std::move(fast_path)) {
+     decoders_ = codec_decoders(m_);
+     sampler_config_ = read_sampler_config(m_);
+     length_limits_ = read_length_limits(m_);
+@@ -118,7 +118,7 @@ Synthesizer::Synthesizer(const Gguf & model, const Kernels & kernels, const Prec
+ }
+ 
+ Synthesizer::Synthesizer(const Synthesizer & base)
+-    : m_(base.m_), k_(base.k_), dit_k_(base.dit_k_), codec_k_(base.codec_k_), low_memory_(base.low_memory_), text_(base.text_),
++    : m_(base.m_), k_(base.k_), dit_k_(base.dit_k_), codec_k_(base.codec_k_), text_k_(base.text_k_), low_memory_(base.low_memory_), text_(base.text_),
+       duration_(base.duration_), dit_(base.dit_), codec_(base.codec_), decoders_(base.decoders_), fast_path_(base.fast_path_),
+       sampler_config_(base.sampler_config_), length_limits_(base.length_limits_), sample_rate_(base.sample_rate_),
+       codec_hop_(base.codec_hop_), tail_(base.tail_),
+@@ -274,25 +274,25 @@ Synthesizer::Result Synthesizer::synthesize(const Request & r, const Voice & voi
+     }
+     // A caption is tokenized as it is written, after <s>, as the runtime's caption tokenizer takes it.
+     if (!caption.empty()) {
+-        if (const CachedCondition * cached = low_memory_ ? caption_cache_.find(caption) : nullptr) {
++        if (const CachedCondition * cached = caption_cache_.find(caption)) {
+             c.caption = cached->state;
+             c.caption_tokens = cached->tokens;
+         } else {
+             const std::vector<int32_t> ids_c = text_.ids(caption, caption_max_tokens_, "the voice caption", "voice_caption");
+             c.caption = text_.encode(ids_c, Condition::Caption);
+             c.caption_tokens = (int64_t) ids_c.size();
+-            if (low_memory_) caption_cache_.put(caption, {c.caption, c.caption_tokens});
++            caption_cache_.put(caption, {c.caption, c.caption_tokens});
+         }
+     }
+     if (!style.empty()) {
+-        if (const CachedCondition * cached = low_memory_ ? style_cache_.find(style) : nullptr) {
++        if (const CachedCondition * cached = style_cache_.find(style)) {
+             c.style = cached->state;
+             c.style_tokens = cached->tokens;
+         } else {
+             const std::vector<int32_t> ids_s = text_.ids(style, style_max_tokens_, "the style caption", "instructions");
+             c.style = text_.encode(ids_s, Condition::Style);
+             c.style_tokens = (int64_t) ids_s.size();
+-            if (low_memory_) style_cache_.put(style, {c.style, c.style_tokens});
++            style_cache_.put(style, {c.style, c.style_tokens});
+         }
+     }
+     if (low_memory_) trim_memory();
+diff --git a/src/synthesizer.h b/src/synthesizer.h
+index 5d181e9..88d1bef 100644
+--- a/src/synthesizer.h
++++ b/src/synthesizer.h
+@@ -167,7 +167,7 @@ private:
+ 
+     const Gguf & m_;
+     const Kernels & k_;
+-    const Kernels dit_k_, codec_k_;
++    const Kernels dit_k_, codec_k_, text_k_;
+     bool low_memory_ = false;
+     TextEncoder text_;
+     mutable std::optional<LatentEncoder> speaker_;
+diff --git a/src/text-encoder.cpp b/src/text-encoder.cpp
+index 5094711..ea43f51 100644
+--- a/src/text-encoder.cpp
++++ b/src/text-encoder.cpp
+@@ -93,7 +93,8 @@ void attention(const std::vector<float> & q, const std::vector<float> & k, const
+ }  // namespace
+ 
+ TextEncoder::TextEncoder(const Gguf & model, const Kernels & kernels, bool streaming)
+-    : m_(model), k_(kernels), tokenizer_(model), streaming_(streaming), linears_(model, kernels, Linears::Use::Once) {
++    : m_(model), k_(kernels), tokenizer_(model), streaming_(streaming),
++      linears_(model, kernels, kernels.precision == Precision::F32 ? Linears::Use::Once : Linears::Use::EachStep) {
+     expect(m_, "irodori-tts.text.backbone", "modernbert");
+     expect(m_, "irodori-tts.text.normalizer", "v5");
+     hidden_ = (int64_t) m_.u64("irodori-tts.text.hidden_size");
+@@ -163,7 +164,10 @@ const Linears & TextEncoder::linears(Condition c) const {
+     // own file pages as it is packed. Packed at load, the worker peaked at 4.10 GiB on v5-Small-MF; packed so, 3.19
+     // GiB, and 3.22 GiB on v5-Small with captions (2026-12-11).
+     std::lock_guard<std::mutex> lock(captions_->packing);
+-    if (!captions_->linears) add(captions_->linears.emplace(m_, k_, Linears::Use::Once), Condition::Caption);
++    if (!captions_->linears) {
++        const Linears::Use use = k_.precision == Precision::F32 ? Linears::Use::Once : Linears::Use::EachStep;
++        add(captions_->linears.emplace(m_, k_, use), Condition::Caption);
++    }
+     return *captions_->linears;
+ }
+ 
+@@ -251,8 +255,8 @@ std::vector<float> TextEncoder::encode(const std::vector<int32_t> & ids, Conditi
+         const bool global = global_[(size_t) l] != 0;
+         std::vector<float> h = x;
+         if (l > 0) layer_norm(h, n, layers.norm(b + "attn_norm"));
+-        std::vector<float> q = layers.apply(b + "attn_q", h, n), k = layers.apply(b + "attn_k", h, n);
+-        const std::vector<float> v = layers.apply(b + "attn_v", h, n);
++        std::vector<float> q, k, v;
++        layers.apply_group(h, n, {{b + "attn_q", &q}, {b + "attn_k", &k}, {b + "attn_v", &v}});
+         rope(q, n, heads_, head_dim, global ? cos_global : cos_local, global ? sin_global : sin_local);
+         rope(k, n, heads_, head_dim, global ? cos_global : cos_local, global ? sin_global : sin_local);
+         attention(q, k, v, n, heads_, head_dim, global ? n : window_, y);
+@@ -261,8 +265,8 @@ std::vector<float> TextEncoder::encode(const std::vector<int32_t> & ids, Conditi
+ 
+         h = x;
+         layer_norm(h, n, layers.norm(b + "ffn_norm"));
+-        std::vector<float> a = layers.apply(b + "ffn_act", h, n);
+-        const std::vector<float> g = layers.apply(b + "ffn_gate", h, n);
++        std::vector<float> a, g;
++        layers.apply_group(h, n, {{b + "ffn_act", &a}, {b + "ffn_gate", &g}});
+         for (size_t i = 0; i < a.size(); i++) a[i] = 0.5f * a[i] * (1.0f + std::erf(a[i] * (float) M_SQRT1_2)) * g[i];
+         const std::vector<float> d = layers.apply(b + "ffn_down", a, n);
+         for (size_t i = 0; i < x.size(); i++) x[i] += d[i];

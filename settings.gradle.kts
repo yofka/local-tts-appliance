@@ -25,3 +25,4 @@ rootProject.name = "local-tts-appliance"
 include(":protocol")
 include(":server-app")
 include(":client-sdk")
+include(":chibi-tts-app")
