@@ -25,15 +25,18 @@ val llamaCppStaged = file("src/main/jniLibs/arm64-v8a/libllama.so").isFile &&
     file("src/main/jniLibs/arm64-v8a/libggml.so").isFile &&
     file("src/main/jniLibs/arm64-v8a/libggml-base.so").isFile &&
     file("third_party/llamacpp-stage/include/mtmd-helper.h").isFile
+val pokkaStaged = file("src/main/jniLibs/arm64-v8a/libpokka_ffi.so").isFile &&
+    file("third_party/pokka-stage/include/pokka_ffi.h").isFile
 
 val enableMnn = (findProperty("localTtsEnableMnn")?.toString()?.toBoolean() ?: mnnStaged)
 val enablePhonon = (findProperty("localTtsEnablePhonon")?.toString()?.toBoolean() ?: phononStaged)
 val enableIrodoriCpu = (findProperty("localTtsEnableIrodoriCpu")?.toString()?.toBoolean() ?: irodoriCpuStaged)
 val enableNeuTts = (findProperty("localTtsEnableNeuTts")?.toString()?.toBoolean() ?: neuTtsStaged)
 val enableLlamaCpp = (findProperty("localTtsEnableLlamaCpp")?.toString()?.toBoolean() ?: llamaCppStaged)
+val enablePokka = (findProperty("localTtsEnablePokka")?.toString()?.toBoolean() ?: pokkaStaged)
 val ndkDirPresent = System.getenv("ANDROID_NDK_HOME")?.let { file(it).exists() } == true ||
     file("${localSdkDir ?: "/opt/android-sdk"}/ndk").let { it.exists() && (it.listFiles()?.isNotEmpty() == true) }
-val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn || enableIrodoriCpu || enableNeuTts || enableLlamaCpp))
+val enableNativeBuild = (findProperty("localTtsEnableNative")?.toString()?.toBoolean() ?: (ndkDirPresent || enablePhonon || enableMnn || enableIrodoriCpu || enableNeuTts || enableLlamaCpp || enablePokka))
 
 android {
     namespace = "com.wearai.localtts.server"
@@ -64,6 +67,7 @@ android {
                         "-DLOCAL_TTS_ENABLE_IRODORI_CPU=${if (enableIrodoriCpu) "ON" else "OFF"}",
                         "-DLOCAL_TTS_ENABLE_NEUTTS=${if (enableNeuTts) "ON" else "OFF"}",
                         "-DLOCAL_TTS_ENABLE_LLAMACPP=${if (enableLlamaCpp) "ON" else "OFF"}",
+                        "-DLOCAL_TTS_ENABLE_POKKA=${if (enablePokka) "ON" else "OFF"}",
                     )
                 }
             }

@@ -84,6 +84,7 @@ class EngineRegistry(
         guideTtsFactory: (() -> GuideTtsSource)? = null,
         phononBackendFactory: (() -> PhononRuntimeBackend)? = null,
         neuTtsBackendFactory: (() -> NeuTtsRuntimeBackend)? = null,
+        pokkaBackendFactory: (() -> PokkaRuntimeBackend)? = null,
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
         irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
         llamaCppBackendFactory: (() -> LlamaCppTtsRuntimeBackend)? = null,
@@ -104,6 +105,12 @@ class EngineRegistry(
             }
             put(NeuTtsMiniEngine.ENGINE_ID) {
                 NeuTtsMiniEngine(backend = neuTtsBackendFactory?.invoke() ?: NativeNeuTtsRuntimeBackend())
+            }
+            put(PokkaTtsEngine.ENGINE_ID) {
+                PokkaTtsEngine(
+                    backend = pokkaBackendFactory?.invoke() ?: NativePokkaRuntimeBackend(),
+                    readingConverter = qwen3ReadingConverterFactory?.invoke(),
+                )
             }
             put(Lfm3AudioGgufEngine.ENGINE_ID) {
                 Lfm3AudioGgufEngine(backend = llamaCppBackendFactory?.invoke() ?: NativeLlamaCppTtsRuntimeBackend())

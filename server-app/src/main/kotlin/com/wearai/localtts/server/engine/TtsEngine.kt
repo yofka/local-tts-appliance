@@ -96,6 +96,14 @@ data class EngineRuntimeConfig(
     val neuTtsLanguage: String = "ja",
     val neuTtsAutoThreads: Boolean = true,
     val neuTtsSeed: Long = 0L,
+    // Pokka 1.0 / Pokka Mini (Rust NEON+DotProd Q8) specific
+    val pokkaVariantId: String = PokkaModelVariant.MINI_Q8.id,
+    val pokkaLanguage: String = "ja",
+    val pokkaVariety: String = "",
+    val pokkaTemperature: Float = PokkaTtsEngine.DEFAULT_TEMPERATURE,
+    val pokkaChunkFrames: Int = PokkaTtsEngine.DEFAULT_CHUNK_FRAMES,
+    val pokkaSeed: Long = 0L,
+    val pokkaJaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
     // chibi-tts (Wasm/V8: chibi-yomi / Google Mecari) specific
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
@@ -177,6 +185,14 @@ data class EngineLaunchParams(
     val neuTtsLanguage: String = "ja",
     val neuTtsAutoThreads: Boolean = true,
     val neuTtsSeed: Long = 0L,
+    // Pokka 1.0 / Pokka Mini
+    val pokkaVariantId: String = PokkaModelVariant.MINI_Q8.id,
+    val pokkaLanguage: String = "ja",
+    val pokkaVariety: String = "",
+    val pokkaTemperature: Float = PokkaTtsEngine.DEFAULT_TEMPERATURE,
+    val pokkaChunkFrames: Int = PokkaTtsEngine.DEFAULT_CHUNK_FRAMES,
+    val pokkaSeed: Long = 0L,
+    val pokkaJaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
     // chibi-tts (chibi-yomi / Google Mecari)
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
@@ -260,6 +276,13 @@ data class EngineLaunchParams(
         neuTtsLanguage = neuTtsLanguage.ifBlank { "ja" },
         neuTtsAutoThreads = neuTtsAutoThreads,
         neuTtsSeed = neuTtsSeed.coerceAtLeast(0L),
+        pokkaVariantId = pokkaVariantId.ifBlank { PokkaModelVariant.MINI_Q8.id },
+        pokkaLanguage = pokkaLanguage.ifBlank { "ja" },
+        pokkaVariety = pokkaVariety.trim(),
+        pokkaTemperature = pokkaTemperature.coerceIn(0.0f, 1.5f),
+        pokkaChunkFrames = pokkaChunkFrames.coerceIn(1, 16),
+        pokkaSeed = pokkaSeed.coerceAtLeast(0L),
+        pokkaJaReadingMode = pokkaJaReadingMode,
         chibiReaderMode = chibiReaderMode,
         chibiUseInt8 = chibiUseInt8,
         chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
@@ -349,6 +372,19 @@ data class EngineLaunchParams(
                 append(if (neuTtsAutoThreads) "/Tauto" else "/T$cpuThreads")
                 if (neuTtsSeed > 0L) append("/s$neuTtsSeed")
             }
+            PokkaTtsEngine.ENGINE_ID -> {
+                val shortVar = when (pokkaVariantId) {
+                    PokkaModelVariant.FLAGSHIP_Q8.id -> "421m"
+                    PokkaModelVariant.MINI_WEB.id -> "miniWeb"
+                    else -> "mini"
+                }
+                append("/").append(shortVar)
+                append("/").append(pokkaLanguage.ifBlank { "ja" })
+                append("/").append(pokkaJaReadingMode.tag)
+                append("/c").append(pokkaChunkFrames)
+                append("/T").append(cpuThreads)
+                append("/t").append("%.2f".format(pokkaTemperature))
+            }
             ChibiTtsEngine.ENGINE_ID -> {
                 append("/").append(chibiReaderMode.tag)
                 append(if (chibiUseInt8) "/q8" else "/q4")
@@ -423,6 +459,18 @@ data class EngineLaunchParams(
                 neuTtsLanguage = "ja",
                 neuTtsAutoThreads = true,
                 neuTtsSeed = 0L,
+            )
+            PokkaTtsEngine.ENGINE_ID -> EngineLaunchParams(
+                engineId = PokkaTtsEngine.ENGINE_ID,
+                backend = EngineBackend.CPU,
+                cpuThreads = 4,
+                enableJapaneseNormalization = true,
+                pokkaVariantId = PokkaModelVariant.MINI_Q8.id,
+                pokkaLanguage = "ja",
+                pokkaTemperature = PokkaTtsEngine.DEFAULT_TEMPERATURE,
+                pokkaChunkFrames = PokkaTtsEngine.DEFAULT_CHUNK_FRAMES,
+                pokkaJaReadingMode = Qwen3JaReadingMode.AUTO,
+                selectedVoiceId = PokkaTtsEngine.DEFAULT_VOICE_ID,
             )
             ChibiTtsEngine.ENGINE_ID -> EngineLaunchParams(
                 engineId = ChibiTtsEngine.ENGINE_ID,

@@ -6,6 +6,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -141,6 +142,8 @@ class VoiceCatalogManager(
         )
         val neuTtsDir = resolveModelDir(NeuTtsMiniEngine.ENGINE_ID)
         val neuTtsVoices = EngineVoiceCatalog.buildNeuTtsVoices(neuTtsDir)
+        val pokkaDir = resolveModelDir(PokkaTtsEngine.ENGINE_ID)
+        val pokkaVoices = EngineVoiceCatalog.buildPokkaVoices(pokkaDir) + refWavs
         val googleVoices = EngineVoiceCatalog.buildGoogleTtsVoices(systemTtsVoices)
         val irodoriVoices = EngineVoiceCatalog.IRODORI_CAPTION_VOICES
         val qwenConfig = File(resolveModelDir("qwen3-tts-mnn"), "config.json")
@@ -153,6 +156,7 @@ class VoiceCatalogManager(
             IrodoriTtsOnnxEngine.ENGINE_ID to irodoriVoices,
             PhononTtsEngine.ENGINE_ID to phononVoices,
             NeuTtsMiniEngine.ENGINE_ID to neuTtsVoices,
+            PokkaTtsEngine.ENGINE_ID to pokkaVoices,
             Lfm3AudioGgufEngine.ENGINE_ID to EngineVoiceCatalog.buildLfm3Voices(),
             ChibiTtsEngine.ENGINE_ID to EngineVoiceCatalog.CHIBI_VOICES,
             "qwen3-tts-mnn" to qwenVoices,

@@ -7,6 +7,8 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaModelVariant
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -327,11 +329,12 @@ class ModelStorageManager(
                 if (effectiveToken != null && findInvalidHeaderTokenChar(effectiveToken) != null) {
                     error("HFトークンに不正な文字が含まれています。余分な空白・改行・記号を除いて hf_... のみを入力してください。")
                 }
-                val hfRepo = parseHuggingFaceRepo(trimmedSource)
+                val (sourceBase, subdirFilter) = splitRepoSubdirFilter(trimmedSource)
+                val hfRepo = parseHuggingFaceRepo(sourceBase)
                 if (engineId == ChibiTtsEngine.ENGINE_ID && isDefaultChibiBundleSource(trimmedSource)) {
                     downloadDefaultChibiBundle(engineId, targetDir, effectiveToken)
                 } else if (hfRepo != null) {
-                    downloadFromHuggingFaceRepo(engineId, hfRepo, targetDir, effectiveToken)
+                    downloadFromHuggingFaceRepo(engineId, hfRepo, targetDir, effectiveToken, subdirFilter)
                 } else if (trimmedSource.lowercase().substringBefore("?").endsWith(".zip")) {
                     downloadAndExtractZip(engineId, normalizeHuggingFaceUrl(trimmedSource), targetDir, effectiveToken)
                 } else if (trimmedSource.startsWith("http://") || trimmedSource.startsWith("https://")) {
@@ -541,6 +544,7 @@ class ModelStorageManager(
         repoId: String,
         targetDir: File,
         hfToken: String?,
+        subdirFilter: String? = null,
     ) {
         val treeUrl = "${hfApiBaseUrl.trimEnd('/')}/api/models/$repoId/tree/main?recursive=true"
         val reqBuilder = Request.Builder().url(treeUrl)
@@ -570,7 +574,7 @@ class ModelStorageManager(
             json.decodeFromString(bodyStr)
         }
 
-        val candidates = selectDownloadableFiles(engineId, nodes)
+        val candidates = selectDownloadableFiles(engineId, nodes, subdirFilter)
         if (candidates.isEmpty()) {
             error("リポジトリ '$repoId' にダウンロード対象のモデルファイルが見つかりませんでした")
         }
@@ -899,6 +903,31 @@ class ModelStorageManager(
                     }
                 }
             }
+            PokkaTtsEngine.ENGINE_ID -> {
+                val hasMiniQ8 = names.contains("pokka-mini-q8/model.safetensors") &&
+                    names.contains("pokka-mini-q8/config.json") &&
+                    names.contains("pokka-mini-q8/tokenizer-v5.json")
+                val hasFlagshipQ8 = names.contains("pokka-q8/model.safetensors") &&
+                    names.contains("pokka-q8/config.json") &&
+                    names.contains("pokka-q8/tokenizer-v5.json")
+                val hasMiniWeb = names.contains("pokka-mini-web/model.safetensors") &&
+                    names.contains("pokka-mini-web/config.json") &&
+                    names.contains("pokka-mini-web/tokenizer-v5.json")
+                val hasFlat = names.contains("model.safetensors") &&
+                    names.contains("config.json") &&
+                    names.contains("tokenizer-v5.json")
+                val readyVariants = buildList {
+                    if (hasMiniQ8) add("Pokka Mini Q8 (162MB・クローン可)")
+                    if (hasFlagshipQ8) add("Pokka 1.0 Q8 (497MB・25言語)")
+                    if (hasMiniWeb) add("Pokka Mini Web (143MB)")
+                    if (isEmpty() && hasFlat) add("Pokka バンドル")
+                }
+                if (readyVariants.isNotEmpty()) {
+                    ModelReadiness.READY to "${readyVariants.joinToString(" + ")} 準備完了（日本語漢字読み向上には chibi-tts の Mecari / chibi-yomi 辞書を併用推奨）"
+                } else {
+                    ModelReadiness.INCOMPLETE to "pokka-mini-q8/model.safetensors + config.json + tokenizer-v5.json が見つかりません"
+                }
+            }
             Lfm3AudioGgufEngine.ENGINE_ID -> {
                 val backbones = names.filter { Lfm3AudioGgufEngine.isBackboneFile(it.substringAfterLast('/')) }
                 val mmprojs = names.filter { Lfm3AudioGgufEngine.isMmprojFile(it.substringAfterLast('/')) }
@@ -1023,6 +1052,13 @@ class ModelStorageManager(
                 requiredExtensions = setOf(".gguf", ".dic", ".bin", ".def"),
             ),
             ModelCatalogSpec(
+                engineId = PokkaTtsEngine.ENGINE_ID,
+                displayName = "Pokka 1.0 / Mini (Apache-2.0・15/25言語)",
+                defaultSourceUrl = PokkaTtsEngine.DEFAULT_REPO_ID,
+                sourceHint = "Apache-2.0・HFトークン不要・商用OK: 既定 (bgub/pokka) で軽量版 pokka-mini-q8 (約162MB・15言語・5秒クローン対応) を取得。上位版は bgub/pokka#pokka-q8 (約497MB・25言語) を指定",
+                requiredExtensions = setOf(".safetensors", ".json", ".gz"),
+            ),
+            ModelCatalogSpec(
                 engineId = Lfm3AudioGgufEngine.ENGINE_ID,
                 displayName = "LFM3-Audio-2B (llama.cpp・18言語)",
                 defaultSourceUrl = Lfm3AudioGgufEngine.DEFAULT_REPO_ID,
@@ -1055,7 +1091,7 @@ class ModelStorageManager(
         private val DOWNLOADABLE_EXTENSIONS = setOf(
             ".onnx", ".onnx_data", ".data", ".npy",
             ".gguf", ".mnn", ".safetensors",
-            ".json", ".txt", ".tsv", ".xz", ".model", ".vocab", ".bin", ".tiktoken",
+            ".json", ".txt", ".tsv", ".xz", ".gz", ".model", ".vocab", ".bin", ".tiktoken",
             ".dic", ".def", ".mtv",
         )
 
@@ -1181,7 +1217,20 @@ class ModelStorageManager(
             return null
         }
 
-        internal fun selectDownloadableFiles(engineId: String, nodes: List<HfTreeNode>): List<HfTreeNode> {
+        internal fun splitRepoSubdirFilter(input: String): Pair<String, String?> {
+            val trimmed = input.trim()
+            val hashIdx = trimmed.indexOf('#')
+            if (hashIdx <= 0) return trimmed to null
+            val base = trimmed.substring(0, hashIdx).trim()
+            val sub = trimmed.substring(hashIdx + 1).trim().trim('/').takeIf { it.isNotEmpty() }
+            return base to sub
+        }
+
+        internal fun selectDownloadableFiles(
+            engineId: String,
+            nodes: List<HfTreeNode>,
+            subdirFilter: String? = null,
+        ): List<HfTreeNode> {
             val files = nodes.filter { it.type == "file" && it.path.isNotBlank() }
             val filtered = files.filter { node ->
                 val lower = node.path.lowercase()
@@ -1196,6 +1245,20 @@ class ModelStorageManager(
                     return@filter false
                 }
                 DOWNLOADABLE_EXTENSIONS.any { lower.endsWith(it) }
+            }
+            if (!subdirFilter.isNullOrBlank()) {
+                val prefix = "${subdirFilter.trim().trim('/').lowercase()}/"
+                val subMatches = filtered.filter { it.path.lowercase().startsWith(prefix) }
+                if (subMatches.isNotEmpty()) return subMatches
+            }
+            // For Pokka 1.0 (`bgub/pokka`), default to `pokka-mini-q8/` (~162 MB, 15 langs + Mimi cloning)
+            // instead of downloading all 3 quantized variants + FP32 PyTorch checkpoints (>3 GB).
+            if (engineId == PokkaTtsEngine.ENGINE_ID) {
+                val defaultPrefix = "${PokkaModelVariant.MINI_Q8.hfSubdir}/"
+                val miniFiles = filtered.filter { it.path.lowercase().startsWith(defaultPrefix) }
+                if (miniFiles.isNotEmpty()) {
+                    return miniFiles
+                }
             }
             // For LFM3-Audio-2B GGUF, default to fastest/smallest Q4_0 + mmproj-Q4_0 (~1.23 GB) instead of pulling all quantizations (>10 GB)
             if (engineId == Lfm3AudioGgufEngine.ENGINE_ID) {
