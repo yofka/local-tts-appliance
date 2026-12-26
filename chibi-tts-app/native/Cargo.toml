@@ -1,0 +1,20 @@
+[package]
+name = "chibi-native-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "chibi_native_core"
+crate-type = ["staticlib"]
+
+[dependencies]
+chibi-core = { path = "target/upstream/crates/core" }
+chibi-tts = { path = "target/upstream/crates/tts" }
+chibi-yomi = { path = "target/upstream/crates/yomi" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
