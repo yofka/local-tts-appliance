@@ -82,7 +82,9 @@ internal object Qwen3MnnNativeBridge {
  *    to prevent MNN Issue #5062 digital silence loops.
  *  - Monitors chunk RMS to detect anomalous consecutive digital-silence outputs early.
  */
-class Qwen3TtsMnnEngine : TtsEngine {
+class Qwen3TtsMnnEngine(
+    private val readingConverter: JapaneseKanaReadingConverter? = null,
+) : TtsEngine {
     override val id: String = "qwen3-tts-mnn"
 
     override val capabilities: EngineCapabilities = EngineCapabilities(
@@ -101,6 +103,15 @@ class Qwen3TtsMnnEngine : TtsEngine {
 
     @Volatile
     private var speakerLoaded: Boolean = false
+
+    @Volatile
+    private var enableJapaneseNormalization: Boolean = true
+
+    @Volatile
+    private var jaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO
+
+    @Volatile
+    private var baseDiagnostics: String = ""
 
     override val isReady: Boolean
         get() = nativeHandle != 0L && speakerLoaded
@@ -145,7 +156,44 @@ class Qwen3TtsMnnEngine : TtsEngine {
             "Failed to initialize MNN Qwen3-TTS engine (${quantBits}bit, backend=$backendName) from ${resolvedDir.absolutePath}"
         }
         nativeHandle = handle
-        runtimeDiagnostics = "Qwen3-TTS MNN (${quantBits}bit / $backendName / ${resolvedDir.name})"
+        enableJapaneseNormalization = config.enableJapaneseNormalization
+        jaReadingMode = config.qwen3JaReadingMode
+
+        val readerLabel = if (config.qwen3JaReadingMode == Qwen3JaReadingMode.OFF) {
+            "off"
+        } else if (readingConverter != null) {
+            val chibiDir = File(baseDir.parentFile ?: baseDir, ChibiTtsEngine.ENGINE_ID)
+            val ok = runCatching { readingConverter.initialize(chibiDir, config.qwen3JaReadingMode) }.getOrDefault(false)
+            if (ok) readingConverter.activeModeLabel else readingConverter.activeModeLabel.ifBlank { "off(辞書未配置)" }
+        } else {
+            "off(未注入)"
+        }
+        baseDiagnostics = "Qwen3-TTS MNN (${quantBits}bit / $backendName / ${resolvedDir.name} / jaRead=$readerLabel)"
+        runtimeDiagnostics = baseDiagnostics
+    }
+
+    internal suspend fun prepareTextForSynthesis(
+        rawText: String,
+        normalizedLang: String,
+        jaNormalize: Boolean = enableJapaneseNormalization,
+        readingMode: Qwen3JaReadingMode = jaReadingMode,
+    ): JapaneseReadingConversionResult {
+        val isJapanese = normalizedLang == "japanese" ||
+            (normalizedLang == "auto" && JapaneseKanaReadingFormatter.containsJapaneseKana(rawText))
+        val normalizedText = if (jaNormalize && isJapanese) {
+            JapaneseTextNormalizer.normalize(rawText)
+        } else {
+            rawText
+        }
+        val converter = readingConverter
+        if (readingMode == Qwen3JaReadingMode.OFF || converter == null || !converter.isReady) {
+            return JapaneseReadingConversionResult(text = normalizedText)
+        }
+        if (!JapaneseKanaReadingFormatter.shouldApplyJapaneseReading(normalizedLang, normalizedText)) {
+            return JapaneseReadingConversionResult(text = normalizedText)
+        }
+        return runCatching { converter.convertToKana(normalizedText) }
+            .getOrElse { JapaneseReadingConversionResult(text = normalizedText) }
     }
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
@@ -172,9 +220,16 @@ class Qwen3TtsMnnEngine : TtsEngine {
         var completedNormally = false
 
         withContext(Dispatchers.Default) {
+            val prep = prepareTextForSynthesis(request.text, normalizedLang)
+            if (prep.converted) {
+                val preview = prep.text.take(40)
+                runtimeDiagnostics = "$baseDiagnostics | lastRead(${prep.readerMs}ms): $preview"
+            } else {
+                runtimeDiagnostics = baseDiagnostics
+            }
             val status = Qwen3MnnNativeBridge.nativeSynthesizeStream(
                 handle = handle,
-                text = request.text,
+                text = prep.text,
                 language = normalizedLang,
                 styleInstruct = request.styleInstruct.orEmpty(),
                 maxFrames = request.maxFrames,
@@ -224,6 +279,7 @@ class Qwen3TtsMnnEngine : TtsEngine {
         val handle = nativeHandle
         nativeHandle = 0L
         speakerLoaded = false
+        runCatching { readingConverter?.close() }
         if (handle != 0L && Qwen3MnnNativeBridge.isNativeLoaded) {
             Qwen3MnnNativeBridge.nativeRelease(handle)
         }

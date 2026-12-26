@@ -43,6 +43,7 @@ import com.wearai.localtts.server.engine.Lfm3BenchmarkPresets
 import com.wearai.localtts.server.engine.Lfm3PresetDivision
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.Qwen3JaReadingMode
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
 import com.wearai.localtts.server.engine.SamplingConfig
@@ -1160,6 +1161,24 @@ private fun AutoregressiveLlmParamsSection(
                 label = { Text("8bit (INT8・高精度)") },
             )
         }
+        Text("日本語 漢字読み前処理（難読漢字対策）", style = MaterialTheme.typography.labelMedium)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Qwen3JaReadingMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = params.qwen3JaReadingMode == mode,
+                    onClick = { onChange(params.copy(qwen3JaReadingMode = mode)) },
+                    label = { Text(mode.label) },
+                )
+            }
+        }
+        Text(
+            "※ chibi-tts の Google Mecari 辞書 / chibi-yomi を使って漢字をひらがな読みへ変換してから Qwen3-TTS へ渡します（英・西・中など非日本語時は自動スキップ）。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     val s: SamplingConfig = params.sampling

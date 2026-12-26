@@ -15,6 +15,7 @@ import com.wearai.localtts.protocol.SynthesisMetrics
 import com.wearai.localtts.protocol.TtsProtocolConstants
 import com.wearai.localtts.protocol.VoiceInfo
 import com.wearai.localtts.server.engine.AndroidJsEngineChibiBackend
+import com.wearai.localtts.server.engine.AndroidJsEngineJapaneseReadingConverter
 import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineBackend
@@ -147,6 +148,7 @@ class TtsForegroundService : Service() {
             neuTtsBackendFactory = { NativeNeuTtsRuntimeBackend(applicationContext) },
             llamaCppBackendFactory = { NativeLlamaCppTtsRuntimeBackend(applicationContext) },
             chibiBackendFactory = { AndroidJsEngineChibiBackend(applicationContext) },
+            qwen3ReadingConverterFactory = { AndroidJsEngineJapaneseReadingConverter(applicationContext) },
         )
         sharedEngineHost = SharedTtsEngineHost.getInstance(applicationContext)
         systemTtsPrefs = SystemTtsPreferences(applicationContext)

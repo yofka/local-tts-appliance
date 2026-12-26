@@ -102,6 +102,7 @@ data class EngineRuntimeConfig(
     val chibiSpeed: Float = 1.0f,
     // Qwen3-TTS MNN specific (4 = int4/, 8 = int8/)
     val qwen3QuantBits: Int = 4,
+    val qwen3JaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
     // LFM3-Audio-2B GGUF (llama.cpp + libmtmd) specific
     val lfm3Language: String = "ja",
     val lfm3Temperature: Float = 1.0f,
@@ -182,6 +183,7 @@ data class EngineLaunchParams(
     val chibiSpeed: Float = 1.0f,
     // Qwen3 / Autoregressive LLM-TTS sampling
     val qwen3QuantBits: Int = 4,
+    val qwen3JaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
     val sampling: SamplingConfig = SamplingConfig(),
     // LFM3-Audio-2B GGUF (llama.cpp + libmtmd)
     val lfm3Language: String = "ja",
@@ -262,6 +264,7 @@ data class EngineLaunchParams(
         chibiUseInt8 = chibiUseInt8,
         chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
         qwen3QuantBits = if (qwen3QuantBits == 8) 8 else 4,
+        qwen3JaReadingMode = qwen3JaReadingMode,
         lfm3Language = lfm3Language.ifBlank { "ja" },
         lfm3Temperature = lfm3Temperature.coerceIn(0.0f, 1.5f),
         lfm3Seed = lfm3Seed.coerceAtLeast(0L),
@@ -355,6 +358,7 @@ data class EngineLaunchParams(
             }
             "qwen3-tts-mnn" -> {
                 append("/q").append(if (qwen3QuantBits == 8) 8 else 4)
+                append("/").append(qwen3JaReadingMode.tag)
                 append("/T").append("%.2f".format(sampling.temperature))
                 append("/K").append(sampling.topK)
                 append("/P").append("%.2f".format(sampling.topP))
@@ -432,8 +436,9 @@ data class EngineLaunchParams(
                 engineId = "qwen3-tts-mnn",
                 backend = EngineBackend.CPU,
                 cpuThreads = 4,
-                useMmap = true,
+                useMmap = false,
                 qwen3QuantBits = 4,
+                qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
             )
             Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3BenchmarkPresets.F1_FASTEST_6T.applyTo(
                 EngineLaunchParams(

@@ -3,6 +3,7 @@ package com.wearai.localtts.server.systemtts
 import android.content.ComponentCallbacks2
 import android.content.Context
 import com.wearai.localtts.server.engine.AndroidJsEngineChibiBackend
+import com.wearai.localtts.server.engine.AndroidJsEngineJapaneseReadingConverter
 import com.wearai.localtts.server.engine.AndroidSystemTtsSource
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
@@ -629,6 +630,7 @@ class SharedTtsEngineHost(
                 neuTtsBackendFactory = { NativeNeuTtsRuntimeBackend(appContext) },
                 llamaCppBackendFactory = { NativeLlamaCppTtsRuntimeBackend(appContext) },
                 chibiBackendFactory = { AndroidJsEngineChibiBackend(appContext) },
+                qwen3ReadingConverterFactory = { AndroidJsEngineJapaneseReadingConverter(appContext) },
             )
             return SharedTtsEngineHost(
                 engineRegistry = registry,
