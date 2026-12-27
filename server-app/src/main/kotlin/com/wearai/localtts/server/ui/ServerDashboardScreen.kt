@@ -234,6 +234,7 @@ fun ServerDashboardScreen(
     var rightPaneTab by remember { mutableStateOf(RightPaneTab.AUDIO_LIST) }
     var timelineTargetRunId by remember { mutableStateOf<Long?>(null) }
     val dashboardScrollState = rememberScrollState()
+    val modelManagerScrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
 
@@ -612,6 +613,7 @@ fun ServerDashboardScreen(
                                 onVerifyHfToken = onVerifyHfToken,
                                 onOpenUrl = onOpenExternalUrl,
                                 pathCopyNotice = modelCopyNotice,
+                                scrollState = modelManagerScrollState,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -674,6 +676,7 @@ fun ServerDashboardScreen(
                     onVerifyHfToken = onVerifyHfToken,
                     onOpenUrl = onOpenExternalUrl,
                     pathCopyNotice = modelCopyNotice,
+                    scrollState = modelManagerScrollState,
                     modifier = Modifier.padding(padding),
                 )
                 return@Scaffold
