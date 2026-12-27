@@ -85,6 +85,21 @@ jobs:
         run: |
           bash server-app/scripts/build_phonon_android.sh
 
+      - name: Cache Pokka Rust build (pokka-ffi target)
+        uses: actions/cache@v4
+        with:
+          path: |
+            server-app/third_party/pokka-target
+          key: pokka-android-arm64-${{ runner.os }}-${{ hashFiles('server-app/scripts/build_pokka_android.sh', 'server-app/native/pokka-ffi/Cargo.toml', 'server-app/native/pokka-ffi/src/lib.rs') }}
+          restore-keys: |
+            pokka-android-arm64-${{ runner.os }}-
+
+      - name: Build Pokka native library (libpokka_ffi.so)
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/server-app/third_party/pokka-target
+        run: |
+          bash server-app/scripts/build_pokka_android.sh
+
       - name: Compute version metadata
         id: meta
         run: |
@@ -109,17 +124,18 @@ jobs:
             -PlocalTtsEnableNative=false \
             --no-daemon
 
-      - name: Build server-app Debug APK (with Phonon JNI)
+      - name: Build server-app Debug APK (with Phonon & Pokka JNI)
         run: |
           ./gradlew :server-app:assembleDebug \
             -PlocalTtsEnableNative=true \
             -PlocalTtsEnablePhonon=true \
+            -PlocalTtsEnablePokka=true \
             -PlocalTtsVersionCode=${{ steps.meta.outputs.version_code }} \
             -PlocalTtsVersionName=${{ steps.meta.outputs.version_name }} \
             --no-daemon
           cp server-app/build/outputs/apk/debug/server-app-debug.apk local-tts-appliance-debug.apk
           ls -lh local-tts-appliance-debug.apk
-          unzip -l local-tts-appliance-debug.apk | grep -E "libptts_ffi\.so|liblocaltts_phonon_jni\.so"
+          unzip -l local-tts-appliance-debug.apk | grep -E "libptts_ffi\.so|liblocaltts_phonon_jni\.so|libpokka_ffi\.so|liblocaltts_pokka_jni\.so"
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4

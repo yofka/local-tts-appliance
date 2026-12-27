@@ -83,6 +83,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ResourceFormatters
@@ -926,6 +927,7 @@ private fun DashboardGeneratorPane(
                                         id == IrodoriCpuNativeEngine.ENGINE_ID ||
                                         id == RemoteIrodoriServerEngine.ENGINE_ID ||
                                         id == NeuTtsMiniEngine.ENGINE_ID ||
+                                        id == PokkaTtsEngine.ENGINE_ID ||
                                         id == Lfm3AudioGgufEngine.ENGINE_ID ||
                                         id == ChibiTtsEngine.ENGINE_ID)
                                 ) {
@@ -1543,6 +1545,18 @@ internal fun engineBackendGuide(engineId: String): BackendGuideInfo = when (engi
         recommendedLabel = "CPUのみ（ptts_ffi Q8）",
         body = "現在の libptts_ffi.so は Rust/CPU バックエンドで動作します（NPU は公式 QNN AAR 同梱時のみ）。CPU 2T〜4T が目安です。",
     )
+    PokkaTtsEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Pokka 1.0 / Pokka Mini の演算バックエンド",
+        recommendedLabel = "CPUのみ（Rust NEON + DotProd Q8）",
+        body = buildString {
+            appendLine("【対応状況】")
+            appendLine("• CPU: 対応（最速推奨）— Pure-Rust pokka-core の ARM64 NEON + DotProd (vdotq_s32) Q8 カーネル＋ストリーミング Vocos で 24 kHz 出力。")
+            appendLine("• NPU / GPU: 未対応（公式ベンチマークでも Pokka Mini は CPU NEON が WebGPU より 2 倍以上高速なため、Android では CPU 4T〜6T が推奨です）。")
+            appendLine()
+            append("【日本語の読み精度】")
+            append("pokka-core 本体に日本語 G2P が無いため、モデル管理で chibi-tts (約35MB) を併設すると Google Mecari / chibi-yomi の読み・ピッチアクセント (<ja:↓>/<ja:/>) を自動連携します。")
+        },
+    )
     ChibiTtsEngine.ENGINE_ID -> BackendGuideInfo(
         title = "chibi-tts の演算バックエンド",
         recommendedLabel = "CPUのみ（V8 WebAssembly SIMD）",
@@ -1573,6 +1587,7 @@ private fun engineDisplayName(engineId: String): String = when (engineId) {
     "irodori-remote-server" -> "Irodori-TTS リモート (w-okada)"
     "phonon-40m-ja" -> "Phonon 40M (日本語)"
     "neutts-mini-1" -> "NeuTTS Mini 1 (48ms・9言語)"
+    "pokka-tts" -> "Pokka Mini / 1.0 (Apache-2.0・15/25言語)"
     "lfm3-audio-gguf" -> "LFM3-Audio-2B (llama.cpp・18言語)"
     "chibi-tts" -> "chibi-tts (yomi / Mecari)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"

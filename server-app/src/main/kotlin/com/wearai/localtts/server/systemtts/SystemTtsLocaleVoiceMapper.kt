@@ -9,6 +9,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -139,6 +140,7 @@ object SystemTtsLocaleVoiceMapper {
         -> setOf("ja")
         PhononTtsEngine.ENGINE_ID -> setOf("ja", "en")
         NeuTtsMiniEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es", "pt", "it")
+        PokkaTtsEngine.ENGINE_ID -> PokkaTtsEngine.SUPPORTED_LANGUAGES - "auto"
         Lfm3AudioGgufEngine.ENGINE_ID -> setOf(
             "ja", "en", "zh", "ko", "fr", "de", "es", "it", "pt",
             "ar", "da", "el", "fi", "he", "nl", "pl", "sv", "tr",
@@ -234,6 +236,8 @@ object SystemTtsLocaleVoiceMapper {
             -> EngineVoiceCatalog.IRODORI_CAPTION_VOICES
             ChibiTtsEngine.ENGINE_ID -> EngineVoiceCatalog.CHIBI_VOICES
             NeuTtsMiniEngine.ENGINE_ID -> EngineVoiceCatalog.buildNeuTtsVoices(modelDir)
+            PokkaTtsEngine.ENGINE_ID -> EngineVoiceCatalog.buildPokkaVoices(modelDir) +
+                EngineVoiceCatalog.scanReferenceWavVoices(voiceDirs)
             Lfm3AudioGgufEngine.ENGINE_ID -> EngineVoiceCatalog.buildLfm3Voices()
             PhononTtsEngine.ENGINE_ID -> EngineVoiceCatalog.buildPhononVoices(modelDir)
                 .filter { it.isInstalled }
@@ -281,6 +285,7 @@ object SystemTtsLocaleVoiceMapper {
             -> Voice.QUALITY_VERY_HIGH
             PhononTtsEngine.ENGINE_ID,
             NeuTtsMiniEngine.ENGINE_ID,
+            PokkaTtsEngine.ENGINE_ID,
             Lfm3AudioGgufEngine.ENGINE_ID,
             ChibiTtsEngine.ENGINE_ID,
             GoogleTtsSeedVcEngine.ENGINE_ID,
@@ -291,6 +296,7 @@ object SystemTtsLocaleVoiceMapper {
         val latency = when (engineId) {
             ChibiTtsEngine.ENGINE_ID,
             NeuTtsMiniEngine.ENGINE_ID,
+            PokkaTtsEngine.ENGINE_ID,
             PhononTtsEngine.ENGINE_ID,
             "mock-pcm",
             -> Voice.LATENCY_LOW

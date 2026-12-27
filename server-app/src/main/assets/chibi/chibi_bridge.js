@@ -625,11 +625,12 @@
         }
         return { surface: t.surface, kana, pause };
       });
+      const reading = mecariTokensToReading(analyzed);
       const t1 = performance.now();
       return JSON.stringify({
         mode: 'mecari',
         tokens: outTokens,
-        reading: '',
+        reading: reading || '',
         readerMs: Number((t1 - t0).toFixed(2)),
       });
     }

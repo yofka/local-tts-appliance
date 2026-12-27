@@ -34,6 +34,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.EngineVoiceOption
 import com.wearai.localtts.server.voice.VoiceCatalogUiState
@@ -145,6 +146,14 @@ fun VoiceSelectionSection(
                 voices = voices,
                 selectedVoiceId = selectedVoiceId,
                 onSelect = { onSelectVoice(engineId, it) },
+            )
+
+            PokkaTtsEngine.ENGINE_ID -> ReferenceAndSpeakerVoicePicker(
+                engineId = engineId,
+                voices = voices,
+                selectedVoiceId = selectedVoiceId,
+                onSelectVoice = { onSelectVoice(engineId, it) },
+                onImportReferenceWav = onImportReferenceWav,
             )
 
             Lfm3AudioGgufEngine.ENGINE_ID -> ScrollableVoiceChipGrid(

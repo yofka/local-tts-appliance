@@ -64,6 +64,14 @@ interface JapaneseKanaReadingConverter {
 
     suspend fun convertToKana(text: String): JapaneseReadingConversionResult
 
+    /**
+     * Converts Japanese text into an accented katakana reading string preserving pitch-accent
+     * downsteps (`'`) and phrase boundaries (`/`, `_`) as well as sentence punctuation, suitable
+     * for engines trained on Japanese pitch-accent phonetic tokens (such as Pokka 1.0 `<ja:...>`).
+     */
+    suspend fun convertToAccentedReading(text: String): JapaneseReadingConversionResult =
+        convertToKana(text)
+
     suspend fun close()
 }
 
@@ -90,6 +98,28 @@ object JapaneseKanaReadingFormatter {
     fun containsKanji(text: String): Boolean = text.any(::isKanjiChar)
 
     fun containsJapaneseKana(text: String): Boolean = text.any(::isKanaChar)
+
+    fun containsJapaneseScript(text: String): Boolean = text.any { isKanjiChar(it) || isKanaChar(it) }
+
+    /**
+     * Normalizes an accented reading string from Google Mecari or chibi-yomi for Pokka `<ja:...>`
+     * token mapping: keeps katakana, pitch downstep `'`, phrase boundaries `/` and `_`, converts
+     * any remaining hiragana to katakana, and collapses whitespace.
+     */
+    fun formatAccentedReadingForPokka(rawReading: String): String {
+        if (rawReading.isBlank()) return ""
+        val sb = StringBuilder(rawReading.length)
+        for (ch in rawReading.trim()) {
+            val code = ch.code
+            when {
+                code in 0x3041..0x3096 -> sb.append((code + 0x60).toChar())
+                ch == '↓' -> sb.append('\'')
+                ch.isWhitespace() -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
 
     /**
      * Returns true when Japanese kanji-to-kana reading conversion should run for the request:
@@ -407,6 +437,43 @@ class AndroidJsEngineJapaneseReadingConverter(
             }
         }
     }
+
+    override suspend fun convertToAccentedReading(text: String): JapaneseReadingConversionResult =
+        withContext(Dispatchers.IO) {
+            evalMutex.withLock {
+                val iso = isolate ?: return@withLock JapaneseReadingConversionResult(text = text)
+                if (activeReaderMode == null || !JapaneseKanaReadingFormatter.containsJapaneseScript(text)) {
+                    return@withLock JapaneseReadingConversionResult(text = text)
+                }
+                val clauses = JapaneseKanaReadingFormatter.splitClausesPreservingPunctuation(text)
+                val sb = StringBuilder(text.length * 2)
+                var totalMs = 0.0
+                var anyConverted = false
+                for ((body, punct) in clauses) {
+                    if (!JapaneseKanaReadingFormatter.containsJapaneseScript(body)) {
+                        sb.append(body).append(punct)
+                        continue
+                    }
+                    val raw = iso.evaluateJavaScriptAsync(
+                        "__chibiReadTokens(${json.encodeToString(body)})",
+                    ).awaitSuspend()
+                    val resp = json.decodeFromString<JsReadTokensResponse>(raw)
+                    totalMs += resp.readerMs
+                    val accented = JapaneseKanaReadingFormatter.formatAccentedReadingForPokka(resp.reading)
+                    if (accented.isNotBlank()) {
+                        sb.append(accented).append(punct)
+                        anyConverted = true
+                    } else {
+                        sb.append(body).append(punct)
+                    }
+                }
+                JapaneseReadingConversionResult(
+                    text = sb.toString().ifBlank { text },
+                    readerMs = totalMs,
+                    converted = anyConverted,
+                )
+            }
+        }
 
     override suspend fun close() = withContext(Dispatchers.IO) {
         evalMutex.withLock {

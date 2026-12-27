@@ -1,0 +1,20 @@
+[package]
+name = "pokka-ffi"
+version = "1.0.5"
+edition = "2021"
+license = "Apache-2.0"
+description = "Android arm64-v8a C-ABI FFI wrapper around bgub/pokka pokka-core"
+
+[lib]
+name = "pokka_ffi"
+crate-type = ["cdylib"]
+
+[dependencies]
+pokka-core = { path = "../../third_party/pokka/rust/pokka-core", default-features = false, features = ["parallel"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
