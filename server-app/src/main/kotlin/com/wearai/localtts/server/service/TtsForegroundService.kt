@@ -93,6 +93,7 @@ data class ServerUiState(
         RemoteIrodoriServerEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
         NeuTtsMiniEngine.ENGINE_ID,
+        PokkaTtsEngine.ENGINE_ID,
         Lfm3AudioGgufEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",

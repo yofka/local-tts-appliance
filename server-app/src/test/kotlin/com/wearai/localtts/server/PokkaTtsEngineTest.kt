@@ -14,6 +14,8 @@ import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.Qwen3JaReadingMode
 import com.wearai.localtts.server.model.HfTreeNode
 import com.wearai.localtts.server.model.ModelStorageManager
+import com.wearai.localtts.server.service.ServerUiState
+import com.wearai.localtts.server.ui.selectVisibleDashboardEngines
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -303,5 +305,6 @@ class PokkaTtsEngineTest {
         assertTrue(PokkaTtsEngine.ENGINE_ID in LanguageRoutingTtsEngine.SUPPORTED_NON_JA_ENGINES)
         assertEquals("en-us-f", LanguageRoutingTtsEngine.defaultVoiceFor(PokkaTtsEngine.ENGINE_ID, "en"))
         assertEquals("es", LanguageRoutingTtsEngine.defaultVoiceFor(PokkaTtsEngine.ENGINE_ID, "es"))
+        assertTrue(PokkaTtsEngine.ENGINE_ID in selectVisibleDashboardEngines(ServerUiState().availableEngines))
     }
 }
