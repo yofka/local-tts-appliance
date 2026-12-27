@@ -41,6 +41,7 @@ import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.Lfm3BenchmarkPreset
 import com.wearai.localtts.server.engine.Lfm3BenchmarkPresets
 import com.wearai.localtts.server.engine.Lfm3PresetDivision
+import com.wearai.localtts.server.engine.LongTailBenchmarkPresets
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaModelVariant
@@ -1249,10 +1250,113 @@ private fun PokkaParamsSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun LongTailBenchmarkPresetSelector(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    val activePreset = LongTailBenchmarkPresets.findMatching(params)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "実測推奨プリセット（INT4 / INT8 ワンタッチ適用）",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LongTailBenchmarkPresets.ALL.forEach { preset ->
+                val selected = preset.id == activePreset?.id
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onChange(preset.applyTo(params)) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = preset.shortTitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.specLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = preset.metricsBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = if (activePreset != null) {
+                "選択中: ${activePreset.shortTitle} — ${activePreset.summary}"
+            } else {
+                "選択中: カスタム設定（手動調整中）"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (activePreset != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun AutoregressiveLlmParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
 ) {
+    if (params.engineId == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID) {
+        LongTailBenchmarkPresetSelector(params = params, onChange = onChange)
+    }
     if (params.engineId == Qwen3TtsMnnEngine.ENGINE_ID || params.engineId == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID) {
         Text("量子化ビット幅 (MNN モデル選択)", style = MaterialTheme.typography.labelMedium)
         FlowRow(

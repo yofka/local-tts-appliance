@@ -3,6 +3,7 @@ package com.wearai.localtts.server
 import com.wearai.localtts.server.engine.ChibiReaderMode
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.engine.LongTailBenchmarkPresets
 import com.wearai.localtts.server.engine.JapaneseKanaReadingConverter
 import com.wearai.localtts.server.engine.JapaneseKanaReadingFormatter
 import com.wearai.localtts.server.engine.JapaneseReadingConversionResult
@@ -138,9 +139,23 @@ class Qwen3JaReadingPreprocessorTest {
         assertEquals(Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID, recommended.engineId)
         assertFalse(recommended.useMmap)
         assertFalse(recommended.enableJapaneseNormalization)
+        assertEquals(4, recommended.qwen3QuantBits)
         assertEquals(Qwen3JaReadingMode.OFF, recommended.qwen3JaReadingMode)
         assertEquals(Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER, recommended.selectedVoiceId)
+        assertEquals(LongTailBenchmarkPresets.INT4_RECOMMENDED, LongTailBenchmarkPresets.findMatching(recommended))
         assertTrue(recommended.compactTag().contains("raw"))
+
+        val int8Applied = LongTailBenchmarkPresets.INT8_RECOMMENDED.applyTo(
+            recommended.copy(multilingualRoutingEnabled = true),
+        )
+        assertEquals(8, int8Applied.qwen3QuantBits)
+        assertEquals(0.9f, int8Applied.sampling.temperature)
+        assertEquals(Qwen3JaReadingMode.OFF, int8Applied.qwen3JaReadingMode)
+        assertTrue(int8Applied.multilingualRoutingEnabled)
+        assertEquals(LongTailBenchmarkPresets.INT8_RECOMMENDED, LongTailBenchmarkPresets.findMatching(int8Applied))
+
+        val customized = int8Applied.copy(sampling = int8Applied.sampling.copy(temperature = 0.5f))
+        assertEquals(null, LongTailBenchmarkPresets.findMatching(customized))
 
         val longtail = Qwen3TtsMnnEngine(
             id = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
