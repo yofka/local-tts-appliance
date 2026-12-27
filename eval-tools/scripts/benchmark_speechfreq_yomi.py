@@ -608,134 +608,115 @@ async def run_synthesis_loop(
     stopped_hot = False
     current_temp: Optional[float] = None
 
-    ws = None
-    default_sr = 24000
+    async def synth_one_fresh_ws(row: Mapping[str, Any]) -> Tuple[bytes, int, float, float]:
+        # Open a fresh WebSocket per utterance (same pattern as benchmark_irodori_device.py)
+        # so Ktor's 15s ping / 30s idle timeout during thermal cooldowns never leaves a stale socket.
+        async with websockets.connect(ws_url, max_size=16 * 1024 * 1024, ping_interval=None) as conn:
+            hello_raw = await asyncio.wait_for(conn.recv(), timeout=15.0)
+            hello = json.loads(hello_raw) if isinstance(hello_raw, str) else {}
+            default_sr = int(hello.get("sampleRate", 24000))
+            return await synthesize_single_on_ws(
+                ws=conn,
+                text=str(row["text"]),
+                utt_id=f"sfy_{row['id']}",
+                default_sample_rate=default_sr,
+                voice_id=voice_id,
+                style_instruct=style_instruct,
+                language=language,
+                timeout_sec=timeout_sec,
+            )
 
-    async def ensure_ws() -> Any:
-        nonlocal ws, default_sr
-        if ws is not None:
-            return ws
-        ws = await websockets.connect(ws_url, max_size=16 * 1024 * 1024, ping_interval=None)
-        hello_raw = await asyncio.wait_for(ws.recv(), timeout=15.0)
-        hello = json.loads(hello_raw) if isinstance(hello_raw, str) else {}
-        default_sr = int(hello.get("sampleRate", 24000))
-        return ws
+    with metrics_path.open("a", encoding="utf-8", newline="\n") as mf:
+        for idx, row in enumerate(pending, start=1):
+            row_id = str(row["id"])
+            if use_adb_thermal and (idx == 1 or (idx - 1) % max(1, temp_check_every) == 0):
+                current_temp, should_stop = cooldown_if_hot(
+                    serial, max_temp_c=max_temp_c, max_wait_sec=max_cooldown_sec, stop_on_hot=stop_on_hot
+                )
+                if should_stop:
+                    stopped_hot = True
+                    break
 
-    try:
-        with metrics_path.open("a", encoding="utf-8", newline="\n") as mf:
-            for idx, row in enumerate(pending, start=1):
-                row_id = str(row["id"])
-                if use_adb_thermal and (idx == 1 or (idx - 1) % max(1, temp_check_every) == 0):
-                    current_temp, should_stop = cooldown_if_hot(
-                        serial, max_temp_c=max_temp_c, max_wait_sec=max_cooldown_sec, stop_on_hot=stop_on_hot
-                    )
-                    if should_stop:
-                        stopped_hot = True
-                        break
+            mem_pss: Optional[int] = None
+            if diag_url and (idx == 1 or idx % 20 == 0):
+                diag = http_get_json(diag_url, timeout=1.5)
+                if diag and isinstance(diag.get("memoryPssMb"), int):
+                    mem_pss = diag["memoryPssMb"]
 
-                mem_pss: Optional[int] = None
-                if diag_url and (idx == 1 or idx % 20 == 0):
-                    diag = http_get_json(diag_url, timeout=1.5)
-                    if diag and isinstance(diag.get("memoryPssMb"), int):
-                        mem_pss = diag["memoryPssMb"]
-
-                wav_out = wav_dir / f"{row_id}.wav"
-                try:
-                    conn = await ensure_ws()
-                    pcm, sr, ttfa_ms, total_gen_ms = await synthesize_single_on_ws(
-                        ws=conn,
-                        text=str(row["text"]),
-                        utt_id=f"sfy_{row_id}",
-                        default_sample_rate=default_sr,
-                        voice_id=voice_id,
-                        style_instruct=style_instruct,
-                        language=language,
-                        timeout_sec=timeout_sec,
-                    )
-                    write_pcm16_wav(wav_out, pcm, sample_rate=sr)
-                    ac = analyze_pcm16(pcm, sample_rate=sr)
-                    rtf = (total_gen_ms / ac["duration_ms"]) if ac["duration_ms"] > 0 else float("inf")
-                    metric = SynthMetric(
-                        id=row_id,
-                        bin=int(row["bin"]),
-                        surface=str(row.get("surface", "")),
-                        reading=str(row.get("reading", "")),
-                        ttfa_ms=round(ttfa_ms, 1),
-                        total_gen_ms=round(total_gen_ms, 1),
-                        audio_duration_ms=round(ac["duration_ms"], 1),
-                        rtf=round(rtf, 4) if math.isfinite(rtf) else 999.0,
-                        sample_rate=sr,
-                        rms=round(ac["rms"], 5),
-                        peak=round(ac["peak"], 5),
-                        silence_ratio=round(ac["silence_ratio"], 4),
-                        is_digital_silence=bool(ac["is_digital_silence"]),
-                        wav_sha256=sha256_file(wav_out),
-                        battery_temp_c=current_temp,
-                        memory_pss_mb=mem_pss,
-                        error=None,
-                        timestamp=datetime.now().isoformat(timespec="seconds"),
-                    )
-                    mf.write(json.dumps(asdict(metric), ensure_ascii=False) + "\n")
-                    mf.flush()
-                    synthesized += 1
-                    silence_tag = " [SILENCE!]" if metric.is_digital_silence else ""
-                    temp_tag = f" {current_temp:.1f}C" if current_temp is not None else ""
-                    print(
-                        f"  [{skipped + idx}/{len(rows)}] {row_id} (bin {row['bin']:3d} {row['surface']}) "
-                        f"dur={metric.audio_duration_ms/1000:.2f}s gen={metric.total_gen_ms/1000:.2f}s "
-                        f"RTF={metric.rtf:.2f} TTFA={metric.ttfa_ms:.0f}ms{temp_tag}{silence_tag}",
-                        flush=True,
-                    )
-                except Exception as exc:
-                    errors += 1
-                    err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-                    # Drop broken WS connection so next utterance reconnects cleanly.
-                    if ws is not None:
-                        try:
-                            await ws.close()
-                        except Exception:
-                            pass
-                        ws = None
-                    metric = SynthMetric(
-                        id=row_id,
-                        bin=int(row["bin"]),
-                        surface=str(row.get("surface", "")),
-                        reading=str(row.get("reading", "")),
-                        ttfa_ms=0.0,
-                        total_gen_ms=0.0,
-                        audio_duration_ms=0.0,
-                        rtf=999.0,
-                        sample_rate=0,
-                        rms=0.0,
-                        peak=0.0,
-                        silence_ratio=1.0,
-                        is_digital_silence=True,
-                        wav_sha256="",
-                        battery_temp_c=current_temp,
-                        memory_pss_mb=mem_pss,
-                        error=err_text,
-                        timestamp=datetime.now().isoformat(timespec="seconds"),
-                    )
-                    mf.write(json.dumps(asdict(metric), ensure_ascii=False) + "\n")
-                    mf.flush()
-                    print(f"  [{skipped + idx}/{len(rows)}] {row_id} ERROR: {err_text}", flush=True)
-                    if recover_callback is not None and idx < len(pending):
-                        print("  [recover] Restarting server-app after synthesis/connection error...", flush=True)
-                        try:
-                            recover_callback()
-                            print("  [recover] server-app recovered cleanly.", flush=True)
-                        except Exception as rec_exc:
-                            rec_err = f"{type(rec_exc).__name__}: {rec_exc}" if str(rec_exc) else type(rec_exc).__name__
-                            print(f"  [recover] Restart failed: {rec_err}", flush=True)
-
-                if cooldown_sec > 0.0 and idx < len(pending):
-                    await asyncio.sleep(cooldown_sec)
-    finally:
-        if ws is not None:
+            wav_out = wav_dir / f"{row_id}.wav"
             try:
-                await ws.close()
-            except Exception:
-                pass
+                pcm, sr, ttfa_ms, total_gen_ms = await synth_one_fresh_ws(row)
+                write_pcm16_wav(wav_out, pcm, sample_rate=sr)
+                ac = analyze_pcm16(pcm, sample_rate=sr)
+                rtf = (total_gen_ms / ac["duration_ms"]) if ac["duration_ms"] > 0 else float("inf")
+                metric = SynthMetric(
+                    id=row_id,
+                    bin=int(row["bin"]),
+                    surface=str(row.get("surface", "")),
+                    reading=str(row.get("reading", "")),
+                    ttfa_ms=round(ttfa_ms, 1),
+                    total_gen_ms=round(total_gen_ms, 1),
+                    audio_duration_ms=round(ac["duration_ms"], 1),
+                    rtf=round(rtf, 4) if math.isfinite(rtf) else 999.0,
+                    sample_rate=sr,
+                    rms=round(ac["rms"], 5),
+                    peak=round(ac["peak"], 5),
+                    silence_ratio=round(ac["silence_ratio"], 4),
+                    is_digital_silence=bool(ac["is_digital_silence"]),
+                    wav_sha256=sha256_file(wav_out),
+                    battery_temp_c=current_temp,
+                    memory_pss_mb=mem_pss,
+                    error=None,
+                    timestamp=datetime.now().isoformat(timespec="seconds"),
+                )
+                mf.write(json.dumps(asdict(metric), ensure_ascii=False) + "\n")
+                mf.flush()
+                synthesized += 1
+                silence_tag = " [SILENCE!]" if metric.is_digital_silence else ""
+                temp_tag = f" {current_temp:.1f}C" if current_temp is not None else ""
+                print(
+                    f"  [{skipped + idx}/{len(rows)}] {row_id} (bin {row['bin']:3d} {row['surface']}) "
+                    f"dur={metric.audio_duration_ms/1000:.2f}s gen={metric.total_gen_ms/1000:.2f}s "
+                    f"RTF={metric.rtf:.2f} TTFA={metric.ttfa_ms:.0f}ms{temp_tag}{silence_tag}",
+                    flush=True,
+                )
+            except Exception as exc:
+                errors += 1
+                err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                metric = SynthMetric(
+                    id=row_id,
+                    bin=int(row["bin"]),
+                    surface=str(row.get("surface", "")),
+                    reading=str(row.get("reading", "")),
+                    ttfa_ms=0.0,
+                    total_gen_ms=0.0,
+                    audio_duration_ms=0.0,
+                    rtf=999.0,
+                    sample_rate=0,
+                    rms=0.0,
+                    peak=0.0,
+                    silence_ratio=1.0,
+                    is_digital_silence=True,
+                    wav_sha256="",
+                    battery_temp_c=current_temp,
+                    memory_pss_mb=mem_pss,
+                    error=err_text,
+                    timestamp=datetime.now().isoformat(timespec="seconds"),
+                )
+                mf.write(json.dumps(asdict(metric), ensure_ascii=False) + "\n")
+                mf.flush()
+                print(f"  [{skipped + idx}/{len(rows)}] {row_id} ERROR: {err_text}", flush=True)
+                if recover_callback is not None and idx < len(pending):
+                    print("  [recover] Restarting server-app after synthesis/connection error...", flush=True)
+                    try:
+                        recover_callback()
+                        print("  [recover] server-app recovered cleanly.", flush=True)
+                    except Exception as rec_exc:
+                        rec_err = f"{type(rec_exc).__name__}: {rec_exc}" if str(rec_exc) else type(rec_exc).__name__
+                        print(f"  [recover] Restart failed: {rec_err}", flush=True)
+
+            if cooldown_sec > 0.0 and idx < len(pending):
+                await asyncio.sleep(cooldown_sec)
 
     return {
         "total": len(rows),
