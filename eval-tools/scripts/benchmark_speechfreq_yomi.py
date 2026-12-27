@@ -582,6 +582,7 @@ async def run_synthesis_loop(
     temp_check_every: int = 5,
     cooldown_sec: float = 0.0,
     diag_url: Optional[str] = None,
+    recover_callback: Optional[Any] = None,
 ) -> Dict[str, Any]:
     import websockets  # Lazy import so pure `prepare`/`score`/`compare` have zero external deps
 
@@ -683,6 +684,7 @@ async def run_synthesis_loop(
                     )
                 except Exception as exc:
                     errors += 1
+                    err_text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
                     # Drop broken WS connection so next utterance reconnects cleanly.
                     if ws is not None:
                         try:
@@ -707,12 +709,20 @@ async def run_synthesis_loop(
                         wav_sha256="",
                         battery_temp_c=current_temp,
                         memory_pss_mb=mem_pss,
-                        error=str(exc),
+                        error=err_text,
                         timestamp=datetime.now().isoformat(timespec="seconds"),
                     )
                     mf.write(json.dumps(asdict(metric), ensure_ascii=False) + "\n")
                     mf.flush()
-                    print(f"  [{skipped + idx}/{len(rows)}] {row_id} ERROR: {exc}", flush=True)
+                    print(f"  [{skipped + idx}/{len(rows)}] {row_id} ERROR: {err_text}", flush=True)
+                    if recover_callback is not None and idx < len(pending):
+                        print("  [recover] Restarting server-app after synthesis/connection error...", flush=True)
+                        try:
+                            recover_callback()
+                            print("  [recover] server-app recovered cleanly.", flush=True)
+                        except Exception as rec_exc:
+                            rec_err = f"{type(rec_exc).__name__}: {rec_exc}" if str(rec_exc) else type(rec_exc).__name__
+                            print(f"  [recover] Restart failed: {rec_err}", flush=True)
 
                 if cooldown_sec > 0.0 and idx < len(pending):
                     await asyncio.sleep(cooldown_sec)
@@ -835,7 +845,7 @@ def run_kana_whisper_asr(
     print(f"[asr] Loading {asr_model_id} on {resolved_device} ({torch_dtype})...", flush=True)
     processor = AutoProcessor.from_pretrained(asr_model_id)
     model = (
-        AutoModelForSpeechSeq2Seq.from_pretrained(asr_model_id, torch_dtype=torch_dtype, use_safetensors=True)
+        AutoModelForSpeechSeq2Seq.from_pretrained(asr_model_id, dtype=torch_dtype, use_safetensors=True)
         .to(resolved_device)
         .eval()
     )
@@ -1357,6 +1367,13 @@ def cmd_synthesize(args: argparse.Namespace) -> int:
     }
     write_json_atomic(out_dir / "run.json", manifest)
 
+    recover_cb = None
+    if use_adb and launch_params is not None and not args.no_restart and not args.disable_auto_recover:
+        def _recover() -> None:
+            setup_adb_forward(args.serial, args.port)
+            start_device_engine(args.serial, args.port, launch_params, timeout_sec=args.start_timeout)
+        recover_cb = _recover
+
     try:
         stats = asyncio.run(
             run_synthesis_loop(
@@ -1375,6 +1392,7 @@ def cmd_synthesize(args: argparse.Namespace) -> int:
                 temp_check_every=args.temp_check_every,
                 cooldown_sec=args.cooldown_sec,
                 diag_url=diag_url,
+                recover_callback=recover_cb,
             )
         )
     finally:
@@ -1490,6 +1508,7 @@ def _add_synth_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--temp-check-every", type=int, default=5, help="Check battery temperature every N utterances")
     p.add_argument("--cooldown-sec", type=float, default=0.0, help="Optional fixed sleep between utterances")
     p.add_argument("--disable-thermal-guard", action="store_true", help="Disable ADB battery temperature checks")
+    p.add_argument("--disable-auto-recover", action="store_true", help="Do not restart server-app automatically after an error")
 
 
 def build_parser() -> argparse.ArgumentParser:
