@@ -63,6 +63,18 @@ DEFAULT_EN_TO_KANA_GLOSSARY: Dict[str, str] = {
     "URL": "ユーアールエル",
     "AI": "エーアイ",
     "OS": "オーエス",
+    "GGUF": "ジージーユーエフ",
+    "GGML": "ジージーエムエル",
+    "WebGPU": "ウェブジーピーユー",
+    "Adreno": "アドレノ",
+    "OpenCL": "オープンシーエル",
+    "Vulkan": "ヴァルカン",
+    "Wasm": "ワズム",
+    "SSML": "エスエスエムエル",
+    "Pokka": "ポッカ",
+    "Phonon": "フォノン",
+    "NeuTTS": "ニューティーティーエス",
+    "Kokoro": "ココロ",
 }
 
 _TAG_SPLIT_RE = re.compile(r"(\[[^\[\]]+\])")
