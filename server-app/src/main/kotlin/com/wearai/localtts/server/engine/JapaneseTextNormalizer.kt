@@ -115,6 +115,18 @@ object JapaneseTextNormalizer {
         "URL" to "ユーアールエル",
         "AI" to "エーアイ",
         "OS" to "オーエス",
+        "DirectML" to "ダイレクトエムエル",
+        "CUDA" to "クーダ",
+        "XNNPACK" to "エックスエヌエヌパック",
+        "NNAPI" to "エヌエヌエーピーアイ",
+        "SIMD" to "シムド",
+        "BF16" to "ビーエフ16",
+        "IPA" to "アイピーエー",
+        "iOS" to "アイオーエス",
+        "AMD" to "エーエムディー",
+        "RTF" to "アールティーエフ",
+        "TTFA" to "ティーティーエフエー",
+        "CER" to "シーイーアール",
     )
 
     private val defaultGlossaryPatterns: List<Pair<Regex, String>> = compileGlossary(defaultGlossary)
