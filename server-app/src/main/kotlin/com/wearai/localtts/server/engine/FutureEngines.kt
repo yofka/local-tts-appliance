@@ -87,6 +87,7 @@ class EngineRegistry(
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
         irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
         llamaCppBackendFactory: (() -> LlamaCppTtsRuntimeBackend)? = null,
+        qwen3ReadingConverterFactory: (() -> JapaneseKanaReadingConverter)? = null,
     ) : this(
         buildMap {
             put("mock-pcm") { MockPcmTtsEngine() }
@@ -110,7 +111,9 @@ class EngineRegistry(
             if (chibiBackendFactory != null) {
                 put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
             }
-            put("qwen3-tts-mnn") { Qwen3TtsMnnEngine() }
+            put("qwen3-tts-mnn") {
+                Qwen3TtsMnnEngine(readingConverter = qwen3ReadingConverterFactory?.invoke())
+            }
             put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
             put("cosyvoice3-mnn") { CosyVoice3MnnEngine() }
         },

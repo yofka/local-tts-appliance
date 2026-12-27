@@ -16,6 +16,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.sin
@@ -27,6 +29,7 @@ class PhononTtsEngineTest {
 
     private class FakePhononBackend(
         private val frameCount: Int = 5,
+        private val onAfterFrameEmitted: ((Int) -> Unit)? = null,
     ) : PhononRuntimeBackend {
         override var activeMode: PhononExecutionMode = PhononExecutionMode.CPU_Q8
         override val sampleRate: Int = 24_000
@@ -35,6 +38,7 @@ class PhononTtsEngineTest {
         var lastRequestedBackend: EngineBackend? = null
         var lastConfiguredThreads: Int = -1
         var lastConfiguredTemperature: Float = -1f
+        @Volatile
         var framesEmitted: Int = 0
         var closed: Boolean = false
 
@@ -69,6 +73,7 @@ class PhononTtsEngineTest {
                 framesEmitted++
                 val cont = onFloatChunk(frame)
                 if (!cont) break
+                onAfterFrameEmitted?.invoke(framesEmitted)
             }
         }
 
@@ -123,7 +128,18 @@ class PhononTtsEngineTest {
     @Test
     fun stopsNativeStreamingImmediatelyOnBargeInCancel() = runTest {
         val modelDir = createDummyPhononModelDir()
-        val backend = FakePhononBackend(frameCount = 10)
+        val secondFrameCancelled = CountDownLatch(1)
+        val backend = FakePhononBackend(
+            frameCount = 10,
+            onAfterFrameEmitted = { emitted ->
+                if (emitted == 2) {
+                    assertTrue(
+                        "Collector should cancel after receiving the second frame",
+                        secondFrameCancelled.await(5, TimeUnit.SECONDS),
+                    )
+                }
+            },
+        )
         val engine = PhononTtsEngine(backend = backend)
 
         engine.initialize(modelDir, EngineRuntimeConfig(preferredBackend = EngineBackend.CPU))
@@ -134,10 +150,16 @@ class PhononTtsEngineTest {
             cancelFlag = cancelFlag,
         ).collect {
             received++
-            if (received == 2) cancelFlag.set(true)
+            if (received == 2) {
+                cancelFlag.set(true)
+                secondFrameCancelled.countDown()
+            }
         }
 
-        assertTrue("Should stop early on cancel", backend.framesEmitted < 10)
+        assertTrue(
+            "Should stop early on cancel (emitted=${backend.framesEmitted})",
+            backend.framesEmitted < 10,
+        )
         engine.release()
     }
 

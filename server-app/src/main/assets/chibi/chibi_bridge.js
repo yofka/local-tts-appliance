@@ -261,6 +261,7 @@
   let yomiReader = null;
   let mecariWasm = null;
   let mecariEngine = null;
+  let mecariAnalyzeFn = null;
   let activeReader = null;
 
   function placeBytes(mod, bytes) {
@@ -487,6 +488,7 @@
       }
     }
 
+    mecariAnalyzeFn = analyze;
     activeReaderMode = 'mecari';
     activeReader = {
       readLayer1(sentence) {
@@ -601,6 +603,46 @@
     });
   };
 
+  globalThis.__chibiReadTokens = function (sentence) {
+    if (!activeReader) {
+      throw new Error('Chibi reader runtime is not initialized');
+    }
+    const normalized = String(sentence ?? '').normalize('NFKC').trim();
+    if (!normalized) {
+      return JSON.stringify({ mode: activeReaderMode, tokens: [], reading: '', readerMs: 0 });
+    }
+    const t0 = performance.now();
+    if (activeReaderMode === 'mecari' && typeof mecariAnalyzeFn === 'function') {
+      const analyzed = mecariAnalyzeFn(normalized);
+      const outTokens = analyzed.map((t) => {
+        let kana = '';
+        let pause = false;
+        for (const p of t.parts) {
+          if (p.pause) pause = true;
+          if (p.moras && p.moras.length > 0) {
+            kana += p.moras.join('');
+          }
+        }
+        return { surface: t.surface, kana, pause };
+      });
+      const t1 = performance.now();
+      return JSON.stringify({
+        mode: 'mecari',
+        tokens: outTokens,
+        reading: '',
+        readerMs: Number((t1 - t0).toFixed(2)),
+      });
+    }
+    const layer = activeReader.readLayer1(normalized);
+    const t1 = performance.now();
+    return JSON.stringify({
+      mode: activeReaderMode || 'chibi-yomi',
+      tokens: [],
+      reading: layer && layer.reading ? layer.reading : '',
+      readerMs: Number((t1 - t0).toFixed(2)),
+    });
+  };
+
   globalThis.__chibiRelease = function () {
     if (ttsSynthesizer) {
       try { ttsSynthesizer.free(); } catch (_) {}
@@ -614,6 +656,7 @@
       try { mecariEngine.delete(); } catch (_) {}
       mecariEngine = null;
     }
+    mecariAnalyzeFn = null;
     activeReader = null;
     activeReaderMode = '';
     return 'ok';
