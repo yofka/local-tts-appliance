@@ -172,7 +172,7 @@ class Qwen3JaReadingPreprocessorTest {
         assertFalse(res.converted)
         assertEquals("大人気ない二人が、大人気の菓子を奪い合う。", res.text)
 
-        val tmpDir = createTempDir(prefix = "longtail_cfg_test")
+        val tmpDir = kotlin.io.path.createTempDirectory("longtail_cfg_test").toFile()
         try {
             File(tmpDir, "llm_config.json").writeText(
                 """{"model_type":"qwen3_tts","tts_model_type":"custom_voice","codec_default_speaker_id":3000}""",

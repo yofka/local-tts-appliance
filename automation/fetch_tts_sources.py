@@ -338,9 +338,6 @@ def collect_sources(
         item["is_new"] = item_id not in seen_ids
         deduped.append(item)
 
-    deduped.sort(key=lambda it: (not it["is_new"], str(it.get("published_at", ""))), reverse=False)
-    # Put is_new=True first, newest published_at first within each group.
-    deduped.sort(key=lambda it: (0 if it["is_new"] else 1, ""), reverse=False)
     new_items = sorted(
         [it for it in deduped if it["is_new"]],
         key=lambda it: str(it.get("published_at", "")),

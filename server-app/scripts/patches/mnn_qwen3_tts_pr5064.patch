@@ -80,7 +80,7 @@ index bf62e76..b8a46c1 100644
  
      std::string audio_code_predictor_model() const {
 diff --git a/transformers/llm/engine/src/omni.cpp b/transformers/llm/engine/src/omni.cpp
-index dad4c5d..9849fd1 100644
+index dad4c5d..c8c21ef 100644
 --- a/transformers/llm/engine/src/omni.cpp
 +++ b/transformers/llm/engine/src/omni.cpp
 @@ -3407,7 +3407,7 @@ bool Omni::generateTTS(const std::string& text, const std::string& language, int
@@ -191,7 +191,7 @@ index dad4c5d..9849fd1 100644
 +bool Talker::generateQwen3TTS(const std::string& prompt, const std::string& language, int maxFrames,
 +                              const std::string& refAudio) {
 +    if (mConfig && !mConfig->base_dir_.empty()) {
-+        std::ofstream clr(mConfig->base_dir_ + "qwen3_last_error.txt", std::ios::out | std::ios::trunc);
++        std::remove((mConfig->base_dir_ + "qwen3_last_error.txt").c_str());
 +    }
 +    if (mContext->status == LlmStatus::INTERNAL_ERROR || mContext->status == LlmStatus::USER_CANCEL) {
 +        mContext->status = LlmStatus::RUNNING;

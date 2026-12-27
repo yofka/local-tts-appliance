@@ -1565,6 +1565,23 @@ internal fun engineBackendGuide(engineId: String): BackendGuideInfo = when (engi
         recommendedLabel = "CPUのみ（V8 WebAssembly SIMD）",
         body = "chibi-tts は Android JavaScriptEngine（V8 Wasm SIMD / Relaxed SIMD）上の CPU で動作します。NPU/GPU 設定は使用されません。",
     )
+    Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> BackendGuideInfo(
+        title = "LongTail-TTS 1.7B (MNN) の演算バックエンド",
+        recommendedLabel = "CPU 4T 推奨（INT4 ~0.85x / INT8 ~1.74x）",
+        body = buildString {
+            appendLine("【対応状況】")
+            appendLine("• CPU: 対応（推奨）— 4スレッド動作が最も安定します。INT4 は高速・省メモリ（PSS 約1.8GB）、INT8 は難読語・複合語のポーズ安定性重視（PSS 約2.6GB）。")
+            appendLine("• GPU (OpenCL): 選択可能ですが、自己回帰デコードは CPU 4T の方が安定・低遅延です。NPU 選択時は CPU へフォールバックします。")
+            appendLine()
+            append("【読み前処理とライセンス】")
+            append("漢字の原文から難読語・同形異音語を直接読むモデルのため、かな変換前処理は OFF 推奨です。モデル重み・組み込み話者 ref_audio は Sakana AI 非商用ライセンス（longtail-tts-nc）が適用されます。")
+        },
+    )
+    Qwen3TtsMnnEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Qwen3-TTS (MNN) の演算バックエンド",
+        recommendedLabel = "CPU 4T 推奨（OpenCL 選択可）",
+        body = "MNN Android ビルドは CPU（ARMv8.2）と OpenCL に対応しています（NPU 選択時は CPU へフォールバック）。Talker の数値安定性のため内部で FP32 精度・use_mmap=false で動作します。",
+    )
     GoogleTtsSeedVcEngine.ENGINE_ID -> BackendGuideInfo(
         title = "Google音声 + Seed-VC の演算バックエンド",
         recommendedLabel = "NPU優先 (QNN HTP) または CPU",

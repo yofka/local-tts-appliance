@@ -120,7 +120,7 @@ class Qwen3TtsMnnEngine(
     private var jaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO
 
     @Volatile
-    private var gpuCacheDirPath: String = ""
+    private var errorLogDirPath: String = ""
 
     @Volatile
     private var baseDiagnostics: String = ""
@@ -152,7 +152,7 @@ class Qwen3TtsMnnEngine(
             EngineBackend.CPU -> "cpu"
         }
         val cacheDir = config.gpuCacheDir?.apply { mkdirs() }?.absolutePath.orEmpty()
-        gpuCacheDirPath = resolvedDir.absolutePath
+        errorLogDirPath = resolvedDir.absolutePath
 
         val handle = Qwen3MnnNativeBridge.nativeInit(
             modelDir = resolvedDir.absolutePath,
@@ -291,7 +291,7 @@ class Qwen3TtsMnnEngine(
                 },
             )
             if (status != 0 && !cancelFlag.get()) {
-                val detail = gpuCacheDirPath
+                val detail = errorLogDirPath
                     .takeIf { it.isNotEmpty() }
                     ?.let { File(it, "qwen3_last_error.txt") }
                     ?.takeIf { it.isFile }
