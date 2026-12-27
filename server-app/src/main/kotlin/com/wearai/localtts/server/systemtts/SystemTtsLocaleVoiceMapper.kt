@@ -12,6 +12,7 @@ import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.EngineVoiceOption
 import java.io.File
@@ -138,6 +139,7 @@ object SystemTtsLocaleVoiceMapper {
         IrodoriCpuNativeEngine.ENGINE_ID,
         RemoteIrodoriServerEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
+        SerifuTtsEngine.ENGINE_ID,
         -> setOf("ja")
         PhononTtsEngine.ENGINE_ID -> setOf("ja", "en")
         NeuTtsMiniEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es", "pt", "it")
@@ -237,6 +239,7 @@ object SystemTtsLocaleVoiceMapper {
             RemoteIrodoriServerEngine.ENGINE_ID,
             -> EngineVoiceCatalog.IRODORI_CAPTION_VOICES
             ChibiTtsEngine.ENGINE_ID -> EngineVoiceCatalog.CHIBI_VOICES
+            SerifuTtsEngine.ENGINE_ID -> EngineVoiceCatalog.SERIFU_VOICES
             NeuTtsMiniEngine.ENGINE_ID -> EngineVoiceCatalog.buildNeuTtsVoices(modelDir)
             PokkaTtsEngine.ENGINE_ID -> EngineVoiceCatalog.buildPokkaVoices(modelDir) +
                 EngineVoiceCatalog.scanReferenceWavVoices(voiceDirs)
@@ -291,6 +294,7 @@ object SystemTtsLocaleVoiceMapper {
             PokkaTtsEngine.ENGINE_ID,
             Lfm3AudioGgufEngine.ENGINE_ID,
             ChibiTtsEngine.ENGINE_ID,
+            SerifuTtsEngine.ENGINE_ID,
             GoogleTtsSeedVcEngine.ENGINE_ID,
             "qwen3-tts-mnn",
             Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
@@ -299,6 +303,7 @@ object SystemTtsLocaleVoiceMapper {
         }
         val latency = when (engineId) {
             ChibiTtsEngine.ENGINE_ID,
+            SerifuTtsEngine.ENGINE_ID,
             NeuTtsMiniEngine.ENGINE_ID,
             PokkaTtsEngine.ENGINE_ID,
             PhononTtsEngine.ENGINE_ID,

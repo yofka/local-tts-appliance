@@ -108,6 +108,11 @@ data class EngineRuntimeConfig(
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
     val chibiSpeed: Float = 1.0f,
+    // Serifu TTS (erlidev/serifu-tts: ONNX CPU 24kHz, pitch-accent controllable) specific
+    val serifuSpeed: Float = SerifuTtsEngine.DEFAULT_SPEED,
+    val serifuSteps: Int = SerifuTtsEngine.DEFAULT_STEPS,
+    val serifuSeed: Long = SerifuTtsEngine.DEFAULT_SEED,
+    val serifuJaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
     // Qwen3-TTS MNN specific (4 = int4/, 8 = int8/)
     val qwen3QuantBits: Int = 4,
     val qwen3JaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
@@ -197,6 +202,11 @@ data class EngineLaunchParams(
     val chibiReaderMode: ChibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
     val chibiUseInt8: Boolean = false,
     val chibiSpeed: Float = 1.0f,
+    // Serifu TTS (erlidev/serifu-tts: ONNX CPU 24kHz, pitch-accent controllable)
+    val serifuSpeed: Float = SerifuTtsEngine.DEFAULT_SPEED,
+    val serifuSteps: Int = SerifuTtsEngine.DEFAULT_STEPS,
+    val serifuSeed: Long = SerifuTtsEngine.DEFAULT_SEED,
+    val serifuJaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
     // Qwen3 / Autoregressive LLM-TTS sampling
     val qwen3QuantBits: Int = 4,
     val qwen3JaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
@@ -286,6 +296,10 @@ data class EngineLaunchParams(
         chibiReaderMode = chibiReaderMode,
         chibiUseInt8 = chibiUseInt8,
         chibiSpeed = chibiSpeed.coerceIn(0.5f, 1.8f),
+        serifuSpeed = serifuSpeed.coerceIn(0.5f, 1.8f),
+        serifuSteps = serifuSteps.coerceIn(1, 16),
+        serifuSeed = serifuSeed.coerceAtLeast(0L),
+        serifuJaReadingMode = serifuJaReadingMode,
         qwen3QuantBits = if (qwen3QuantBits == 8) 8 else 4,
         qwen3JaReadingMode = qwen3JaReadingMode,
         lfm3Language = lfm3Language.ifBlank { "ja" },
@@ -392,6 +406,15 @@ data class EngineLaunchParams(
                     append("/").append("%.1fx".format(chibiSpeed))
                 }
             }
+            SerifuTtsEngine.ENGINE_ID -> {
+                append("/").append(serifuJaReadingMode.tag)
+                append("/s").append(serifuSteps)
+                if (kotlin.math.abs(serifuSpeed - 1.0f) >= 0.05f) {
+                    append("/").append("%.1fx".format(serifuSpeed))
+                }
+                append("/T").append(cpuThreads)
+                if (serifuSeed > 0L) append("/seed").append(serifuSeed)
+            }
             Qwen3TtsMnnEngine.ENGINE_ID, Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> {
                 append("/q").append(if (qwen3QuantBits == 8) 8 else 4)
                 append("/").append(qwen3JaReadingMode.tag)
@@ -479,6 +502,17 @@ data class EngineLaunchParams(
                 chibiReaderMode = ChibiReaderMode.CHIBI_YOMI,
                 chibiUseInt8 = false,
                 chibiSpeed = 1.0f,
+            )
+            SerifuTtsEngine.ENGINE_ID -> EngineLaunchParams(
+                engineId = SerifuTtsEngine.ENGINE_ID,
+                backend = EngineBackend.CPU,
+                cpuThreads = 4,
+                enableJapaneseNormalization = true,
+                serifuSpeed = SerifuTtsEngine.DEFAULT_SPEED,
+                serifuSteps = SerifuTtsEngine.DEFAULT_STEPS,
+                serifuSeed = SerifuTtsEngine.DEFAULT_SEED,
+                serifuJaReadingMode = Qwen3JaReadingMode.AUTO,
+                selectedVoiceId = SerifuTtsEngine.DEFAULT_VOICE_ID,
             )
             Qwen3TtsMnnEngine.ENGINE_ID -> EngineLaunchParams(
                 engineId = Qwen3TtsMnnEngine.ENGINE_ID,

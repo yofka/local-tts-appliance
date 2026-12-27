@@ -86,6 +86,7 @@ import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ResourceFormatters
 import com.wearai.localtts.server.service.ResourceMonitorUiState
@@ -931,6 +932,7 @@ private fun DashboardGeneratorPane(
                                         id == PokkaTtsEngine.ENGINE_ID ||
                                         id == Lfm3AudioGgufEngine.ENGINE_ID ||
                                         id == ChibiTtsEngine.ENGINE_ID ||
+                                        id == SerifuTtsEngine.ENGINE_ID ||
                                         id == Qwen3TtsMnnEngine.ENGINE_ID ||
                                         id == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID)
                                 ) {
@@ -1565,6 +1567,22 @@ internal fun engineBackendGuide(engineId: String): BackendGuideInfo = when (engi
         recommendedLabel = "CPUのみ（V8 WebAssembly SIMD）",
         body = "chibi-tts は Android JavaScriptEngine（V8 Wasm SIMD / Relaxed SIMD）上の CPU で動作します。NPU/GPU 設定は使用されません。",
     )
+    SerifuTtsEngine.ENGINE_ID -> BackendGuideInfo(
+        title = "Serifu TTS の演算バックエンドとライセンス",
+        recommendedLabel = "CPUのみ（ONNX Runtime 4T 推奨）",
+        body = buildString {
+            appendLine("【対応状況】")
+            appendLine("• CPU: 対応（公式設計）— Irodori-TTS v5-Small 蒸留の 30M 日本語専用モデル（text.onnx + 4ステップ step.onnx + Aratako Fast Decoder 24kHz）。CPU 4T で超高速動作。")
+            appendLine("• NPU / GPU: 非対応（NPU/GPU を選択しても ONNX Runtime CPU で動作します）。")
+            appendLine()
+            appendLine("【日本語 G2P とアクセント指定】")
+            appendLine("• Python 版の haqumei==0.12.4 の代わりに、Android では chibi-tts の Google Mecari / chibi-yomi（未配置時は同梱 JMdict reading.json）で文の読みとアクセントを自動推定します。")
+            appendLine("• 明示アクセント指定: [橋|はし|2|が] / [箸|はし|1|が] / [端|はし|0|が] や、はし'が、serifu: h a sh i ] g a . で単語の起伏を厳密制御できます（声クローン・感情制御なし・日本語専用）。")
+            appendLine()
+            append("【ライセンス】")
+            append(SerifuTtsEngine.LICENSE_CREDIT)
+        },
+    )
     Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> BackendGuideInfo(
         title = "LongTail-TTS 1.7B (MNN) の演算バックエンド",
         recommendedLabel = "CPU 4T 推奨（INT4 ~0.85x / INT8 ~1.74x）",
@@ -1610,6 +1628,7 @@ private fun engineDisplayName(engineId: String): String = when (engineId) {
     "pokka-tts" -> "Pokka Mini / 1.0 (Apache-2.0・15/25言語)"
     "lfm3-audio-gguf" -> "LFM3-Audio-2B (llama.cpp・18言語)"
     "chibi-tts" -> "chibi-tts (yomi / Mecari)"
+    "serifu-tts" -> "Serifu TTS (日本語・アクセント制御・6声)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"
     "longtail-tts-mnn" -> "LongTail-TTS 1.7B (難読語特化・非商用)"
     "zonos3-mini-ggml" -> "Zonos3-Mini"

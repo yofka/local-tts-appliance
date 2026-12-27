@@ -10,6 +10,7 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,6 +27,7 @@ enum class VoiceSourceKind {
     REFERENCE_WAV,
     QWEN3_SPEAKER,
     CHIBI_SPEAKER,
+    SERIFU_VOICE,
     NEUTTS_VOICE,
     POKKA_VOICE,
     LFM3_VOICE,
@@ -230,6 +232,75 @@ object EngineVoiceCatalog {
             gender = "female",
             description = "chibi-tts 標準の女性ボイス (24 kHz)",
             kind = VoiceSourceKind.CHIBI_SPEAKER,
+            isInstalled = true,
+            isOffline = true,
+        ),
+    )
+
+    val SERIFU_VOICES: List<EngineVoiceOption> = listOf(
+        EngineVoiceOption(
+            id = "Shiori",
+            displayName = "栞 Shiori (柔らかい女性・既定)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "female",
+            description = "soft woman / 既定ボイス (Serifu TTS 24 kHz)",
+            kind = VoiceSourceKind.SERIFU_VOICE,
+            isInstalled = true,
+            isOffline = true,
+        ),
+        EngineVoiceOption(
+            id = "Nagi",
+            displayName = "凪 Nagi (若い男性)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "male",
+            description = "young man (Serifu TTS 24 kHz)",
+            kind = VoiceSourceKind.SERIFU_VOICE,
+            isInstalled = true,
+            isOffline = true,
+        ),
+        EngineVoiceOption(
+            id = "Koharu",
+            displayName = "小春 Koharu (若い女性)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "female",
+            description = "young woman (Serifu TTS 24 kHz)",
+            kind = VoiceSourceKind.SERIFU_VOICE,
+            isInstalled = true,
+            isOffline = true,
+        ),
+        EngineVoiceOption(
+            id = "Rin",
+            displayName = "凛 Rin (芯のある女性)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "female",
+            description = "strong woman (Serifu TTS 24 kHz)",
+            kind = VoiceSourceKind.SERIFU_VOICE,
+            isInstalled = true,
+            isOffline = true,
+        ),
+        EngineVoiceOption(
+            id = "Toya",
+            displayName = "冬弥 Toya (クールな男性)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "male",
+            description = "cool man (Serifu TTS 24 kHz)",
+            kind = VoiceSourceKind.SERIFU_VOICE,
+            isInstalled = true,
+            isOffline = true,
+        ),
+        EngineVoiceOption(
+            id = "Gen",
+            displayName = "玄 Gen (低音の男性)",
+            language = "ja",
+            locale = "ja-JP",
+            gender = "male",
+            description = "deep man (Serifu TTS 24 kHz)",
+            kind = VoiceSourceKind.SERIFU_VOICE,
             isInstalled = true,
             isOffline = true,
         ),
@@ -706,6 +777,7 @@ object EngineVoiceCatalog {
         PokkaTtsEngine.ENGINE_ID -> PokkaTtsEngine.DEFAULT_VOICE_ID
         Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioGgufEngine.DEFAULT_VOICE_ID
         ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
+        SerifuTtsEngine.ENGINE_ID -> SerifuTtsEngine.DEFAULT_VOICE_ID
         Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER
         IrodoriTtsOnnxEngine.ENGINE_ID,
         IrodoriCpuNativeEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID
