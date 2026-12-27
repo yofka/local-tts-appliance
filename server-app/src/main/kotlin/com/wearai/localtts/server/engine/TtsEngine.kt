@@ -392,7 +392,7 @@ data class EngineLaunchParams(
                     append("/").append("%.1fx".format(chibiSpeed))
                 }
             }
-            "qwen3-tts-mnn" -> {
+            Qwen3TtsMnnEngine.ENGINE_ID, Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> {
                 append("/q").append(if (qwen3QuantBits == 8) 8 else 4)
                 append("/").append(qwen3JaReadingMode.tag)
                 append("/T").append("%.2f".format(sampling.temperature))
@@ -480,13 +480,16 @@ data class EngineLaunchParams(
                 chibiUseInt8 = false,
                 chibiSpeed = 1.0f,
             )
-            "qwen3-tts-mnn" -> EngineLaunchParams(
-                engineId = "qwen3-tts-mnn",
+            Qwen3TtsMnnEngine.ENGINE_ID -> EngineLaunchParams(
+                engineId = Qwen3TtsMnnEngine.ENGINE_ID,
                 backend = EngineBackend.CPU,
                 cpuThreads = 4,
                 useMmap = false,
                 qwen3QuantBits = 4,
                 qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
+            )
+            Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> LongTailBenchmarkPresets.INT4_RECOMMENDED.applyTo(
+                EngineLaunchParams(engineId = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID),
             )
             Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3BenchmarkPresets.F1_FASTEST_6T.applyTo(
                 EngineLaunchParams(
@@ -763,6 +766,88 @@ object IrodoriCpuBenchmarkPresets {
 
     fun findMatching(params: EngineLaunchParams): IrodoriCpuBenchmarkPreset? =
         TOP_3.firstOrNull { it.matches(params) }
+}
+
+data class LongTailBenchmarkPreset(
+    val id: String,
+    val shortTitle: String,
+    val specLine: String,
+    val metricsBadge: String,
+    val summary: String,
+    val backend: EngineBackend = EngineBackend.CPU,
+    val cpuThreads: Int = 4,
+    val qwen3QuantBits: Int,
+    val qwen3JaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.OFF,
+    val enableJapaneseNormalization: Boolean = false,
+    val sampling: SamplingConfig,
+) {
+    /**
+     * Applies this LongTail-TTS preset (quantization, threading, raw-kanji mode, sampling,
+     * and built-in CustomVoice speaker) while preserving multilingual routing settings.
+     */
+    fun applyTo(base: EngineLaunchParams): EngineLaunchParams = base.copy(
+        engineId = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
+        backend = backend,
+        cpuThreads = cpuThreads,
+        useMmap = false,
+        enableJapaneseNormalization = enableJapaneseNormalization,
+        qwen3QuantBits = qwen3QuantBits,
+        qwen3JaReadingMode = qwen3JaReadingMode,
+        sampling = sampling,
+        selectedVoiceId = Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER,
+    )
+
+    fun matches(params: EngineLaunchParams): Boolean =
+        params.engineId == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID &&
+            params.backend == backend &&
+            params.cpuThreads == cpuThreads &&
+            params.qwen3QuantBits == qwen3QuantBits &&
+            params.qwen3JaReadingMode == qwen3JaReadingMode &&
+            params.enableJapaneseNormalization == enableJapaneseNormalization &&
+            kotlin.math.abs(params.sampling.temperature - sampling.temperature) < 0.01f &&
+            params.sampling.topK == sampling.topK &&
+            kotlin.math.abs(params.sampling.topP - sampling.topP) < 0.01f &&
+            kotlin.math.abs(params.sampling.repetitionPenalty - sampling.repetitionPenalty) < 0.01f
+}
+
+object LongTailBenchmarkPresets {
+    val INT4_RECOMMENDED = LongTailBenchmarkPreset(
+        id = "longtail_int4_recommended",
+        shortTitle = "INT4 推奨（高速・省メモリ）",
+        specLine = "4bit/CPU 4T/原文/T0.65",
+        metricsBadge = "RTF ~0.85・1.8GB",
+        summary = "短〜中文 RTF 0.80〜0.87 / PSS 約1.8GB。難読語のサンプリング揺らぎを抑えるため Temperature 0.65・原文漢字そのまま（かな変換 OFF）を適用。",
+        qwen3QuantBits = 4,
+        sampling = SamplingConfig(
+            temperature = 0.65f,
+            topK = 50,
+            topP = 1.0f,
+            repetitionPenalty = 1.05f,
+        ),
+    )
+
+    val INT8_RECOMMENDED = LongTailBenchmarkPreset(
+        id = "longtail_int8_recommended",
+        shortTitle = "INT8 推奨（難読精度・安定）",
+        specLine = "8bit/CPU 4T/原文/T0.90",
+        metricsBadge = "RTF ~1.74・2.6GB",
+        summary = "難読語・複合語（「生粋」「砂むし風呂」等）の韻律とポーズ安定性を最優先した公式サンプリング設定（16/16 正答・PSS 約2.6GB）。",
+        qwen3QuantBits = 8,
+        sampling = SamplingConfig(
+            temperature = 0.9f,
+            topK = 50,
+            topP = 1.0f,
+            repetitionPenalty = 1.05f,
+        ),
+    )
+
+    val ALL: List<LongTailBenchmarkPreset> = listOf(
+        INT4_RECOMMENDED,
+        INT8_RECOMMENDED,
+    )
+
+    fun findMatching(params: EngineLaunchParams): LongTailBenchmarkPreset? =
+        ALL.firstOrNull { it.matches(params) }
 }
 
 enum class Lfm3PresetDivision(

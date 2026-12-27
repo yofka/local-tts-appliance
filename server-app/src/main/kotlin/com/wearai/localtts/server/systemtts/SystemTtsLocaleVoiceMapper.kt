@@ -10,6 +10,7 @@ import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.EngineVoiceOption
@@ -147,6 +148,7 @@ object SystemTtsLocaleVoiceMapper {
         )
         GoogleTtsSeedVcEngine.ENGINE_ID -> setOf("ja", "en", "zh", "ko", "fr", "de", "es")
         "qwen3-tts-mnn", "mock-pcm" -> setOf("ja", "en", "zh", "ko")
+        Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> setOf("ja")
         else -> setOf("ja")
     }
 
@@ -259,6 +261,7 @@ object SystemTtsLocaleVoiceMapper {
                 val refs = EngineVoiceCatalog.scanReferenceWavVoices(voiceDirs)
                 (builtins + refs).ifEmpty { EngineVoiceCatalog.MOCK_VOICES.take(1) }
             }
+            Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> EngineVoiceCatalog.LONGTAIL_VOICES
             "mock-pcm" -> EngineVoiceCatalog.MOCK_VOICES
             else -> listOf(
                 EngineVoiceOption(
@@ -290,6 +293,7 @@ object SystemTtsLocaleVoiceMapper {
             ChibiTtsEngine.ENGINE_ID,
             GoogleTtsSeedVcEngine.ENGINE_ID,
             "qwen3-tts-mnn",
+            Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
             -> Voice.QUALITY_HIGH
             else -> Voice.QUALITY_NORMAL
         }

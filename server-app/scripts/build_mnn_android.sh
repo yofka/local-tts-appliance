@@ -45,11 +45,19 @@ fi
 
 PR5064_PATCH="${ROOT_DIR}/server-app/scripts/patches/mnn_qwen3_tts_pr5064.patch"
 if [[ -f "${PR5064_PATCH}" && -f "${WORK_DIR}/transformers/llm/engine/src/omni.cpp" ]]; then
-  if ! grep -q "buildQwen3TTSCodecPrefix" "${WORK_DIR}/transformers/llm/engine/src/omni.cpp"; then
-    echo "=== Applying Qwen3-TTS PR #5064 patch (${PR5064_PATCH}) ==="
-    git -C "${WORK_DIR}" apply --whitespace=nowarn "${PR5064_PATCH}" || echo "[WARN] PR #5064 patch skipped (may already be upstream)"
+  if ! grep -q "codec_default_speaker_id" "${WORK_DIR}/transformers/llm/engine/src/omni.cpp"; then
+    echo "=== Applying Qwen3-TTS PR #5064 + 1.7B CustomVoice patch (${PR5064_PATCH}) ==="
+    git -C "${WORK_DIR}" apply --whitespace=nowarn "${PR5064_PATCH}" || echo "[WARN] PR #5064 / 1.7B CustomVoice patch skipped (may already be upstream)"
   else
-    echo "[mnn] Qwen3-TTS PR #5064 fix already present in ${WORK_DIR}"
+    echo "[mnn] Qwen3-TTS PR #5064 + 1.7B CustomVoice fix already present in ${WORK_DIR}"
+  fi
+fi
+
+EXPORT_1B7_PATCH="${ROOT_DIR}/server-app/scripts/patches/mnn_qwen3_tts_1b7_export.patch"
+if [[ -f "${EXPORT_1B7_PATCH}" && -f "${WORK_DIR}/transformers/llm/export/utils/talker.py" ]]; then
+  if ! grep -q "non_streaming_mode" "${WORK_DIR}/transformers/llm/export/utils/talker.py"; then
+    echo "=== Applying Qwen3-TTS 1.7B CustomVoice export patch (${EXPORT_1B7_PATCH}) ==="
+    git -C "${WORK_DIR}" apply --whitespace=nowarn "${EXPORT_1B7_PATCH}" || echo "[WARN] 1.7B CustomVoice export patch skipped"
   fi
 fi
 
@@ -67,6 +75,7 @@ cmake -S "${WORK_DIR}" -B "${BUILD_DIR}" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DMNN_BUILD_SHARED_LIBS=ON \
   -DMNN_BUILD_LLM=ON \
+  -DMNN_BUILD_LLM_OMNI=ON \
   -DMNN_BUILD_AUDIO=ON \
   -DMNN_LOW_MEMORY=ON \
   -DMNN_SUPPORT_TRANSFORMER_FUSE=ON \

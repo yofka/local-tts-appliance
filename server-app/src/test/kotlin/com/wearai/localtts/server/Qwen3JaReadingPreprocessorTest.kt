@@ -3,6 +3,7 @@ package com.wearai.localtts.server
 import com.wearai.localtts.server.engine.ChibiReaderMode
 import com.wearai.localtts.server.engine.ChibiTtsEngine
 import com.wearai.localtts.server.engine.EngineLaunchParams
+import com.wearai.localtts.server.engine.LongTailBenchmarkPresets
 import com.wearai.localtts.server.engine.JapaneseKanaReadingConverter
 import com.wearai.localtts.server.engine.JapaneseKanaReadingFormatter
 import com.wearai.localtts.server.engine.JapaneseReadingConversionResult
@@ -130,5 +131,55 @@ class Qwen3JaReadingPreprocessorTest {
         assertFalse(recommended.useMmap)
         assertEquals(Qwen3JaReadingMode.AUTO, recommended.qwen3JaReadingMode)
         assertTrue(recommended.compactTag().contains("jaAuto"))
+    }
+
+    @Test
+    fun longtailTtsEngine_defaultsToRawKanjiNoRefAudioAndDetectsCustomVoiceConfig() = runTest {
+        val recommended = EngineLaunchParams.recommendedForEngine(Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID)
+        assertEquals(Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID, recommended.engineId)
+        assertFalse(recommended.useMmap)
+        assertFalse(recommended.enableJapaneseNormalization)
+        assertEquals(4, recommended.qwen3QuantBits)
+        assertEquals(Qwen3JaReadingMode.OFF, recommended.qwen3JaReadingMode)
+        assertEquals(Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER, recommended.selectedVoiceId)
+        assertEquals(LongTailBenchmarkPresets.INT4_RECOMMENDED, LongTailBenchmarkPresets.findMatching(recommended))
+        assertTrue(recommended.compactTag().contains("raw"))
+
+        val int8Applied = LongTailBenchmarkPresets.INT8_RECOMMENDED.applyTo(
+            recommended.copy(multilingualRoutingEnabled = true),
+        )
+        assertEquals(8, int8Applied.qwen3QuantBits)
+        assertEquals(0.9f, int8Applied.sampling.temperature)
+        assertEquals(Qwen3JaReadingMode.OFF, int8Applied.qwen3JaReadingMode)
+        assertTrue(int8Applied.multilingualRoutingEnabled)
+        assertEquals(LongTailBenchmarkPresets.INT8_RECOMMENDED, LongTailBenchmarkPresets.findMatching(int8Applied))
+
+        val customized = int8Applied.copy(sampling = int8Applied.sampling.copy(temperature = 0.5f))
+        assertEquals(null, LongTailBenchmarkPresets.findMatching(customized))
+
+        val longtail = Qwen3TtsMnnEngine(
+            id = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
+            customVoiceOnly = true,
+            displayLabel = "LongTail-TTS 1.7B MNN",
+        )
+        assertFalse(longtail.capabilities.requiresReferenceAudio)
+        val res = longtail.prepareTextForSynthesis(
+            rawText = "大人気ない二人が、大人気の菓子を奪い合う。",
+            normalizedLang = "japanese",
+            jaNormalize = recommended.enableJapaneseNormalization,
+            readingMode = recommended.qwen3JaReadingMode,
+        )
+        assertFalse(res.converted)
+        assertEquals("大人気ない二人が、大人気の菓子を奪い合う。", res.text)
+
+        val tmpDir = kotlin.io.path.createTempDirectory("longtail_cfg_test").toFile()
+        try {
+            File(tmpDir, "llm_config.json").writeText(
+                """{"model_type":"qwen3_tts","tts_model_type":"custom_voice","codec_default_speaker_id":3000}""",
+            )
+            assertTrue(Qwen3TtsMnnEngine.isCustomVoiceModelDir(tmpDir))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

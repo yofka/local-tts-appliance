@@ -968,7 +968,7 @@ class ModelStorageManager(
                         ModelReadiness.INCOMPLETE to "chibi-tts-int4.gguf が見つかりません"
                 }
             }
-            "qwen3-tts-mnn" -> {
+            "qwen3-tts-mnn", "longtail-tts-mnn" -> {
                 val hasInt4 = names.any { (it.startsWith("int4/") || it.startsWith("q4/") || it.startsWith("4bit/")) && it.endsWith(".mnn") }
                 val hasInt8 = names.any { (it.startsWith("int8/") || it.startsWith("q8/") || it.startsWith("8bit/")) && it.endsWith(".mnn") }
                 val mnnCount = names.count { it.endsWith(".mnn") }
@@ -1077,6 +1077,13 @@ class ModelStorageManager(
                 displayName = "Qwen3-TTS (MNN)",
                 defaultSourceUrl = "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
                 sourceHint = "MNN 変換済みパックの HF リポジトリ ID または .zip URL を指定",
+                requiredExtensions = setOf(".mnn", ".json"),
+            ),
+            ModelCatalogSpec(
+                engineId = "longtail-tts-mnn",
+                displayName = "LongTail-TTS 1.7B (MNN・日本語難読語特化・非商用)",
+                defaultSourceUrl = "SakanaAI/longtail-tts",
+                sourceHint = "export_qwen3_tts_mnn.ps1 (-RemoteSubDir longtail-tts-mnn) で MNN 変換して配置（longtail-tts-nc 非商用ライセンス）",
                 requiredExtensions = setOf(".mnn", ".json"),
             ),
             ModelCatalogSpec(

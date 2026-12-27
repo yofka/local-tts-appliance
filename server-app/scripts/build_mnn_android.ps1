@@ -77,14 +77,25 @@ if (-not (Test-Path (Join-Path $WorkDir ".git"))) {
 $Pr5064Patch = Join-Path $PSScriptRoot "patches\mnn_qwen3_tts_pr5064.patch"
 if (Test-Path $Pr5064Patch) {
     $omniCpp = Join-Path $WorkDir "transformers\llm\engine\src\omni.cpp"
-    if ((Test-Path $omniCpp) -and -not (Select-String -Path $omniCpp -Pattern "buildQwen3TTSCodecPrefix" -Quiet)) {
-        Write-Host "=== Applying Qwen3-TTS PR #5064 patch ($Pr5064Patch) ==="
+    if ((Test-Path $omniCpp) -and -not (Select-String -Path $omniCpp -Pattern "codec_default_speaker_id" -Quiet)) {
+        Write-Host "=== Applying Qwen3-TTS PR #5064 + 1.7B CustomVoice patch ($Pr5064Patch) ==="
         git -C $WorkDir apply --whitespace=nowarn $Pr5064Patch
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "PR #5064 patch did not apply cleanly (upstream may have merged it already); continuing."
+            Write-Warning "PR #5064 / 1.7B CustomVoice patch did not apply cleanly; continuing."
         }
     } else {
-        Write-Host "[mnn] Qwen3-TTS PR #5064 fix already present in $WorkDir"
+        Write-Host "[mnn] Qwen3-TTS PR #5064 + 1.7B CustomVoice fix already present in $WorkDir"
+    }
+}
+$Export1b7Patch = Join-Path $PSScriptRoot "patches\mnn_qwen3_tts_1b7_export.patch"
+if (Test-Path $Export1b7Patch) {
+    $talkerPy = Join-Path $WorkDir "transformers\llm\export\utils\talker.py"
+    if ((Test-Path $talkerPy) -and -not (Select-String -Path $talkerPy -Pattern "non_streaming_mode" -Quiet)) {
+        Write-Host "=== Applying Qwen3-TTS 1.7B CustomVoice export patch ($Export1b7Patch) ==="
+        git -C $WorkDir apply --whitespace=nowarn $Export1b7Patch
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "1.7B CustomVoice export patch did not apply cleanly; continuing."
+        }
     }
 }
 

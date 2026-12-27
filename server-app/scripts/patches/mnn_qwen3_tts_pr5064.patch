@@ -1,8 +1,39 @@
 diff --git a/transformers/llm/engine/src/llmconfig.hpp b/transformers/llm/engine/src/llmconfig.hpp
-index bf62e76..1f4a371 100644
+index bf62e76..b8a46c1 100644
 --- a/transformers/llm/engine/src/llmconfig.hpp
 +++ b/transformers/llm/engine/src/llmconfig.hpp
-@@ -389,6 +389,45 @@ public:
+@@ -383,12 +383,76 @@ public:
+ 
+     int talker_text_hidden_size() const { return config_.value("talker_text_hidden_size", 2048); }
+ 
++    int talker_hidden_size() const {
++        if (config_.contains("talker_hidden_size")) {
++            return config_.at("talker_hidden_size").get<int>();
++        }
++        return config_.value("hidden_size", 1024);
++    }
++
++    std::string tts_model_type() const { return config_.value("tts_model_type", "base"); }
++
++    int codec_default_speaker_id() const { return config_.value("codec_default_speaker_id", -1); }
++
++    int codec_speaker_id(const std::string& speaker) const {
++        if (config_.contains("spk_id")) {
++            const auto& ids = config_.at("spk_id");
++            if (ids.is_object() && ids.contains(speaker)) {
++                return ids.at(speaker).get<int>();
++            }
++        }
++        return -1;
++    }
++
++    bool has_speaker_encoder() const {
++        return !config_.value("speaker_encoder_model", std::string("speaker_encoder.mnn")).empty();
++    }
++
+     int tts_bos_token_id() const { return config_.value("tts_bos_token_id", 151672); }
+ 
+     int tts_eos_token_id() const { return config_.value("tts_eos_token_id", 151673); }
  
      int tts_pad_token_id() const { return config_.value("tts_pad_token_id", 151671); }
  
@@ -49,7 +80,7 @@ index bf62e76..1f4a371 100644
  
      std::string audio_code_predictor_model() const {
 diff --git a/transformers/llm/engine/src/omni.cpp b/transformers/llm/engine/src/omni.cpp
-index dad4c5d..84a7dbe 100644
+index dad4c5d..c8c21ef 100644
 --- a/transformers/llm/engine/src/omni.cpp
 +++ b/transformers/llm/engine/src/omni.cpp
 @@ -3407,7 +3407,7 @@ bool Omni::generateTTS(const std::string& text, const std::string& language, int
@@ -61,7 +92,43 @@ index dad4c5d..84a7dbe 100644
      const auto* talkerContext = mTalker->getContext();
      if (talkerContext) {
          mContext->prompt_len = talkerContext->prompt_len;
-@@ -3584,7 +3584,11 @@ bool Talker::load() {
+@@ -3490,7 +3490,7 @@ bool Talker::load() {
+         Module::Config module_config;
+         module_config.shapeMutable = true;
+         module_config.rearrange = true;
+-        constexpr int hiddenSize = 1024;
++        const int hiddenSize = mConfig->talker_hidden_size();
+ 
+         mModule.reset(mConfig->loadModule({"inputs_embeds", "attention_mask", "position_ids"},
+                                           {"logits", "hidden_states"}, mConfig->talker_model(), mRuntimeManager,
+@@ -3560,16 +3560,20 @@ bool Talker::load() {
+                                                       mConfig->speech_decoder_weight()),
+                                   Module::destroy);
+ 
+-        mQwen3SpeakerEncoder.reset(mConfig->loadModule({"mels"}, {"speaker_embedding"},
+-                                                       mConfig->speaker_encoder_model(), mQwen3RuntimeManager,
+-                                                       &module_config, mConfig->speaker_encoder_weight()),
+-                                   Module::destroy);
++        if (mConfig->has_speaker_encoder()) {
++            mQwen3SpeakerEncoder.reset(mConfig->loadModule({"mels"}, {"speaker_embedding"},
++                                                           mConfig->speaker_encoder_model(), mQwen3RuntimeManager,
++                                                           &module_config, mConfig->speaker_encoder_weight()),
++                                       Module::destroy);
++        } else {
++            mQwen3SpeakerEncoder.reset();
++        }
+ 
+         if (!mModule || !mQwen3PromptEmbedder || !mQwen3AudioCodePredictor || !mQwen3CodecEmbedder || !mQwen3SpeechDecoder ||
+-            !mQwen3SpeakerEncoder) {
++            (mConfig->has_speaker_encoder() && !mQwen3SpeakerEncoder)) {
+             return false;
+         }
+-        mDiskEmbedding.reset(new DiskEmbedding(mConfig, mConfig->talker_embedding_file()));
++        mDiskEmbedding.reset(new DiskEmbedding(mConfig, mConfig->talker_embedding_file(), hiddenSize));
+         if (!mDiskEmbedding->valid()) {
+             return false;
+         }
+@@ -3584,7 +3588,11 @@ bool Talker::load() {
              return false;
          }
          mMaxNewTokens = mConfig->talker_max_new_tokens();
@@ -74,14 +141,15 @@ index dad4c5d..84a7dbe 100644
          mSampler.reset(Sampler::createSampler(mContext, mConfig));
          mContext->status = LlmStatus::RUNNING;
          return true;
-@@ -4083,7 +4087,35 @@ int Talker::sample(Express::VARP logits, int offset, int size) {
+@@ -4083,21 +4091,70 @@ int Talker::sample(Express::VARP logits, int offset, int size) {
      return token;
  }
  
 -bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const std::string& refAudio) {
-+// Builds the codec prefix the talker expects (MNN PR #5064).
++// Builds the codec prefix the talker expects (MNN PR #5064 + CustomVoice spk_id support).
 +static std::vector<int> buildQwen3TTSCodecPrefix(const std::shared_ptr<LlmConfig>& config,
-+                                                 const std::string& language) {
++                                                 const std::string& language,
++                                                 int speakerId = -1) {
 +    if (config == nullptr) {
 +        return {};
 +    }
@@ -101,17 +169,63 @@ index dad4c5d..84a7dbe 100644
 +    } else {
 +        ids = {nothinkId, thinkBosId, thinkEosId};
 +    }
++    if (speakerId >= 0) {
++        ids.push_back(speakerId);
++    }
 +    ids.push_back(padId);
 +    ids.push_back(bosId);
 +    return ids;
 +}
 +
++static void recordQwen3Error(const std::shared_ptr<LlmConfig>& config, const std::string& msg) {
++    MNN_ERROR("%s\n", msg.c_str());
++    if (!config) return;
++    std::string dir = config->base_dir_;
++    if (dir.empty()) dir = config->tmp_path() + "/";
++    std::ofstream out(dir + "qwen3_last_error.txt", std::ios::out | std::ios::app);
++    if (out.good()) {
++        out << msg << "\n";
++    }
++}
++
 +bool Talker::generateQwen3TTS(const std::string& prompt, const std::string& language, int maxFrames,
 +                              const std::string& refAudio) {
++    if (mConfig && !mConfig->base_dir_.empty()) {
++        std::remove((mConfig->base_dir_ + "qwen3_last_error.txt").c_str());
++    }
++    if (mContext->status == LlmStatus::INTERNAL_ERROR || mContext->status == LlmStatus::USER_CANCEL) {
++        mContext->status = LlmStatus::RUNNING;
++    }
      CHECK_LLM_RUNNING_RET(mContext, false);
      MNN::Express::ExecutorScope s(mExecutor);
      if (!isQwen3TTSTalker(mConfig)) {
-@@ -4118,13 +4150,32 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+-        MNN_ERROR("[Error]: generateQwen3TTS called on non-qwen3_tts talker\n");
++        recordQwen3Error(mConfig, "[Error]: generateQwen3TTS called on non-qwen3_tts talker");
+         return false;
+     }
+     if (!mWavformCallback) {
+-        MNN_ERROR("[Error]: Qwen3-TTS waveform callback is not set\n");
++        recordQwen3Error(mConfig, "[Error]: Qwen3-TTS waveform callback is not set");
+         return false;
+     }
+     if (maxFrames <= 0) {
+         maxFrames = mMaxNewTokens;
+     }
+-    constexpr int hiddenSize = 1024;
++    const int hiddenSize = mConfig->talker_hidden_size();
+     constexpr int codecEosToken = 2150;
+     const int codeGroups = mConfig->audio_code_predictor_groups();
+     const int audioCodePredictorSeq = codeGroups;
+@@ -4109,7 +4166,7 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+ 
+     auto inputIds = mThinker->Llm::tokenizer_encode(prompt);
+     if (inputIds.empty()) {
+-        MNN_ERROR("[Error]: empty qwen3_tts prompt ids\n");
++        recordQwen3Error(mConfig, "[Error]: empty qwen3_tts prompt ids");
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
+@@ -4118,21 +4175,56 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
      mContext->output_tokens.clear();
      mContext->gen_seq_len = 0;
  
@@ -119,7 +233,22 @@ index dad4c5d..84a7dbe 100644
 -        MNN_ERROR("[Error]: qwen3_tts prompt ids too short: %zu\n", inputIds.size());
 -        mContext->status = LlmStatus::INTERNAL_ERROR;
 -        return false;
-+    std::vector<int> codecPrefix = buildQwen3TTSCodecPrefix(mConfig, qwen3TTSNormalizeLanguage(language));
++    int customSpeakerId = -1;
++    std::string effectiveRefAudio = refAudio;
++    if (effectiveRefAudio.empty()) {
++        customSpeakerId = mConfig->codec_default_speaker_id();
++    } else {
++        const int namedId = mConfig->codec_speaker_id(effectiveRefAudio);
++        if (namedId >= 0) {
++            customSpeakerId = namedId;
++            effectiveRefAudio.clear();
++        } else if (!mConfig->has_speaker_encoder()) {
++            customSpeakerId = mConfig->codec_default_speaker_id();
++            effectiveRefAudio.clear();
++        }
++    }
++    std::vector<int> codecPrefix =
++        buildQwen3TTSCodecPrefix(mConfig, qwen3TTSNormalizeLanguage(language), customSpeakerId);
 +    std::vector<int> textIds;
 +    if (!codecPrefix.empty()) {
 +        const int imStart = mConfig->im_start_token_id();
@@ -131,7 +260,8 @@ index dad4c5d..84a7dbe 100644
 +            }
 +        }
 +        if (firstText >= inputIds.size()) {
-+            MNN_ERROR("[Error]: qwen3_tts text prompt not found after codec prefix\n");
++            recordQwen3Error(mConfig, "[Error]: qwen3_tts text prompt not found after codec prefix (imStart=" +
++                                          std::to_string(imStart) + ", inputIds=" + std::to_string(inputIds.size()) + ")");
 +            mContext->status = LlmStatus::INTERNAL_ERROR;
 +            return false;
 +        }
@@ -149,7 +279,157 @@ index dad4c5d..84a7dbe 100644
 -    std::vector<int> textIds(inputIds.begin() + 6, inputIds.end());
      std::vector<int> ttsIds{mConfig->tts_bos_token_id(), mConfig->tts_eos_token_id(), mConfig->tts_pad_token_id()};
      VARP speakerEmbedding = nullptr;
-     if (!refAudio.empty()) {
+-    if (!refAudio.empty()) {
++    if (!effectiveRefAudio.empty()) {
+ #ifdef LLM_SUPPORT_AUDIO
+-        speakerEmbedding = makeQwen3TTSSpeakerEmbedding(mQwen3SpeakerEncoder.get(), refAudio,
++        speakerEmbedding = makeQwen3TTSSpeakerEmbedding(mQwen3SpeakerEncoder.get(), effectiveRefAudio,
+                                                         mConfig->speaker_encoder_sample_rate(), hiddenSize);
+         if (speakerEmbedding.get() == nullptr) {
+-            MNN_ERROR("[Error]: failed to build Qwen3-TTS speaker embedding\n");
++            recordQwen3Error(mConfig, "[Error]: failed to build Qwen3-TTS speaker embedding for ref=" + effectiveRefAudio);
+             mContext->status = LlmStatus::INTERNAL_ERROR;
+             return false;
+         }
+@@ -4146,20 +4238,25 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+     auto textRawEmbeds = makeEmbeddingInput(mQwen3TextEmbedding.get(), textIds, mConfig->talker_text_hidden_size());
+     auto ttsRawEmbeds = makeEmbeddingInput(mQwen3TextEmbedding.get(), ttsIds, mConfig->talker_text_hidden_size());
+     if (codecEmbeds.get() == nullptr || textRawEmbeds.get() == nullptr || ttsRawEmbeds.get() == nullptr) {
+-        MNN_ERROR("[Error]: failed to build qwen3_tts prompt embeddings\n");
++        recordQwen3Error(mConfig, "[Error]: failed to build qwen3_tts prompt embeddings (codec=" +
++                                      std::to_string(codecEmbeds.get() != nullptr) + ", text=" +
++                                      std::to_string(textRawEmbeds.get() != nullptr) + ", tts=" +
++                                      std::to_string(ttsRawEmbeds.get() != nullptr) + ")");
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
+     auto promptOutputs = mQwen3PromptEmbedder->onForward({codecEmbeds, textRawEmbeds, ttsRawEmbeds});
+     if (promptOutputs.size() != 3) {
+-        MNN_ERROR("[Error]: qwen3_tts prompt embedder output size mismatch: %zu\n", promptOutputs.size());
++        recordQwen3Error(mConfig, "[Error]: qwen3_tts prompt embedder output size mismatch: " + std::to_string(promptOutputs.size()));
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
+     auto promptInfo = promptOutputs[0]->getInfo();
+     auto embeddings = readTensorVector<float>(promptOutputs[0]);
+     if (!promptInfo || promptInfo->dim.size() != 3 || embeddings.empty()) {
+-        MNN_ERROR("[Error]: invalid qwen3_tts prompt embeddings\n");
++        recordQwen3Error(mConfig, "[Error]: invalid qwen3_tts prompt embeddings (codecPrefix=" +
++                                      std::to_string(codecPrefix.size()) + ", textIds=" + std::to_string(textIds.size()) +
++                                      ", hiddenSize=" + std::to_string(hiddenSize) + ")");
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
+@@ -4197,7 +4294,7 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+     mContext->prefill_us += prefillTimer.durationInUs();
+     mMeta->sync();
+     if (talkerOutputs.size() != 2) {
+-        MNN_ERROR("[Error]: qwen3_tts talker prefill output size mismatch: %zu\n", talkerOutputs.size());
++        recordQwen3Error(mConfig, "[Error]: qwen3_tts talker prefill output size mismatch: " + std::to_string(talkerOutputs.size()));
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
+@@ -4231,7 +4328,7 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+             break;
+         }
+         if (firstCode < 0) {
+-            MNN_ERROR("[Error]: invalid qwen3_tts first code at frame %d\n", step);
++            recordQwen3Error(mConfig, "[Error]: invalid qwen3_tts first code at frame " + std::to_string(step));
+             mContext->status = LlmStatus::INTERNAL_ERROR;
+             return false;
+         }
+@@ -4241,8 +4338,9 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+         if (cpIncremental) {
+             auto talkerHidden = readTensorVector<float>(talkerOutputs[1]);
+             if (talkerHidden.size() != hiddenSize) {
+-                MNN_ERROR("[Error]: invalid qwen3_tts talker hidden size at frame %d: %zu\n", step,
+-                          talkerHidden.size());
++                recordQwen3Error(mConfig, "[Error]: invalid qwen3_tts talker hidden size at frame " +
++                                              std::to_string(step) + ": " + std::to_string(talkerHidden.size()) +
++                                              " expected " + std::to_string(hiddenSize));
+                 mContext->status = LlmStatus::INTERNAL_ERROR;
+                 return false;
+             }
+@@ -4255,8 +4353,8 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+             auto cpOutputs = mQwen3AudioCodePredictor->onForward({cpPrefill, cpPrefillMask, cpPrefillPos});
+             mQwen3CpMeta->sync();
+             if (cpOutputs.size() != 1) {
+-                MNN_ERROR("[Error]: qwen3_tts audio_code_predictor prefill output size mismatch at frame %d: %zu\n", step,
+-                          cpOutputs.size());
++                recordQwen3Error(mConfig, "[Error]: qwen3_tts audio_code_predictor prefill output size mismatch at frame " +
++                                              std::to_string(step) + ": " + std::to_string(cpOutputs.size()));
+                 mContext->status = LlmStatus::INTERNAL_ERROR;
+                 return false;
+             }
+@@ -4273,8 +4371,8 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+                 cpOutputs = mQwen3AudioCodePredictor->onForward({cpStep, cpDecodeMask, cpDecodePos});
+                 mQwen3CpMeta->sync();
+                 if (cpOutputs.size() != 1) {
+-                    MNN_ERROR("[Error]: qwen3_tts audio_code_predictor output size mismatch at frame %d group %d: %zu\n",
+-                              step, group, cpOutputs.size());
++                    recordQwen3Error(mConfig, "[Error]: qwen3_tts audio_code_predictor output size mismatch at frame " +
++                                                  std::to_string(step) + " group " + std::to_string(group));
+                     mContext->status = LlmStatus::INTERNAL_ERROR;
+                     return false;
+                 }
+@@ -4296,8 +4394,8 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+                 auto cpOutputs =
+                     mQwen3AudioCodePredictor->onForward({talkerOutputs[1], audioCodePredictorEmbeds, cpMask, cpPos});
+                 if (cpOutputs.size() != 1) {
+-                    MNN_ERROR("[Error]: qwen3_tts audio_code_predictor output size mismatch at frame %d group %d: %zu\n",
+-                              step, group, cpOutputs.size());
++                    recordQwen3Error(mConfig, "[Error]: qwen3_tts audio_code_predictor output size mismatch at frame " +
++                                                  std::to_string(step) + " group " + std::to_string(group));
+                     mContext->status = LlmStatus::INTERNAL_ERROR;
+                     return false;
+                 }
+@@ -4318,14 +4416,14 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+                                               codeGroups + 1, mConfig->audio_code_predictor_vocab_size(), hiddenSize);
+         auto codecOutputs = mQwen3CodecEmbedder->onForward({codecFrameEmbeds, textHidden});
+         if (codecOutputs.size() != 1) {
+-            MNN_ERROR("[Error]: qwen3_tts codec embedder output size mismatch at frame %d: %zu\n", step,
+-                      codecOutputs.size());
++            recordQwen3Error(mConfig, "[Error]: qwen3_tts codec embedder output size mismatch at frame " + std::to_string(step));
+             mContext->status = LlmStatus::INTERNAL_ERROR;
+             return false;
+         }
+         auto nextEmbed = readTensorVector<float>(codecOutputs[0]);
+         if (nextEmbed.size() != hiddenSize) {
+-            MNN_ERROR("[Error]: invalid qwen3_tts codec embed size at frame %d: %zu\n", step, nextEmbed.size());
++            recordQwen3Error(mConfig, "[Error]: invalid qwen3_tts codec embed size at frame " + std::to_string(step) +
++                                          ": " + std::to_string(nextEmbed.size()));
+             mContext->status = LlmStatus::INTERNAL_ERROR;
+             return false;
+         }
+@@ -4340,7 +4438,7 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+         talkerOutputs = mModule->onForward({decodeEmbeds, decodeMask, decodePos});
+         mMeta->sync();
+         if (talkerOutputs.size() != 2) {
+-            MNN_ERROR("[Error]: qwen3_tts talker output size mismatch at step %d: %zu\n", step, talkerOutputs.size());
++            recordQwen3Error(mConfig, "[Error]: qwen3_tts talker decode output size mismatch at step " + std::to_string(step));
+             mContext->status = LlmStatus::INTERNAL_ERROR;
+             return false;
+         }
+@@ -4350,7 +4448,9 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+ 
+     int frames = static_cast<int>(generatedCodes.size() / codeGroups);
+     if (frames <= 0) {
+-        MNN_ERROR("[Error]: no qwen3_tts codec frame generated\n");
++        recordQwen3Error(mConfig, "[Error]: no qwen3_tts codec frame generated (seqLen=" + std::to_string(seqLen) +
++                                      ", codecPrefix=" + std::to_string(codecPrefix.size()) +
++                                      ", spkId=" + std::to_string(customSpeakerId) + ")");
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
+@@ -4366,7 +4466,7 @@ bool Talker::generateQwen3TTS(const std::string& prompt, int maxFrames, const st
+     auto wavOutputs = mQwen3SpeechDecoder->onForward({decoderCodes});
+     mContext->audio_us += wavTimer.durationInUs();
+     if (wavOutputs.size() != 1 || !wavOutputs[0]->getInfo() || !wavOutputs[0]->readMap<float>()) {
+-        MNN_ERROR("[Error]: invalid qwen3_tts speech decoder output\n");
++        recordQwen3Error(mConfig, "[Error]: invalid qwen3_tts speech decoder output");
+         mContext->status = LlmStatus::INTERNAL_ERROR;
+         return false;
+     }
 diff --git a/transformers/llm/engine/src/omni.hpp b/transformers/llm/engine/src/omni.hpp
 index 385131e..559ecee 100644
 --- a/transformers/llm/engine/src/omni.hpp
