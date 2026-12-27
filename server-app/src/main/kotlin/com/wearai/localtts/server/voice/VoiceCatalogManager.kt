@@ -7,6 +7,7 @@ import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -160,6 +161,7 @@ class VoiceCatalogManager(
             Lfm3AudioGgufEngine.ENGINE_ID to EngineVoiceCatalog.buildLfm3Voices(),
             ChibiTtsEngine.ENGINE_ID to EngineVoiceCatalog.CHIBI_VOICES,
             "qwen3-tts-mnn" to qwenVoices,
+            Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID to EngineVoiceCatalog.LONGTAIL_VOICES,
             "zonos3-mini-ggml" to refWavs,
             "cosyvoice3-mnn" to refWavs,
         )

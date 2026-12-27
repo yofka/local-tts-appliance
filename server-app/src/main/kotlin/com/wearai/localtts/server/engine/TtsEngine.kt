@@ -392,7 +392,7 @@ data class EngineLaunchParams(
                     append("/").append("%.1fx".format(chibiSpeed))
                 }
             }
-            "qwen3-tts-mnn" -> {
+            Qwen3TtsMnnEngine.ENGINE_ID, Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> {
                 append("/q").append(if (qwen3QuantBits == 8) 8 else 4)
                 append("/").append(qwen3JaReadingMode.tag)
                 append("/T").append("%.2f".format(sampling.temperature))
@@ -480,13 +480,23 @@ data class EngineLaunchParams(
                 chibiUseInt8 = false,
                 chibiSpeed = 1.0f,
             )
-            "qwen3-tts-mnn" -> EngineLaunchParams(
-                engineId = "qwen3-tts-mnn",
+            Qwen3TtsMnnEngine.ENGINE_ID -> EngineLaunchParams(
+                engineId = Qwen3TtsMnnEngine.ENGINE_ID,
                 backend = EngineBackend.CPU,
                 cpuThreads = 4,
                 useMmap = false,
                 qwen3QuantBits = 4,
                 qwen3JaReadingMode = Qwen3JaReadingMode.AUTO,
+            )
+            Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> EngineLaunchParams(
+                engineId = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
+                backend = EngineBackend.CPU,
+                cpuThreads = 4,
+                useMmap = false,
+                enableJapaneseNormalization = false,
+                qwen3QuantBits = 4,
+                qwen3JaReadingMode = Qwen3JaReadingMode.OFF,
+                selectedVoiceId = Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER,
             )
             Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3BenchmarkPresets.F1_FASTEST_6T.applyTo(
                 EngineLaunchParams(

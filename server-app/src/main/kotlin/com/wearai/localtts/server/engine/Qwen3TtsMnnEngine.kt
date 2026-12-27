@@ -84,18 +84,24 @@ internal object Qwen3MnnNativeBridge {
  */
 class Qwen3TtsMnnEngine(
     private val readingConverter: JapaneseKanaReadingConverter? = null,
+    override val id: String = ENGINE_ID,
+    private val customVoiceOnly: Boolean = false,
+    private val displayLabel: String = "Qwen3-TTS MNN",
 ) : TtsEngine {
-    override val id: String = "qwen3-tts-mnn"
 
     override val capabilities: EngineCapabilities = EngineCapabilities(
-        supportedLanguages = setOf(
-            "auto", "japanese", "ja", "english", "en", "chinese", "zh",
-            "korean", "ko", "german", "french", "russian", "portuguese", "spanish", "italian",
-        ),
+        supportedLanguages = if (customVoiceOnly) {
+            setOf("auto", "japanese", "ja")
+        } else {
+            setOf(
+                "auto", "japanese", "ja", "english", "en", "chinese", "zh",
+                "korean", "ko", "german", "french", "russian", "portuguese", "spanish", "italian",
+            )
+        },
         nativeSampleRate = TtsProtocolConstants.DEFAULT_SAMPLE_RATE,
-        supportsStyleInstruct = true,
+        supportsStyleInstruct = !customVoiceOnly,
         supportsStreaming = true,
-        requiresReferenceAudio = true,
+        requiresReferenceAudio = !customVoiceOnly,
     )
 
     @Volatile
@@ -105,10 +111,16 @@ class Qwen3TtsMnnEngine(
     private var speakerLoaded: Boolean = false
 
     @Volatile
+    private var useCustomVoice: Boolean = customVoiceOnly
+
+    @Volatile
     private var enableJapaneseNormalization: Boolean = true
 
     @Volatile
     private var jaReadingMode: Qwen3JaReadingMode = Qwen3JaReadingMode.AUTO
+
+    @Volatile
+    private var gpuCacheDirPath: String = ""
 
     @Volatile
     private var baseDiagnostics: String = ""
@@ -140,6 +152,7 @@ class Qwen3TtsMnnEngine(
             EngineBackend.CPU -> "cpu"
         }
         val cacheDir = config.gpuCacheDir?.apply { mkdirs() }?.absolutePath.orEmpty()
+        gpuCacheDirPath = resolvedDir.absolutePath
 
         val handle = Qwen3MnnNativeBridge.nativeInit(
             modelDir = resolvedDir.absolutePath,
@@ -156,6 +169,13 @@ class Qwen3TtsMnnEngine(
             "Failed to initialize MNN Qwen3-TTS engine (${quantBits}bit, backend=$backendName) from ${resolvedDir.absolutePath}"
         }
         nativeHandle = handle
+        useCustomVoice = customVoiceOnly || isCustomVoiceModelDir(resolvedDir)
+        if (useCustomVoice) {
+            Qwen3MnnNativeBridge.nativeLoadSpeakerReference(handle, DEFAULT_CUSTOM_VOICE_SPEAKER)
+            speakerLoaded = true
+        } else {
+            speakerLoaded = false
+        }
         enableJapaneseNormalization = config.enableJapaneseNormalization
         jaReadingMode = config.qwen3JaReadingMode
 
@@ -168,7 +188,8 @@ class Qwen3TtsMnnEngine(
         } else {
             "off(未注入)"
         }
-        baseDiagnostics = "Qwen3-TTS MNN (${quantBits}bit / $backendName / ${resolvedDir.name} / jaRead=$readerLabel)"
+        val modeTag = if (useCustomVoice) "CustomVoice" else "Base"
+        baseDiagnostics = "$displayLabel ($modeTag / ${quantBits}bit / $backendName / ${resolvedDir.name} / jaRead=$readerLabel)"
         runtimeDiagnostics = baseDiagnostics
     }
 
@@ -198,7 +219,17 @@ class Qwen3TtsMnnEngine(
 
     override suspend fun loadVoiceProfile(profile: VoiceProfile) = withContext(Dispatchers.IO) {
         val handle = nativeHandle
-        check(handle != 0L) { "Qwen3TtsMnnEngine must be initialized before loading voice profile" }
+        check(handle != 0L) { "$displayLabel must be initialized before loading voice profile" }
+        if (useCustomVoice) {
+            val speakerName = profile.id
+                .trim()
+                .takeIf { it.isNotEmpty() && !it.equals("default", ignoreCase = true) }
+                ?: DEFAULT_CUSTOM_VOICE_SPEAKER
+            val ok = Qwen3MnnNativeBridge.nativeLoadSpeakerReference(handle, speakerName)
+            check(ok) { "Failed to select built-in CustomVoice speaker '$speakerName'" }
+            speakerLoaded = true
+            return@withContext
+        }
         val refWav = requireNotNull(profile.referenceWavPath) {
             "Qwen3-TTS MNN requires a 24kHz reference WAV file (--ref_audio); zero speaker embedding is unsupported."
         }
@@ -260,7 +291,15 @@ class Qwen3TtsMnnEngine(
                 },
             )
             if (status != 0 && !cancelFlag.get()) {
-                close(IllegalStateException("Qwen3-TTS native synthesis failed with status=$status"))
+                val detail = gpuCacheDirPath
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { File(it, "qwen3_last_error.txt") }
+                    ?.takeIf { it.isFile }
+                    ?.let { runCatching { it.readText().trim() }.getOrNull() }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { " | $it" }
+                    .orEmpty()
+                close(IllegalStateException("$displayLabel native synthesis failed with status=$status$detail"))
             } else {
                 if (!cancelFlag.get()) {
                     completedNormally = true
@@ -286,6 +325,26 @@ class Qwen3TtsMnnEngine(
     }
 
     companion object {
+        const val ENGINE_ID = "qwen3-tts-mnn"
+        const val LONGTAIL_ENGINE_ID = "longtail-tts-mnn"
+        const val DEFAULT_CUSTOM_VOICE_SPEAKER = "ref_audio"
+
+        internal fun isCustomVoiceModelDir(dir: File): Boolean {
+            val llmConfig = File(dir, "llm_config.json")
+            val mainConfig = File(dir, "config.json")
+            for (cfg in listOf(llmConfig, mainConfig)) {
+                if (!cfg.isFile) continue
+                val text = runCatching { cfg.readText() }.getOrNull().orEmpty()
+                if (text.contains("\"tts_model_type\"") && text.contains("\"custom_voice\"")) {
+                    return true
+                }
+                if (text.contains("\"codec_default_speaker_id\"") && !File(dir, "speaker_encoder.mnn").isFile) {
+                    return true
+                }
+            }
+            return false
+        }
+
         private fun isValidMnnModelDir(dir: File): Boolean {
             if (!dir.isDirectory) return false
             if (!File(dir, "config.json").isFile) return false

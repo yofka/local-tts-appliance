@@ -9,6 +9,7 @@ import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -685,6 +686,19 @@ object EngineVoiceCatalog {
         return listOf(autoOption) + sorted
     }
 
+    val LONGTAIL_VOICES: List<EngineVoiceOption> = listOf(
+        EngineVoiceOption(
+            id = Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER,
+            displayName = "LongTail 既定話者 (ref_audio・日本語)",
+            language = "ja",
+            locale = "ja-JP",
+            description = "Sakana AI LongTail-TTS 組み込み話者 (JVS x-vector / リファレンス不要・非商用)",
+            kind = VoiceSourceKind.QWEN3_SPEAKER,
+            isInstalled = true,
+            isOffline = true,
+        ),
+    )
+
     fun defaultVoiceIdFor(engineId: String): String = when (engineId) {
         GoogleTtsSeedVcEngine.ENGINE_ID -> AUTO_VOICE_ID
         PhononTtsEngine.ENGINE_ID -> PHONON_DEFAULT_VOICE_ID
@@ -692,6 +706,7 @@ object EngineVoiceCatalog {
         PokkaTtsEngine.ENGINE_ID -> PokkaTtsEngine.DEFAULT_VOICE_ID
         Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioGgufEngine.DEFAULT_VOICE_ID
         ChibiTtsEngine.ENGINE_ID -> CHIBI_DEFAULT_VOICE_ID
+        Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER
         IrodoriTtsOnnxEngine.ENGINE_ID,
         IrodoriCpuNativeEngine.ENGINE_ID -> IRODORI_AUTO_VOICE_ID
         "mock-pcm" -> MOCK_VOICES.first().id

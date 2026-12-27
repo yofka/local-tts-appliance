@@ -45,6 +45,7 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaModelVariant
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import com.wearai.localtts.server.engine.Qwen3JaReadingMode
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
@@ -101,7 +102,11 @@ fun ModelParameterPanel(
             PokkaTtsEngine.ENGINE_ID -> PokkaParamsSection(params, installedModelFiles, onChange)
             Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioParamsSection(params, installedModelFiles, onChange)
             ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
-            "qwen3-tts-mnn", "zonos3-mini-ggml", "cosyvoice3-mnn" -> AutoregressiveLlmParamsSection(params, onChange)
+            Qwen3TtsMnnEngine.ENGINE_ID,
+            Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
+            "zonos3-mini-ggml",
+            "cosyvoice3-mnn",
+            -> AutoregressiveLlmParamsSection(params, onChange)
             else -> BasicEngineParamsSection(params, onChange)
         }
 
@@ -1248,7 +1253,7 @@ private fun AutoregressiveLlmParamsSection(
     params: EngineLaunchParams,
     onChange: (EngineLaunchParams) -> Unit,
 ) {
-    if (params.engineId == "qwen3-tts-mnn") {
+    if (params.engineId == Qwen3TtsMnnEngine.ENGINE_ID || params.engineId == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID) {
         Text("量子化ビット幅 (MNN モデル選択)", style = MaterialTheme.typography.labelMedium)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1279,7 +1284,11 @@ private fun AutoregressiveLlmParamsSection(
             }
         }
         Text(
-            "※ chibi-tts の Google Mecari 辞書 / chibi-yomi を使って漢字をひらがな読みへ変換してから Qwen3-TTS へ渡します（英・西・中など非日本語時は自動スキップ）。",
+            if (params.engineId == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID) {
+                "※ LongTail-TTS は漢字の原文そのままから難読語・同形異音語を文脈読みする特化モデルのため「OFF (原文そのまま)」を推奨します（Sakana AI Non-Commercial ライセンス / 組み込み話者 ref_audio・リファレンス音声不要）。"
+            } else {
+                "※ chibi-tts の Google Mecari 辞書 / chibi-yomi を使って漢字をひらがな読みへ変換してから Qwen3-TTS へ渡します（英・西・中など非日本語時は自動スキップ）。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

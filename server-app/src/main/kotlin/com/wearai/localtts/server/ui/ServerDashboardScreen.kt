@@ -84,6 +84,7 @@ import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.service.ResourceFormatters
@@ -929,7 +930,9 @@ private fun DashboardGeneratorPane(
                                         id == NeuTtsMiniEngine.ENGINE_ID ||
                                         id == PokkaTtsEngine.ENGINE_ID ||
                                         id == Lfm3AudioGgufEngine.ENGINE_ID ||
-                                        id == ChibiTtsEngine.ENGINE_ID)
+                                        id == ChibiTtsEngine.ENGINE_ID ||
+                                        id == Qwen3TtsMnnEngine.ENGINE_ID ||
+                                        id == Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID)
                                 ) {
                                     EngineLaunchParams.recommendedForEngine(id)
                                 } else {
@@ -1591,6 +1594,7 @@ private fun engineDisplayName(engineId: String): String = when (engineId) {
     "lfm3-audio-gguf" -> "LFM3-Audio-2B (llama.cpp・18言語)"
     "chibi-tts" -> "chibi-tts (yomi / Mecari)"
     "qwen3-tts-mnn" -> "Qwen3-TTS"
+    "longtail-tts-mnn" -> "LongTail-TTS 1.7B (難読語特化・非商用)"
     "zonos3-mini-ggml" -> "Zonos3-Mini"
     "cosyvoice3-mnn" -> "CosyVoice3"
     else -> engineId

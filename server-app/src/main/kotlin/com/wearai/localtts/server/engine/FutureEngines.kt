@@ -118,8 +118,16 @@ class EngineRegistry(
             if (chibiBackendFactory != null) {
                 put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
             }
-            put("qwen3-tts-mnn") {
+            put(Qwen3TtsMnnEngine.ENGINE_ID) {
                 Qwen3TtsMnnEngine(readingConverter = qwen3ReadingConverterFactory?.invoke())
+            }
+            put(Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID) {
+                Qwen3TtsMnnEngine(
+                    readingConverter = qwen3ReadingConverterFactory?.invoke(),
+                    id = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
+                    customVoiceOnly = true,
+                    displayLabel = "LongTail-TTS 1.7B MNN",
+                )
             }
             put("zonos3-mini-ggml") { Zonos3MiniGgmlEngine() }
             put("cosyvoice3-mnn") { CosyVoice3MnnEngine() }

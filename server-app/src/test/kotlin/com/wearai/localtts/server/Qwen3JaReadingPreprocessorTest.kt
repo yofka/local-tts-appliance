@@ -131,4 +131,40 @@ class Qwen3JaReadingPreprocessorTest {
         assertEquals(Qwen3JaReadingMode.AUTO, recommended.qwen3JaReadingMode)
         assertTrue(recommended.compactTag().contains("jaAuto"))
     }
+
+    @Test
+    fun longtailTtsEngine_defaultsToRawKanjiNoRefAudioAndDetectsCustomVoiceConfig() = runTest {
+        val recommended = EngineLaunchParams.recommendedForEngine(Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID)
+        assertEquals(Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID, recommended.engineId)
+        assertFalse(recommended.useMmap)
+        assertFalse(recommended.enableJapaneseNormalization)
+        assertEquals(Qwen3JaReadingMode.OFF, recommended.qwen3JaReadingMode)
+        assertEquals(Qwen3TtsMnnEngine.DEFAULT_CUSTOM_VOICE_SPEAKER, recommended.selectedVoiceId)
+        assertTrue(recommended.compactTag().contains("raw"))
+
+        val longtail = Qwen3TtsMnnEngine(
+            id = Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
+            customVoiceOnly = true,
+            displayLabel = "LongTail-TTS 1.7B MNN",
+        )
+        assertFalse(longtail.capabilities.requiresReferenceAudio)
+        val res = longtail.prepareTextForSynthesis(
+            rawText = "大人気ない二人が、大人気の菓子を奪い合う。",
+            normalizedLang = "japanese",
+            jaNormalize = recommended.enableJapaneseNormalization,
+            readingMode = recommended.qwen3JaReadingMode,
+        )
+        assertFalse(res.converted)
+        assertEquals("大人気ない二人が、大人気の菓子を奪い合う。", res.text)
+
+        val tmpDir = createTempDir(prefix = "longtail_cfg_test")
+        try {
+            File(tmpDir, "llm_config.json").writeText(
+                """{"model_type":"qwen3_tts","tts_model_type":"custom_voice","codec_default_speaker_id":3000}""",
+            )
+            assertTrue(Qwen3TtsMnnEngine.isCustomVoiceModelDir(tmpDir))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }

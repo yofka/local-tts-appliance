@@ -21,6 +21,7 @@ server-app/src/main/cpp/third_party/
 server-app/src/main/assets/neutts/
 eval-tools/output/
 server-app/output/
+automation/output/
 *.mnn
 *.gguf
 *.onnx

@@ -97,6 +97,7 @@ data class ServerUiState(
         Lfm3AudioGgufEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",
+        "longtail-tts-mnn",
         "zonos3-mini-ggml",
         "cosyvoice3-mnn",
     ),

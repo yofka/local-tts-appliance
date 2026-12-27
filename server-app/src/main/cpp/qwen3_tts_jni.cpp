@@ -160,7 +160,19 @@ Java_com_wearai_localtts_server_engine_Qwen3MnnNativeBridge_nativeLoadSpeakerRef
     ctx->refWavPath = jstringToStdString(env, refWavPath);
 
 #ifdef LOCAL_TTS_ENABLE_MNN
-    if (!ctx->llm || ctx->refWavPath.empty()) return JNI_FALSE;
+    if (!ctx->llm) return JNI_FALSE;
+    // Empty string or a bare CustomVoice speaker token (e.g. "ref_audio", no path separator)
+    // delegates speaker selection to omni.cpp's codec_speaker_id / codec_default_speaker_id.
+    const bool looksLikeFilePath =
+        ctx->refWavPath.find('/') != std::string::npos ||
+        ctx->refWavPath.find('\\') != std::string::npos ||
+        (ctx->refWavPath.size() >= 4 &&
+         ctx->refWavPath.compare(ctx->refWavPath.size() - 4, 4, ".wav") == 0);
+    if (ctx->refWavPath.empty() || !looksLikeFilePath) {
+        __android_log_print(ANDROID_LOG_INFO, kTag, "Using built-in CustomVoice speaker: '%s'",
+                            ctx->refWavPath.empty() ? "<default>" : ctx->refWavPath.c_str());
+        return JNI_TRUE;
+    }
     std::ifstream refFile(ctx->refWavPath, std::ios::binary);
     if (!refFile.good()) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "Speaker reference WAV unreadable: %s", ctx->refWavPath.c_str());

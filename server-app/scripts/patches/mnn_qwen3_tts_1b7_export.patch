@@ -1,0 +1,132 @@
+diff --git a/transformers/llm/export/utils/talker.py b/transformers/llm/export/utils/talker.py
+index 79241cc..7119bc5 100644
+--- a/transformers/llm/export/utils/talker.py
++++ b/transformers/llm/export/utils/talker.py
+@@ -302,6 +302,7 @@ class Qwen3TTSAudioCodePredictor(torch.nn.Module):
+         self.config = predictor.config
+         self.model_type = base.config.model_type
+         self.hidden_size = self.config.hidden_size
++        self.input_hidden_size = base.hidden_size
+         self.head_dim = self.config.head_dim
+         self.num_attention_heads = self.config.num_attention_heads
+         self.num_hidden_layers = self.config.num_hidden_layers
+@@ -374,7 +375,7 @@ class Qwen3TTSAudioCodePredictor(torch.nn.Module):
+         self.export_embed()
+         self.unload_param()
+         seq_len = self.config.num_code_groups
+-        inputs_embeds = torch.randn([1, seq_len, self.hidden_size])
++        inputs_embeds = torch.randn([1, seq_len, self.input_hidden_size])
+         attention_mask = (1 - torch.tril(torch.ones([1, 1, seq_len, seq_len]))) * torch.finfo(torch.float32).min
+         position_ids = torch.arange(seq_len, dtype=torch.int).unsqueeze(0)
+         audio_code_predictor_onnx = f'{onnx_path}/code_predictor.onnx'
+@@ -395,6 +396,7 @@ class Qwen3TTSPromptEmbedder(torch.nn.Module):
+         super().__init__()
+         self.talker = talker.float()
+         self.config = config
++        self.non_streaming_mode = getattr(config, 'tts_model_type', '') == 'custom_voice'
+ 
+     def forward(self, codec_embeds, text_raw_embeds, tts_raw_embeds):
+         raw_embeds = torch.cat((tts_raw_embeds, text_raw_embeds), dim=1)
+@@ -405,6 +407,18 @@ class Qwen3TTSPromptEmbedder(torch.nn.Module):
+         role_embed = text_embeds[:, :3]
+         prefill_embed = torch.cat((tts_pad_embed.expand(-1, codec_embeds.shape[1] - 2, -1), tts_bos_embed), dim=1)
+         prefill_embed = prefill_embed + codec_embeds[:, :-1]
++        if self.non_streaming_mode:
++            # CustomVoice (e.g. SakanaAI/longtail-tts) feeds the full text sequence during prefill
++            # so context-dependent Japanese kanji readings see the entire sentence before frame 0.
++            text_body = torch.cat((text_embeds[:, 3:-5], tts_eos_embed), dim=1)
++            codec_pad_embed = codec_embeds[:, -2:-1]
++            codec_bos_embed = codec_embeds[:, -1:]
++            talker_input_embed = torch.cat(
++                (role_embed, prefill_embed, text_body + codec_pad_embed, tts_pad_embed + codec_bos_embed),
++                dim=1,
++            )
++            trailing_text_hidden = tts_pad_embed
++            return talker_input_embed, trailing_text_hidden, tts_pad_embed
+         first_text_embed = text_embeds[:, 3:4]
+         talker_input_embed = torch.cat((role_embed, prefill_embed, first_text_embed + codec_embeds[:, -1:]), dim=1)
+         trailing_text_hidden = torch.cat((text_embeds[:, 4:-5], tts_eos_embed), dim=1)
+@@ -464,9 +478,19 @@ class Qwen3TTSTalker(Talker):
+             'talker_embedding_file': 'talker_embeddings_bf16.bin',
+             'talker_text_embedding_file': 'talker_text_embeddings_bf16.bin',
+             'talker_text_hidden_size': self.talker.config.text_hidden_size,
++            'talker_hidden_size': self.talker.config.hidden_size,
++            'tts_model_type': getattr(self.config.origin_config, 'tts_model_type', 'base'),
+             'tts_bos_token_id': self.config.origin_config.tts_bos_token_id,
+             'tts_eos_token_id': self.config.origin_config.tts_eos_token_id,
+             'tts_pad_token_id': self.config.origin_config.tts_pad_token_id,
++            'im_start_token_id': getattr(self.config.origin_config, 'im_start_token_id', 151644),
++            'codec_think_id': getattr(self.talker.config, 'codec_think_id', 2154),
++            'codec_nothink_id': getattr(self.talker.config, 'codec_nothink_id', 2155),
++            'codec_think_bos_id': getattr(self.talker.config, 'codec_think_bos_id', 2156),
++            'codec_think_eos_id': getattr(self.talker.config, 'codec_think_eos_id', 2157),
++            'codec_pad_id': getattr(self.talker.config, 'codec_pad_id', 2148),
++            'codec_bos_id': getattr(self.talker.config, 'codec_bos_id', 2149),
++            'codec_language_ids': getattr(self.talker.config, 'codec_language_id', {}),
+             'talker_type': 'qwen3_tts',
+             'code_predictor_model': 'code_predictor.mnn',
+             'code_predictor_weight': 'code_predictor.mnn.weight',
+@@ -519,6 +543,16 @@ class Qwen3TTSTalker(Talker):
+         self.codec_embedder = Qwen3TTSCodecEmbedder(self.talker, self.talker.code_predictor)
+         self.token2wav = Qwen3TTSToken2Wav(self)
+         self.llm_config['speech_decoder_upsample_rate'] = self.token2wav.decode_upsample_rate
++        spk_id_map = getattr(self.talker.config, 'spk_id', None) or {}
++        if spk_id_map:
++            self.llm_config['spk_id'] = spk_id_map
++            if 'ref_audio' in spk_id_map:
++                self.llm_config['codec_default_speaker_id'] = int(spk_id_map['ref_audio'])
++            else:
++                self.llm_config['codec_default_speaker_id'] = int(next(iter(spk_id_map.values())))
++        if self.token2wav.speaker_encoder is None:
++            self.llm_config['speaker_encoder_model'] = ''
++            self.llm_config['speaker_encoder_weight'] = ''
+ 
+     def export_text_embed(self):
+         import ctypes
+diff --git a/transformers/llm/export/utils/token2wav.py b/transformers/llm/export/utils/token2wav.py
+index 8950af0..54bb46e 100644
+--- a/transformers/llm/export/utils/token2wav.py
++++ b/transformers/llm/export/utils/token2wav.py
+@@ -583,17 +583,20 @@ class Qwen3TTSToken2Wav(torch.nn.Module):
+         self.speech_decoder = Qwen3TTSSpeechDecoderWrapper(speech_decoder).eval()
+ 
+         model_config = Qwen3TTSConfig.from_pretrained(self.args.path)
+-        speaker_encoder = Qwen3TTSSpeakerEncoder(model_config.speaker_encoder_config)
+         speaker_state = _load_prefixed_state_dict(os.path.join(self.args.path, 'model.safetensors'), 'speaker_encoder.')
+-        qat = getattr(self.args, 'qat', False)
+-        missing, unexpected = speaker_encoder.load_state_dict(speaker_state, strict=not qat)
+-        if qat:
+-            unexpected = filter_qat_unexpected_keys(unexpected, speaker_state, self.args)
+-            if missing or unexpected:
+-                raise RuntimeError(f'Speaker encoder weight load mismatch: missing={missing}, unexpected={unexpected}')
+-            mark_qat_sources(speaker_encoder, self.args,
+-                             {name: f'speaker_encoder.{name}' for name in speaker_state})
+-        self.speaker_encoder = Qwen3TTSSpeakerEncoderWrapper(speaker_encoder).eval()
++        if speaker_state:
++            speaker_encoder = Qwen3TTSSpeakerEncoder(model_config.speaker_encoder_config)
++            qat = getattr(self.args, 'qat', False)
++            missing, unexpected = speaker_encoder.load_state_dict(speaker_state, strict=not qat)
++            if qat:
++                unexpected = filter_qat_unexpected_keys(unexpected, speaker_state, self.args)
++                if missing or unexpected:
++                    raise RuntimeError(f'Speaker encoder weight load mismatch: missing={missing}, unexpected={unexpected}')
++                mark_qat_sources(speaker_encoder, self.args,
++                                 {name: f'speaker_encoder.{name}' for name in speaker_state})
++            self.speaker_encoder = Qwen3TTSSpeakerEncoderWrapper(speaker_encoder).eval()
++        else:
++            self.speaker_encoder = None
+ 
+     @spinner_run(f'export qwen3_tts speech decoder to ')
+     def export_speech_decoder(self, onnx_path):
+@@ -621,7 +624,10 @@ class Qwen3TTSToken2Wav(torch.nn.Module):
+         return onnx_model
+ 
+     def export(self, onnx_path):
+-        return [self.export_speech_decoder(onnx_path), self.export_speaker_encoder(onnx_path)]
++        outputs = [self.export_speech_decoder(onnx_path)]
++        if self.speaker_encoder is not None:
++            outputs.append(self.export_speaker_encoder(onnx_path))
++        return outputs
+ 
+ 
+ class LiquidCodecDecoder(torch.nn.Module):

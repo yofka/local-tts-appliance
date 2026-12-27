@@ -13,6 +13,7 @@ param(
     [int]$QuantBlock = 64,
     [string]$SourceDir = "",
     [string]$OutRoot = "",
+    [string]$RemoteSubDir = "qwen3-tts-mnn",
     [switch]$UseWslc,
     [switch]$UseDocker,
     [switch]$PushToDevice,
@@ -23,8 +24,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-if (-not $SourceDir) { $SourceDir = Join-Path $RepoRoot "third_party\qwen3-tts-src" }
-if (-not $OutRoot) { $OutRoot = Join-Path $RepoRoot "server-app\output\qwen3-tts-mnn" }
+if (-not $SourceDir) {
+    $SourceDir = Join-Path $RepoRoot "third_party\qwen3-tts-src"
+} elseif (-not [System.IO.Path]::IsPathRooted($SourceDir)) {
+    $SourceDir = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $SourceDir))
+}
+if (-not $OutRoot) {
+    $OutRoot = Join-Path $RepoRoot "server-app\output\qwen3-tts-mnn"
+} elseif (-not [System.IO.Path]::IsPathRooted($OutRoot)) {
+    $OutRoot = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutRoot))
+}
 
 $LlmExportPy = Join-Path $RepoRoot "third_party\mnn-src\transformers\llm\export\llmexport.py"
 $VenvPython = Join-Path $RepoRoot "third_party\.venv-mnn-export\Scripts\python.exe"
@@ -179,7 +188,7 @@ if ($PushToDevice) {
         "adb"
     }
     $AdbPrefix = if ($DeviceSerial) { @("-s", $DeviceSerial) } else { @() }
-    $RemoteBase = "/storage/emulated/0/Android/data/com.wearai.localtts.server/files/models/qwen3-tts-mnn"
+    $RemoteBase = "/storage/emulated/0/Android/data/com.wearai.localtts.server/files/models/$RemoteSubDir"
 
     Write-Host ""
     Write-Host "=== Pushing MNN model pack(s) to device: $RemoteBase ==="

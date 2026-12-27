@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "description": "Primary sources monitored by Local TTS Radar (Step 1 closed-loop).",
+  "github_repos": [
+    {
+      "repo": "microsoft/onnxruntime",
+      "category": "runtime",
+      "related_engines": ["irodori-tts-onnx", "google-tts-vc"],
+      "check": "releases"
+    },
+    {
+      "repo": "ggml-org/llama.cpp",
+      "category": "runtime",
+      "related_engines": ["lfm3-audio-gguf"],
+      "check": "releases"
+    },
+    {
+      "repo": "alibaba/MNN",
+      "category": "runtime",
+      "related_engines": ["qwen3-tts-mnn"],
+      "check": "releases"
+    },
+    {
+      "repo": "Aratako/Irodori-TTS",
+      "category": "engine",
+      "related_engines": ["irodori-tts-onnx", "irodori-cpu-native"],
+      "check": "commits"
+    },
+    {
+      "repo": "neuphonic/neutts",
+      "category": "engine",
+      "related_engines": ["neutts-mini-1"],
+      "check": "commits"
+    },
+    {
+      "repo": "QwenLM/Qwen3-TTS",
+      "category": "engine",
+      "related_engines": ["qwen3-tts-mnn"],
+      "check": "commits"
+    }
+  ],
+  "huggingface_queries": [
+    {
+      "name": "hf_tts_ja_recent",
+      "params": {
+        "pipeline_tag": "text-to-speech",
+        "search": "japanese",
+        "sort": "lastModified",
+        "direction": "-1",
+        "limit": "15"
+      }
+    },
+    {
+      "name": "hf_tts_trending",
+      "params": {
+        "pipeline_tag": "text-to-speech",
+        "sort": "trendingScore",
+        "direction": "-1",
+        "limit": "15"
+      }
+    },
+    {
+      "name": "hf_tts_gguf_onnx",
+      "params": {
+        "pipeline_tag": "text-to-speech",
+        "search": "gguf",
+        "sort": "lastModified",
+        "direction": "-1",
+        "limit": "10"
+      }
+    }
+  ],
+  "arxiv_queries": [
+    {
+      "name": "arxiv_tts_efficient",
+      "search_query": "(cat:cs.SD OR cat:eess.AS) AND (all:\"text-to-speech\" OR all:\"speech synthesis\") AND (all:streaming OR all:lightweight OR all:on-device OR all:low-latency OR all:Japanese)",
+      "max_results": 10
+    }
+  ],
+  "edge_filter_hints": {
+    "target_device": "Snapdragon 8 Elite (Android arm64-v8a)",
+    "max_preferred_params_b": 2.0,
+    "preferred_formats": ["onnx", "gguf", "mnn", "wasm", "tflite", "qnn", "ncnn", "rust"],
+    "priority_languages": ["ja", "en", "es", "multilingual"]
+  }
+}
