@@ -98,6 +98,7 @@ ENGINE_PRESETS: Dict[str, Optional[Dict[str, Any]]] = {
         "enableJapaneseNormalization": False,
         "qwen3QuantBits": 4,
         "qwen3JaReadingMode": "OFF",
+        "selectedVoiceId": "qwen3_tts_ref",
     },
     "qwen3_mecari": {
         "engineId": "qwen3-tts-mnn",
@@ -107,6 +108,7 @@ ENGINE_PRESETS: Dict[str, Optional[Dict[str, Any]]] = {
         "enableJapaneseNormalization": False,
         "qwen3QuantBits": 4,
         "qwen3JaReadingMode": "MECARI",
+        "selectedVoiceId": "qwen3_tts_ref",
     },
     "qwen3_yomi": {
         "engineId": "qwen3-tts-mnn",
@@ -116,6 +118,7 @@ ENGINE_PRESETS: Dict[str, Optional[Dict[str, Any]]] = {
         "enableJapaneseNormalization": False,
         "qwen3QuantBits": 4,
         "qwen3JaReadingMode": "CHIBI_YOMI",
+        "selectedVoiceId": "qwen3_tts_ref",
     },
     "irodori_v41_mf": {
         "engineId": "irodori-tts-onnx",
