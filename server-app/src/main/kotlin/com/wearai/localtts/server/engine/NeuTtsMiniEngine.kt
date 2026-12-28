@@ -145,6 +145,7 @@ class NativeNeuTtsRuntimeBackend(
 
     override fun load(modelDir: File, cpuThreads: Int) {
         close()
+        EnglishToKatakanaConverter.ensureLoaded(context)
 
         require(NeuTtsNativeBridge.isNativeLoaded) {
             "Native library liblocaltts_neutts_jni.so is not packaged. Run server-app/scripts/build_neutts_android.ps1."
@@ -330,8 +331,23 @@ class NativeNeuTtsRuntimeBackend(
  * Key characteristics:
  *  - ~37M speech backbone (~52 MB Q8_0 GGUF) + audio decoder (~23 MB Q8_0 GGUF), 24 kHz mono PCM.
  *  - Pure C++ ggml CPU runtime (ARM64 fp16 + dotprod + runtime i8mm SMMLA), ~48 ms median TTFA on Android.
- *  - Built-in ICU 78.3 text normalizer + Open JTalk 1.11 Japanese G2P (requires `japanese/` dict ~102 MB).
+ *  - Built-in ICU 78.3 text normalizer + Open JTalk 1.11 Japanese G2P (requires `japanese/` dict ~107 MB).
+ *  - Bundled Japanese voices `haruka` (female) and `kenji` (male); question-final pitch rise is reproduced,
+ *    while Tokyo pitch-accent起伏 contours are not strictly modeled.
  *  - Streaming PCM callbacks with immediate barge-in abort (`return false`) and on-device voice cloning (`.mtv`).
+ *  - Japanese preprocessing guards (based on 2026-12-27 empirical verification):
+ *    1. Built-in Open JTalk accurately reads dates, times, currency, decimals, and `%` (keep
+ *       `enableJapaneseNormalization = false` by default), whereas hyphenated phone numbers
+ *       (`03-1234-5678`, `090-1234-5678`, `0120-123-456`) collapse unless normalized to spaces ->
+ *       always normalized via [JapaneseTextNormalizer.normalizePhoneNumbers] for `lang == "ja"`.
+ *    2. Embedded English proper nouns (`Unity`, `GitHub`, `ChatGPT`, `MacBook Air`, etc.) are spelled
+ *       letter-by-letter by Open JTalk -> automatically converted to Katakana via
+ *       [EnglishToKatakanaConverter] (backed by bundled `en_katakana_words.tsv`) for `lang == "ja"`.
+ *    3. Each single synthesis call is hard-capped at 30 seconds -> [splitForMaxDuration] enforces a
+ *       conservative ~20-second mora/duration & char budget with sentence -> clause -> safe hard splitting.
+ *    4. Homographs (27/33 accurate in benchmark; occasional high-frequency bias such as 人気/辛い/日本橋/
+ *       一日/あの方/降ります) are intentionally NOT globally rewritten to avoid context regressions;
+ *       callers requiring a specific non-default reading can pass hiragana directly.
  *  - License: NeuTTS Open License v1.1 (free for non-commercial/research and commercial entities < $1M annual revenue).
  */
 class NeuTtsMiniEngine(
@@ -477,11 +493,11 @@ class NeuTtsMiniEngine(
         } else {
             mapLanguageCode(request.language)
         }
-        val rawText = if (runtimeConfig.enableJapaneseNormalization && lang == "ja") {
-            JapaneseTextNormalizer.normalize(request.text)
-        } else {
-            request.text.trim()
-        }
+        val rawText = prepareTextForSynthesis(
+            rawText = request.text,
+            language = lang,
+            enableJapaneseNormalization = runtimeConfig.enableJapaneseNormalization,
+        )
         if (rawText.isBlank()) {
             trySend(PcmAudioChunk(seqNo = 0, sampleRate = backend.sampleRate, pcmBytes = ByteArray(0), isLast = true))
             close()
@@ -492,7 +508,7 @@ class NeuTtsMiniEngine(
         val voiceId = explicitVoice ?: resolveVoiceForLanguage(activeVoiceId, lang)
         val sr = backend.sampleRate
         val seed = runtimeConfig.neuTtsSeed.coerceAtLeast(0L)
-        val segments = splitForMaxDuration(rawText)
+        val segments = splitForMaxDuration(rawText, language = lang)
         var seqNo = 0
         var anyNonSilent = false
         var completedNormally = false
@@ -613,8 +629,24 @@ class NeuTtsMiniEngine(
         const val ENGINE_ID = "neutts-mini-1"
         const val DEFAULT_VOICE_ID = "haruka"
         const val NATIVE_SAMPLE_RATE = 24_000
-        private const val MAX_CHARS_PER_CALL = 150
+        const val HARD_MAX_DURATION_SEC = 30.0
+        const val TARGET_MAX_DURATION_SEC = 20.0
+        const val MAX_JA_CHARS_PER_CALL = 100
+        const val MAX_NON_JA_CHARS_PER_CALL = 220
+        private const val JA_CONSERVATIVE_MORAE_PER_SEC = 5.2
+        private const val NON_JA_CONSERVATIVE_CHARS_PER_SEC = 11.0
         private const val DIGITAL_SILENCE_RMS_THRESHOLD = 1e-4
+
+        private val CLOSING_BRACKETS_AND_QUOTES = setOf('」', '』', '）', ')', '】', '》', '”', '’', '"', '\'')
+        private val SENTENCE_END_PUNCT = setOf('。', '！', '？', '!', '?', '\n')
+        private val CLAUSE_PUNCT = setOf('、', '，', ',', '；', ';', '：', ':', '　')
+        private val SMALL_KANA_CHARS = setOf(
+            'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'ゃ', 'ゅ', 'ょ', 'ゎ',
+            'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ヮ',
+        )
+        private val NO_LINE_START_CHARS = SMALL_KANA_CHARS + setOf(
+            'ー', 'っ', 'ッ', '々', '。', '、', '！', '？', '!', '?', '.', ',', '，', '；', '：',
+        ) + CLOSING_BRACKETS_AND_QUOTES
 
         val BUILTIN_VOICES: List<NeuTtsBuiltinVoiceSpec> = listOf(
             NeuTtsBuiltinVoiceSpec(
@@ -743,27 +775,290 @@ class NeuTtsMiniEngine(
         }
 
         /**
-         * NeuTTS Mini 1 caps each single synthesis call at 30 seconds.
-         * Keep short/medium utterances in a single call for lowest TTFA, and split only long
-         * inputs along sentence boundaries.
+         * Prepares input text for NeuTTS Mini 1 synthesis:
+         *  - Non-Japanese languages: returned trimmed without Japanese normalization.
+         *  - Japanese (`lang == "ja"`):
+         *    - When [enableJapaneseNormalization] is `true`, runs full [JapaneseTextNormalizer.normalize]
+         *      with `katakanaEnglish = true` (phone numbers, slash dates, currency/time/units, glossary,
+         *      and English-to-Katakana conversion).
+         *    - When [enableJapaneseNormalization] is `false` (recommended default so built-in ICU 78.3 +
+         *      Open JTalk 1.11 handles dates, times, currency, decimals, and `%` natively), still applies
+         *      targeted NeuTTS-safe guards: hyphenated phone number -> space normalization and
+         *      English-to-Katakana conversion for embedded English proper nouns.
          */
-        internal fun splitForMaxDuration(text: String, maxChars: Int = MAX_CHARS_PER_CALL): List<String> {
-            val cleaned = text.trim()
-            if (cleaned.length <= maxChars) return listOf(cleaned)
-            val result = ArrayList<String>()
-            val buf = StringBuilder()
-            for (ch in cleaned) {
-                buf.append(ch)
-                val isBoundary = ch == '。' || ch == '！' || ch == '？' || ch == '!' || ch == '?' || ch == '\n'
-                if ((isBoundary && buf.length >= maxChars / 2) || buf.length >= maxChars) {
-                    val piece = buf.toString().trim()
-                    if (piece.isNotEmpty()) result.add(piece)
-                    buf.setLength(0)
+        internal fun prepareTextForSynthesis(
+            rawText: String,
+            language: String,
+            enableJapaneseNormalization: Boolean,
+        ): String {
+            val trimmed = rawText.trim()
+            if (trimmed.isEmpty()) return ""
+            if (mapLanguageCode(language) != "ja") return trimmed
+            return if (enableJapaneseNormalization) {
+                JapaneseTextNormalizer.normalize(trimmed, katakanaEnglish = true).trim()
+            } else {
+                val phoneSafe = JapaneseTextNormalizer.normalizePhoneNumbers(trimmed)
+                EnglishToKatakanaConverter.convert(phoneSafe).trim()
+            }
+        }
+
+        internal fun defaultMaxCharsForLanguage(language: String): Int =
+            if (mapLanguageCode(language) == "ja") MAX_JA_CHARS_PER_CALL else MAX_NON_JA_CHARS_PER_CALL
+
+        /**
+         * Conservative speech duration estimate (seconds) used to guard against NeuTTS Mini 1's
+         * hard 30-second per-call generation cap. Deliberately weights Kanji (~2.2 morae), digits
+         * (~2.0 morae), and punctuation pauses conservatively so slow cadence or Kanji-heavy text
+         * never gets silently truncated.
+         */
+        internal fun estimateSpeechDurationSeconds(text: String, language: String = "ja"): Double {
+            if (text.isBlank()) return 0.0
+            val isJa = mapLanguageCode(language) == "ja" || text.any { isKanji(it) || isKana(it) }
+            if (!isJa) {
+                var secs = 0.0
+                for (ch in text) {
+                    secs += when {
+                        ch in SENTENCE_END_PUNCT || ch == '.' -> 0.45
+                        ch in CLAUSE_PUNCT -> 0.20
+                        ch.isWhitespace() -> 0.04
+                        ch.isDigit() -> 0.35
+                        else -> 1.0 / NON_JA_CONSERVATIVE_CHARS_PER_SEC
+                    }
+                }
+                return secs
+            }
+            var morae = 0.0
+            for (ch in text) {
+                morae += when {
+                    ch in SENTENCE_END_PUNCT -> 3.0
+                    ch in CLAUSE_PUNCT || ch == '・' -> 1.5
+                    ch.isWhitespace() -> 0.4
+                    isKanji(ch) -> 2.2
+                    ch in '0'..'9' || ch in '０'..'９' -> 2.0
+                    ch in SMALL_KANA_CHARS -> 0.3
+                    isKana(ch) -> 1.0
+                    ch in 'A'..'Z' || ch in 'a'..'z' || ch in 'Ａ'..'Ｚ' || ch in 'ａ'..'ｚ' -> 0.6
+                    ch in CLOSING_BRACKETS_AND_QUOTES || ch == '「' || ch == '『' || ch == '（' || ch == '(' -> 0.3
+                    else -> 0.8
                 }
             }
+            return morae / JA_CONSERVATIVE_MORAE_PER_SEC
+        }
+
+        /**
+         * NeuTTS Mini 1 caps each single synthesis call at 30 seconds.
+         * Keep short/medium utterances in a single call for lowest TTFA, and split longer inputs
+         * conservatively below [targetMaxDurationSec] (default 20s) and [maxChars] along:
+         *  1. Sentence boundaries (`。`, `！`, `？`, `!`, `?`, `\n`, and sentence-ending `.`)
+         *  2. Clause boundaries (`、`, `,`, `；`, `：`, `　`, safe spaces that never split digit groups)
+         *  3. Safe hard split avoiding surrogate pairs and orphan small kana / closing punctuation
+         */
+        internal fun splitForMaxDuration(
+            text: String,
+            maxChars: Int = -1,
+            language: String = "ja",
+            targetMaxDurationSec: Double = TARGET_MAX_DURATION_SEC,
+        ): List<String> {
+            val cleaned = text.trim()
+            if (cleaned.isEmpty()) return emptyList()
+            val effectiveMaxChars = (if (maxChars > 0) maxChars else defaultMaxCharsForLanguage(language))
+                .coerceAtLeast(10)
+            val effectiveMaxSec = targetMaxDurationSec.coerceIn(5.0, HARD_MAX_DURATION_SEC - 2.0)
+
+            fun fitsBudget(piece: String): Boolean =
+                piece.length <= effectiveMaxChars &&
+                    estimateSpeechDurationSeconds(piece, language) <= effectiveMaxSec
+
+            if (fitsBudget(cleaned)) return listOf(cleaned)
+
+            val atomicUnits = ArrayList<String>()
+            for (sentence in splitIntoSentences(cleaned)) {
+                if (fitsBudget(sentence)) {
+                    atomicUnits.add(sentence)
+                } else {
+                    atomicUnits.addAll(splitOversizedSentence(sentence, ::fitsBudget))
+                }
+            }
+
+            if (atomicUnits.isEmpty()) return listOf(cleaned)
+
+            val packed = ArrayList<String>()
+            var current = ""
+            for (unit in atomicUnits) {
+                if (unit.isBlank()) continue
+                if (current.isEmpty()) {
+                    current = unit
+                    continue
+                }
+                val separator = if (needsSpaceBetween(current, unit)) " " else ""
+                val candidate = current + separator + unit
+                if (fitsBudget(candidate)) {
+                    current = candidate
+                } else {
+                    packed.add(current)
+                    current = unit
+                }
+            }
+            if (current.isNotEmpty()) packed.add(current)
+            return packed.ifEmpty { listOf(cleaned) }
+        }
+
+        private fun splitIntoSentences(text: String): List<String> {
+            val sentences = ArrayList<String>()
+            val buf = StringBuilder()
+            var i = 0
+            while (i < text.length) {
+                val ch = text[i]
+                if (ch == '\n') {
+                    val piece = buf.toString().trim()
+                    if (piece.isNotEmpty()) sentences.add(piece)
+                    buf.setLength(0)
+                    i++
+                    continue
+                }
+                buf.append(ch)
+                val isPeriodEnd = ch == '.' && (
+                    i == text.lastIndex ||
+                        text[i + 1].isWhitespace() ||
+                        text[i + 1] in CLOSING_BRACKETS_AND_QUOTES
+                    )
+                val isSentenceEnd = (ch in SENTENCE_END_PUNCT) || isPeriodEnd
+                if (isSentenceEnd) {
+                    // Keep consecutive terminators (e.g. `?!`, `!!`) and closing brackets/quotes attached
+                    while (i + 1 < text.length && (
+                            text[i + 1] in SENTENCE_END_PUNCT ||
+                                text[i + 1] == '.' ||
+                                text[i + 1] in CLOSING_BRACKETS_AND_QUOTES
+                            )
+                    ) {
+                        if (text[i + 1] == '\n') break
+                        i++
+                        buf.append(text[i])
+                    }
+                    val piece = buf.toString().trim()
+                    if (piece.isNotEmpty()) sentences.add(piece)
+                    buf.setLength(0)
+                }
+                i++
+            }
             val tail = buf.toString().trim()
-            if (tail.isNotEmpty()) result.add(tail)
-            return result.ifEmpty { listOf(cleaned) }
+            if (tail.isNotEmpty()) sentences.add(tail)
+            return sentences
+        }
+
+        private fun splitOversizedSentence(
+            sentence: String,
+            fitsBudget: (String) -> Boolean,
+        ): List<String> {
+            // 1. Split along strong clause punctuation (、, ，, ,, ;, :, full-width space)
+            val clauses = splitByDelimiter(sentence) { idx, ch -> ch in CLAUSE_PUNCT }
+            val result = ArrayList<String>()
+            for (clause in clauses) {
+                if (fitsBudget(clause)) {
+                    result.add(clause)
+                } else {
+                    // 2. Split along safe ASCII spaces without splitting space-separated phone digit groups
+                    val spaceParts = splitByDelimiter(clause) { idx, ch ->
+                        ch == ' ' && !isBetweenDigits(clause, idx)
+                    }
+                    for (part in spaceParts) {
+                        if (fitsBudget(part)) {
+                            result.add(part)
+                        } else {
+                            // 3. Last-resort safe hard split
+                            result.addAll(hardSplitPiece(part, fitsBudget))
+                        }
+                    }
+                }
+            }
+            return result
+        }
+
+        private fun splitByDelimiter(
+            text: String,
+            isSplitChar: (index: Int, ch: Char) -> Boolean,
+        ): List<String> {
+            val pieces = ArrayList<String>()
+            val buf = StringBuilder()
+            var i = 0
+            while (i < text.length) {
+                val ch = text[i]
+                buf.append(ch)
+                if (isSplitChar(i, ch)) {
+                    while (i + 1 < text.length && text[i + 1] in CLOSING_BRACKETS_AND_QUOTES) {
+                        i++
+                        buf.append(text[i])
+                    }
+                    val piece = buf.toString().trim()
+                    if (piece.isNotEmpty()) pieces.add(piece)
+                    buf.setLength(0)
+                }
+                i++
+            }
+            val tail = buf.toString().trim()
+            if (tail.isNotEmpty()) pieces.add(tail)
+            return pieces
+        }
+
+        private fun hardSplitPiece(
+            piece: String,
+            fitsBudget: (String) -> Boolean,
+        ): List<String> {
+            val out = ArrayList<String>()
+            var remaining = piece.trim()
+            while (remaining.isNotEmpty()) {
+                if (fitsBudget(remaining)) {
+                    out.add(remaining)
+                    break
+                }
+                var cut = remaining.length - 1
+                while (cut > 1 && !fitsBudget(remaining.substring(0, cut))) {
+                    cut--
+                }
+                // Avoid splitting inside a UTF-16 surrogate pair
+                if (cut > 1 && Character.isHighSurrogate(remaining[cut - 1])) {
+                    cut--
+                }
+                // Avoid stranding small kana, prolonged mark, or closing punctuation at start of next chunk
+                var adjusted = cut
+                while (adjusted > 2 && remaining[adjusted] in NO_LINE_START_CHARS) {
+                    adjusted--
+                }
+                val finalCut = if (adjusted > 1) adjusted else cut.coerceAtLeast(1)
+                val head = remaining.substring(0, finalCut).trim()
+                if (head.isNotEmpty()) out.add(head)
+                remaining = remaining.substring(finalCut).trim()
+            }
+            return out
+        }
+
+        private fun isBetweenDigits(text: String, spaceIdx: Int): Boolean {
+            if (spaceIdx <= 0 || spaceIdx >= text.lastIndex) return false
+            val prev = text[spaceIdx - 1]
+            val next = text[spaceIdx + 1]
+            return (prev in '0'..'9' || prev in '０'..'９') &&
+                (next in '0'..'9' || next in '０'..'９')
+        }
+
+        private fun needsSpaceBetween(left: String, right: String): Boolean {
+            val lastLeft = left.lastOrNull() ?: return false
+            val firstRight = right.firstOrNull() ?: return false
+            val leftAscii = lastLeft.code < 128 && (lastLeft.isLetterOrDigit() || lastLeft in ".!?,;:")
+            val rightAscii = firstRight.code < 128 && firstRight.isLetterOrDigit()
+            return leftAscii && rightAscii
+        }
+
+        private fun isKanji(ch: Char): Boolean {
+            val code = ch.code
+            return (code in 0x4E00..0x9FFF) ||
+                (code in 0x3400..0x4DBF) ||
+                (code in 0xF900..0xFAFF) ||
+                ch == '々' || ch == 'ヶ' || ch == 'ヵ' || ch == '〇'
+        }
+
+        private fun isKana(ch: Char): Boolean {
+            val code = ch.code
+            return (code in 0x3040..0x309F) || (code in 0x30A0..0x30FF)
         }
 
         private fun readCompanionTranscript(mtvFile: File): String? {

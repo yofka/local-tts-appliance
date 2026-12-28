@@ -28,6 +28,7 @@ object EnglishToKatakanaConverter {
     const val BUNDLED_ASSET_PATH = "ja_katakana/en_katakana_words.tsv"
 
     private val tagSplitRegex = Regex("""(\[[^\[\]]+])""")
+    private val celsiusAfterNumberRegex = Regex("""(?<=[0-9０-９])°C(?![A-Za-z0-9])""")
     // Matches contiguous Latin words (including internal apostrophes like don't / Apple's) or mixed alpha-digit tokens like S26 / 4K / LFM3
     private val latinTokenRegex = Regex("""[A-Za-zＡ-Ｚａ-ｚ][A-Za-zＡ-Ｚａ-ｚ0-9'’]*|[0-9]+[A-Za-zＡ-Ｚａ-ｚ][A-Za-zＡ-Ｚａ-ｚ0-9]*""")
     private val camelOrDigitSplitRegex = Regex("""(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])""")
@@ -116,6 +117,7 @@ object EnglishToKatakanaConverter {
     private fun convertSegment(segment: String): String {
         if (!containsLatinLetter(segment)) return segment
         var text = normalizeFullWidthLatin(segment)
+        text = celsiusAfterNumberRegex.replace(text, "度")
 
         // 1. Multi-word phrases (longest first) so common collocations read naturally
         for ((regex, replacement) in MULTI_WORD_PATTERNS) {
@@ -131,6 +133,9 @@ object EnglishToKatakanaConverter {
     internal fun convertToken(rawToken: String): String {
         val token = rawToken.replace('’', '\'')
         val lower = token.lowercase(Locale.ROOT)
+
+        // Exact case-sensitive short all-caps acronyms that collide with lowercase English words (e.g., IT vs it, US vs us)
+        CASE_SENSITIVE_ACRONYMS[token]?.let { return it }
 
         // Direct lookup (priority supplement -> bundled chibi-yomi dictionary)
         lookupExact(lower)?.let { return it }
@@ -174,10 +179,14 @@ object EnglishToKatakanaConverter {
     }
 
     private fun convertSimpleWordPart(part: String): String {
+        CASE_SENSITIVE_ACRONYMS[part]?.let { return it }
         val lower = part.lowercase(Locale.ROOT)
         lookupExact(lower)?.let { return it }
         if (part.all { it in 'A'..'Z' } && part.length in 1..5) {
             return spellAcronym(part)
+        }
+        if (part.length == 1 && part[0] in 'a'..'z') {
+            return spellAcronym(part.uppercase(Locale.ROOT))
         }
         if (part.all { it in 'A'..'Z' || it in 'a'..'z' }) {
             lookupInflected(lower)?.let { return it }
@@ -544,6 +553,28 @@ object EnglishToKatakanaConverter {
         "you've" to "ユーブ",
     )
 
+    private val CASE_SENSITIVE_ACRONYMS: Map<String, String> = mapOf(
+        "IT" to "アイティー",
+        "US" to "ユーエス",
+        "UK" to "ユーケー",
+        "PC" to "ピーシー",
+        "TV" to "ティーブイ",
+        "VR" to "ブイアール",
+        "AR" to "エーアール",
+        "XR" to "エックスアール",
+        "PR" to "ピーアール",
+        "CM" to "シーエム",
+        "AM" to "エーエム",
+        "PM" to "ピーエム",
+    )
+
+    private fun compileMultiWordPattern(src: String): Regex {
+        val body = src.split(' ').joinToString("[ \\t　]+") { Regex.escape(it) }
+        val prefix = if (src.firstOrNull()?.isLetterOrDigit() == true) "(?<![A-Za-z0-9])" else ""
+        val suffix = if (src.lastOrNull()?.isLetterOrDigit() == true) "(?![A-Za-z0-9])" else ""
+        return Regex("$prefix$body$suffix", RegexOption.IGNORE_CASE)
+    }
+
     private val MULTI_WORD_PATTERNS: List<Pair<Regex, String>> = listOf(
         "Thank you" to "サンキュー",
         "Good morning" to "グッドモーニング",
@@ -560,6 +591,41 @@ object EnglishToKatakanaConverter {
         "Speech-to-Speech" to "スピーチトゥースピーチ",
         "Galaxy S26 Ultra" to "ギャラクシー エス26 ウルトラ",
         "Galaxy S25 Ultra" to "ギャラクシー エス25 ウルトラ",
+        "MacBook Air" to "マックブック エアー",
+        "MacBook Pro" to "マックブック プロ",
+        "iPad Air" to "アイパッド エアー",
+        "iPad Pro" to "アイパッド プロ",
+        "Apple Watch" to "アップルウォッチ",
+        "AirPods Pro" to "エアポッズ プロ",
+        "Visual Studio Code" to "ビジュアルスタジオコード",
+        "VS Code" to "ブイエスコード",
+        "GitHub Copilot" to "ギットハブ コパイロット",
+        "GitHub Actions" to "ギットハブ アクションズ",
+        "Unreal Engine" to "アンリアルエンジン",
+        "Unity Editor" to "ユニティ エディター",
+        "Open JTalk" to "オープンジェートーク",
+        "NeuTTS Mini 1" to "ニューティーティーエス ミニ 1",
+        "NeuTTS Mini" to "ニューティーティーエス ミニ",
+        "Android Studio" to "アンドロイドスタジオ",
+        "Google Pixel" to "グーグル ピクセル",
+        "Google Maps" to "グーグルマップ",
+        "Google Drive" to "グーグルドライブ",
+        "Google Cloud" to "グーグルクラウド",
+        "Google Play" to "グーグルプレイ",
+        "App Store" to "アップストア",
+        "Nintendo Switch" to "ニンテンドースイッチ",
+        "Amazon Prime" to "アマゾンプライム",
+        "YouTube Music" to "ユーチューブ ミュージック",
+        "Pull Request" to "プルリクエスト",
+        "ChatGPT Plus" to "チャットジーピーティー プラス",
+        "Claude Code" to "クロード コード",
+        "GPT-4o" to "ジーピーティー4オー",
+        "Next.js" to "ネクストジェーエス",
+        "Node.js" to "ノードジェーエス",
+        "Vue.js" to "ビュージェーエス",
+        "React.js" to "リアクトジェーエス",
+        "C++" to "シープラスプラス",
+        "C#" to "シーシャープ",
         "Irodori-TTS" to "イロドリティーティーエス",
         "Qwen3-TTS" to "キューウェン3ティーティーエス",
         "LFM3-Audio-2B" to "エルエフエム3 オーディオ 2ビー",
@@ -571,7 +637,7 @@ object EnglishToKatakanaConverter {
         "llama.cpp" to "ラマシーピーピー",
         "ONNX Runtime" to "オニキスランタイム",
     ).sortedByDescending { it.first.length }.map { (src, dst) ->
-        Regex("(?<![A-Za-z0-9])${Regex.escape(src)}(?![A-Za-z0-9])", RegexOption.IGNORE_CASE) to dst
+        compileMultiWordPattern(src) to dst
     }
 
     /**
@@ -699,6 +765,48 @@ object EnglishToKatakanaConverter {
         "kubernetes" to "クバネティス",
         "github" to "ギットハブ",
         "git" to "ギット",
+        "unity" to "ユニティ",
+        "godot" to "ゴドー",
+        "line" to "ライン",
+        "notion" to "ノーション",
+        "cursor" to "カーソル",
+        "vscode" to "ブイエスコード",
+        "xcode" to "エックスコード",
+        "ollama" to "オラマ",
+        "pytorch" to "パイトーチ",
+        "tensorflow" to "テンソルフロー",
+        "huggingface" to "ハギングフェイス",
+        "perplexity" to "パープレキシティ",
+        "grok" to "グロック",
+        "sora" to "ソラ",
+        "firebase" to "ファイアベース",
+        "supabase" to "スーパベース",
+        "vercel" to "バーセル",
+        "golang" to "ゴーラング",
+        "nextjs" to "ネクストジェーエス",
+        "ipados" to "アイパッドオーエス",
+        "watchos" to "ウォッチオーエス",
+        "visionos" to "ビジョンオーエス",
+        "openjtalk" to "オープンジェートーク",
+        "js" to "ジェーエス",
+        "ts" to "ティーエス",
+        "sns" to "エスエヌエス",
+        "aws" to "エーダブリューエス",
+        "gcp" to "ジーシーピー",
+        "cli" to "シーエルアイ",
+        "gui" to "ジーユーアイ",
+        "ide" to "アイディーイー",
+        "stt" to "エスティーティー",
+        "ssd" to "エスエスディー",
+        "hdd" to "エイチディーディー",
+        "hdmi" to "エイチディーエムアイ",
+        "oled" to "オーエルイーディー",
+        "sim" to "シム",
+        "esim" to "イーシム",
+        "ram" to "ラム",
+        "rom" to "ロム",
+        "iot" to "アイオーティー",
+        "saas" to "サース",
         "ttfa" to "ティーティーエフエー",
         "rtf" to "アールティーエフ",
         "pcm" to "ピーシーエム",

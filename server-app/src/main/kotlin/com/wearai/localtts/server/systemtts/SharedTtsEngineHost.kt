@@ -23,6 +23,7 @@ import com.wearai.localtts.server.engine.PcmAudioChunk
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.engine.VoiceProfile
 import com.wearai.localtts.server.service.ResourceMonitor
@@ -673,6 +674,7 @@ class SharedTtsEngineHost(
             is PokkaTtsEngine -> engine.runtimeDiagnostics
             is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
             is ChibiTtsEngine -> engine.runtimeDiagnostics
+            is SerifuTtsEngine -> engine.runtimeDiagnostics
             else -> ""
         }
 
@@ -768,6 +770,11 @@ class SharedTtsEngineHost(
                     }
                 }
                 is ChibiTtsEngine -> {
+                    if (voiceId.isNotBlank()) {
+                        engine.setActiveVoice(voiceId)
+                    }
+                }
+                is SerifuTtsEngine -> {
                     if (voiceId.isNotBlank()) {
                         engine.setActiveVoice(voiceId)
                     }

@@ -123,5 +123,77 @@ class TestDictionaryHelper(unittest.TestCase):
             self.assertEqual(count, 2)
 
 
+class TestAutomationDataIntegrity(unittest.TestCase):
+    def test_watch_targets_schema(self) -> None:
+        targets = json.loads((AUTOMATION_DIR / "watch_targets.json").read_text(encoding="utf-8"))
+        self.assertEqual(targets.get("schema_version"), 1)
+        repos = targets.get("github_repos", [])
+        self.assertGreater(len(repos), 0)
+        seen_repos = set()
+        for spec in repos:
+            repo = spec.get("repo", "")
+            self.assertTrue(repo and "/" in repo, f"Invalid repo spec: {spec}")
+            self.assertNotIn(repo, seen_repos, f"Duplicate repo in watch_targets.json: {repo}")
+            seen_repos.add(repo)
+            self.assertIn(spec.get("check"), {"releases", "commits"})
+            self.assertIsInstance(spec.get("related_engines"), list)
+        self.assertIn("bgub/pokka", seen_repos)
+        self.assertIn("w-okada/irodori-tts-server", seen_repos)
+
+        hf_queries = targets.get("huggingface_queries", [])
+        self.assertGreater(len(hf_queries), 0)
+        seen_q = set()
+        for q in hf_queries:
+            name = q.get("name", "")
+            self.assertTrue(name)
+            self.assertNotIn(name, seen_q)
+            seen_q.add(name)
+            self.assertIsInstance(q.get("params"), dict)
+
+    def test_radar_ledger_jsonl_valid(self) -> None:
+        rows = ledger.read_jsonl(ledger.RADAR_LEDGER_PATH)
+        self.assertGreater(len(rows), 0)
+        valid_tracks = {"A", "B", "C", "watch"}
+        valid_statuses = {"adopted", "queued", "watching", "rejected", "pr_opened"}
+        for row in rows:
+            for key in ("id", "recorded_at", "source", "title", "url", "track", "status", "summary"):
+                self.assertIn(key, row)
+            self.assertTrue(isinstance(row["id"], str) and row["id"])
+            self.assertIn(row["track"], valid_tracks)
+            self.assertIn(row["status"], valid_statuses)
+        latest = ledger.latest_by_id(rows)
+        self.assertIn("hf:model:erlidev/serifu-tts", latest)
+        self.assertIn("report:neutts-mini-1-ja-eval-20261227", latest)
+        self.assertIn("hf:model:KittenML/multimodal.cpp-ggufs", latest)
+        self.assertIn("gh:release:bgub/pokka:1.0.5", latest)
+        self.assertIn("gh:repo:w-okada/irodori-tts-server:2026-12-27", latest)
+
+    def test_queue_jsonl_valid(self) -> None:
+        rows = ledger.read_jsonl(ledger.QUEUE_PATH)
+        self.assertGreater(len(rows), 0)
+        valid_tracks = {"B", "C"}
+        valid_statuses = {"pending", "in_progress", "done", "skipped", "failed"}
+        for row in rows:
+            for key in ("id", "created_at", "updated_at", "track", "priority", "engine", "title", "url", "requires_device", "plan", "status"):
+                self.assertIn(key, row)
+            self.assertIn(row["track"], valid_tracks)
+            self.assertIn(row["status"], valid_statuses)
+            self.assertGreaterEqual(int(row["priority"]), 1)
+            self.assertLessEqual(int(row["priority"]), 10)
+        latest = ledger.latest_by_id(rows)
+        self.assertIn("poc-serifu-tts-onnx", latest)
+        self.assertIn("opt-neutts-mini-ja-preprocess-and-30s-split", latest)
+        self.assertIn("opt-pokka-105-rust-memory", latest)
+
+    def test_experiment_log_jsonl_valid(self) -> None:
+        rows = ledger.read_jsonl(ledger.EXPERIMENT_LOG_PATH)
+        self.assertGreater(len(rows), 0)
+        for row in rows:
+            for key in ("id", "recorded_at", "engine", "decision", "metrics", "summary"):
+                self.assertIn(key, row)
+            self.assertIn(row["decision"], {"accepted", "rejected", "inconclusive"})
+            self.assertIsInstance(row["metrics"], dict)
+
+
 if __name__ == "__main__":
     unittest.main()

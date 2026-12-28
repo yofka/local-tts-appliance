@@ -9,6 +9,7 @@ import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
 import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import kotlinx.serialization.Serializable
 import java.util.Locale
 import kotlin.math.abs
@@ -231,6 +232,16 @@ object EffectiveBackendResolver {
                 shortBadge = "CPU Wasm",
                 displayLabel = "CPU (V8 WebAssembly SIMD)",
                 configuredThreads = null,
+                fallbackNote = if (requested != EngineBackend.CPU) "${requested.name}非対応→CPU固定" else null,
+                rawDiagnostics = diagFirstLine,
+            )
+
+            SerifuTtsEngine.ENGINE_ID -> EffectiveBackendInfo(
+                requestedBackend = requested.name,
+                actualAccelerator = AcceleratorKind.CPU,
+                shortBadge = threads?.let { "CPU ${it}T" } ?: "CPU",
+                displayLabel = "CPU (Serifu ONNX, ${threads ?: "?"}T)",
+                configuredThreads = threads,
                 fallbackNote = if (requested != EngineBackend.CPU) "${requested.name}非対応→CPU固定" else null,
                 rawDiagnostics = diagFirstLine,
             )
