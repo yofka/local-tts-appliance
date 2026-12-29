@@ -7,15 +7,16 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $NeuTtsRoot = Join-Path $RepoRoot "server-app\third_party\neutts"
 $RuntimeDir = Join-Path $NeuTtsRoot "runtime"
-$BuildDir = Join-Path $RuntimeDir "build-android-arm64"
+# Short build path avoids Windows 260-char MAX_PATH failures in KleidiAI ukernel filenames.
+$BuildDir = Join-Path ([System.IO.Path]::GetTempPath()) "neutts-arm64"
 $StageIncludeDir = Join-Path $RepoRoot "server-app\third_party\neutts-stage\include"
 $JniLibsDir = Join-Path $RepoRoot "server-app\src\main\jniLibs\arm64-v8a"
 $AssetsNeuTtsDir = Join-Path $RepoRoot "server-app\src\main\assets\neutts"
 
 if (-not (Test-Path (Join-Path $RuntimeDir "CMakeLists.txt"))) {
-    Write-Host "[neutts] Cloning neuphonic/neutts v2.0.0..."
+    Write-Host "[neutts] Cloning neuphonic/neutts v2.1.0..."
     New-Item -ItemType Directory -Force -Path (Split-Path $NeuTtsRoot) | Out-Null
-    git clone --depth 1 --branch v2.0.0 https://github.com/neuphonic/neutts.git $NeuTtsRoot
+    git clone --depth 1 --branch v2.1.0 https://github.com/neuphonic/neutts.git $NeuTtsRoot
     if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
 }
 
@@ -137,7 +138,7 @@ endif()
 $IcuSrcCmake = ($IcuSrcDir -replace "\\", "/")
 $IcuDatCmake = ($IcuTrimmedDat -replace "\\", "/")
 
-Write-Host "[neutts] Configuring CMake for Android arm64-v8a (fp16+dotprod, telemetry OFF, 16KB page align)..."
+Write-Host "[neutts] Configuring CMake for Android arm64-v8a (fp16+dotprod + KleidiAI, telemetry OFF, 16KB page align)..."
 & $CmakeExe `
     -S $RuntimeDir `
     -B $BuildDir `
@@ -150,6 +151,7 @@ Write-Host "[neutts] Configuring CMake for Android arm64-v8a (fp16+dotprod, tele
     "-DCMAKE_BUILD_TYPE=Release" `
     "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384" `
     "-DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod" `
+    "-DGGML_CPU_KLEIDIAI=ON" `
     "-DNEUTTS_SHARED=ON" `
     "-DNEUTTS_CLI=OFF" `
     "-DNEUTTS_TESTS=OFF" `
@@ -188,8 +190,16 @@ Copy-Item -Recurse -Force (Join-Path $BuildDir "neutts-data") $StagedDataDir
 $StagedVoicesDir = Join-Path $AssetsNeuTtsDir "voices"
 New-Item -ItemType Directory -Force -Path $StagedVoicesDir | Out-Null
 $SrcVoicesDir = Join-Path $NeuTtsRoot "neutts\voices"
-foreach ($v in @("haruka.mtv", "kenji.mtv", "amelia.mtv", "oscar.mtv", "voices.json")) {
-    Copy-Item -Force (Join-Path $SrcVoicesDir $v) (Join-Path $StagedVoicesDir $v)
+foreach ($v in @(
+    "haruka.mtv", "ren.mtv", "kenji.mtv",
+    "nora.mtv", "arthur.mtv", "amelia.mtv", "oscar.mtv",
+    "valeria.mtv", "javier.mtv", "lucia.mtv", "carmen.mtv", "diego.mtv",
+    "voices.json"
+)) {
+    $srcPath = Join-Path $SrcVoicesDir $v
+    if (Test-Path $srcPath) {
+        Copy-Item -Force $srcPath (Join-Path $StagedVoicesDir $v)
+    }
 }
 
 Write-Host "[OK] Staged libneutts.so -> $StagedSo ($([math]::Round((Get-Item $StagedSo).Length / 1MB, 2)) MB)"

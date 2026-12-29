@@ -653,11 +653,18 @@ class IrodoriCpuNativeEngine(
         }
 
         internal fun floatToPcm16Le(samples: FloatArray): ByteArray {
+            // Aratako/Irodori-TTS #92: scale full-scale overshoots uniformly by peak to avoid PCM clipping
+            var peak = 0.0f
+            for (s in samples) {
+                val a = kotlin.math.abs(s)
+                if (a.isFinite() && a > peak) peak = a
+            }
+            val gain = if (peak > 1.0f) 1.0f / peak else 1.0f
             val out = ByteArray(samples.size * 2)
             val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
             for (s in samples) {
-                val clamped = s.coerceIn(-1.0f, 1.0f)
-                bb.putShort((clamped * 32767.0f).roundToInt().toShort())
+                val scaled = if (s.isFinite()) (s * gain).coerceIn(-1.0f, 1.0f) else 0.0f
+                bb.putShort((scaled * 32767.0f).roundToInt().toShort())
             }
             return out
         }

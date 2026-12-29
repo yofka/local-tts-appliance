@@ -625,6 +625,7 @@ class SharedTtsEngineHost(
         }
 
         private fun createDefaultHost(appContext: Context): SharedTtsEngineHost {
+            com.wearai.localtts.server.engine.IrodoriV5TokenSplits.ensureLoaded(appContext)
             val prefs = SystemTtsPreferences(appContext)
             val registry = EngineRegistry(
                 guideTtsFactory = { AndroidSystemTtsSource(appContext) },

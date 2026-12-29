@@ -147,6 +147,7 @@ class TtsForegroundService : Service() {
             voicesDir = internalVoices,
             extraVoicesDirs = listOfNotNull(externalVoices),
         )
+        com.wearai.localtts.server.engine.IrodoriV5TokenSplits.ensureLoaded(applicationContext)
         engineRegistry = EngineRegistry(
             guideTtsFactory = { AndroidSystemTtsSource(applicationContext) },
             phononBackendFactory = { NativePhononRuntimeBackend(applicationContext) },

@@ -290,7 +290,7 @@ class NativeNeuTtsRuntimeBackend(
     private fun ensureAssetsExtracted(): File? {
         val appCtx = context?.applicationContext ?: return null
         val targetRoot = File(appCtx.filesDir, "neutts_assets")
-        val marker = File(targetRoot, ".extracted_v2_0_1")
+        val marker = File(targetRoot, ".extracted_v2_1_0")
         if (marker.isFile && File(targetRoot, "neutts-data").isDirectory) {
             extractedAssetsDir = targetRoot
             return targetRoot
@@ -659,58 +659,103 @@ class NeuTtsMiniEngine(
                 description = "NeuTTS Mini 1 公式日本語女性ボイス (.mtv 同梱)",
             ),
             NeuTtsBuiltinVoiceSpec(
+                id = "ren",
+                displayName = "Ren (日本語・男性・v2.1標準)",
+                language = "ja",
+                locale = "ja-JP",
+                gender = "male",
+                transcript = "そのため、単にラベルとして表記が追加されがちです",
+                description = "NeuTTS 2.1 公式日本語男性ボイス (.mtv 同梱・ノイズ除去済)",
+            ),
+            NeuTtsBuiltinVoiceSpec(
                 id = "kenji",
-                displayName = "Kenji (日本語・男性・標準)",
+                displayName = "Kenji (日本語・男性・v2.0互換)",
                 language = "ja",
                 locale = "ja-JP",
                 gender = "male",
                 transcript = "昆虫という呼称を正式な意味で使用しています。",
-                description = "NeuTTS Mini 1 公式日本語男性ボイス (.mtv 同梱)",
+                description = "NeuTTS 2.0 日本語男性ボイス (.mtv 同梱・互換維持)",
+            ),
+            NeuTtsBuiltinVoiceSpec(
+                id = "nora",
+                displayName = "Nora (英語・女性・v2.1標準)",
+                language = "en",
+                locale = "en-US",
+                gender = "female",
+                transcript = "The cell is the basic unit of all living things, and all organisms are",
+                description = "NeuTTS 2.1 公式英語女性ボイス (.mtv 同梱・ノイズ除去済)",
+            ),
+            NeuTtsBuiltinVoiceSpec(
+                id = "arthur",
+                displayName = "Arthur (英語・男性・v2.1標準)",
+                language = "en",
+                locale = "en-GB",
+                gender = "male",
+                transcript = "People look, but no one ever finds it.",
+                description = "NeuTTS 2.1 公式英語男性ボイス (.mtv 同梱・ノイズ除去済)",
             ),
             NeuTtsBuiltinVoiceSpec(
                 id = "amelia",
-                displayName = "Amelia (英語・女性)",
+                displayName = "Amelia (英語・女性・v2.0互換)",
                 language = "en",
                 locale = "en-US",
                 gender = "female",
                 transcript = "It is part of the National Underground Railroad Network",
-                description = "NeuTTS Mini 1 公式英語女性ボイス (.mtv 同梱)",
+                description = "NeuTTS 2.0 英語女性ボイス (.mtv 同梱・互換維持)",
             ),
             NeuTtsBuiltinVoiceSpec(
                 id = "oscar",
-                displayName = "Oscar (英語・男性)",
+                displayName = "Oscar (英語・男性・v2.0互換)",
                 language = "en",
                 locale = "en-US",
                 gender = "male",
                 transcript = "Bitcoin mining can be done with graphics cards",
-                description = "NeuTTS Mini 1 公式英語男性ボイス (.mtv 同梱)",
+                description = "NeuTTS 2.0 英語男性ボイス (.mtv 同梱・互換維持)",
+            ),
+            NeuTtsBuiltinVoiceSpec(
+                id = "valeria",
+                displayName = "Valeria (スペイン語・女性・v2.1標準)",
+                language = "es",
+                locale = "es-ES",
+                gender = "female",
+                transcript = "cella, que quiere decir cuarto pequeño.",
+                description = "NeuTTS 2.1 公式スペイン語女性ボイス (.mtv 同梱・ノイズ除去済)",
+            ),
+            NeuTtsBuiltinVoiceSpec(
+                id = "javier",
+                displayName = "Javier (スペイン語・男性・v2.1標準)",
+                language = "es",
+                locale = "es-ES",
+                gender = "male",
+                transcript = "Calificó de «habladuría política y boberías»",
+                description = "NeuTTS 2.1 公式スペイン語男性ボイス (.mtv 同梱・ノイズ除去済)",
             ),
             NeuTtsBuiltinVoiceSpec(
                 id = "lucia",
-                displayName = "Lucia (スペイン語・女性)",
+                displayName = "Lucia (スペイン語・女性・v2.0互換)",
                 language = "es",
                 locale = "es-ES",
                 gender = "female",
                 transcript = "en las aves que todavía las asemejan a los dinosaurios.",
-                description = "NeuTTS Mini 1 公式スペイン語女性ボイス (.mtv 同梱)",
+                description = "NeuTTS 2.0 スペイン語女性ボイス (.mtv 同梱・互換維持)",
             ),
             NeuTtsBuiltinVoiceSpec(
                 id = "carmen",
-                displayName = "Carmen (スペイン語・女性2)",
+                displayName = "Carmen (スペイン語・女性2・v2.0互換)",
                 language = "es",
                 locale = "es-ES",
                 gender = "female",
                 transcript = "Un ejemplo es visitar, tomar fotografías",
-                description = "NeuTTS Mini 1 公式スペイン語女性ボイス (.mtv 同梱)",
+                description = "NeuTTS 2.0 スペイン語女性ボイス (.mtv 同梱・互換維持)",
             ),
             NeuTtsBuiltinVoiceSpec(
                 id = "diego",
-                displayName = "Diego (スペイン語・男性)",
+                displayName = "Diego (スペイン語・男性・v2.0互換)",
                 language = "es",
                 locale = "es-ES",
                 gender = "male",
                 transcript = "Sus adeptos se proponen adoptar ciertas formas de vida",
-                description = "NeuTTS Mini 1 公式スペイン語男性ボイス (.mtv 同梱)",
+                description = "NeuTTS 2.0 スペイン語男性ボイス (.mtv 同梱・互換維持)",
             ),
         )
 
@@ -718,8 +763,8 @@ class NeuTtsMiniEngine(
             BUILTIN_VOICES.associateBy { it.id }
 
         fun defaultVoiceIdForLanguage(lang: String): String = when (mapLanguageCode(lang).substringBefore('-')) {
-            "en" -> "amelia"
-            "es" -> "lucia"
+            "en" -> "nora"
+            "es" -> "valeria"
             else -> DEFAULT_VOICE_ID
         }
 

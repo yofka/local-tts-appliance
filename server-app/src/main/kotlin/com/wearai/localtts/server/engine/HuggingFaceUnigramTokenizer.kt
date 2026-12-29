@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.engine
 
+import android.content.Context
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -8,8 +9,82 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
 import kotlin.math.min
+
+/**
+ * Bundled dictionary of 1,644 single-token words that Aratako/Irodori-TTS v5 misreads as one
+ * token, mapped to shorter replacement pieces or better-trained letter-case variants
+ * (ported from `Aratako/Irodori-TTS` PR #88 `irodori_tts/v5_token_splits.tsv`, MIT License).
+ */
+object IrodoriV5TokenSplits {
+    const val BUNDLED_ASSET_PATH = "irodori/v5_token_splits.tsv"
+
+    @Volatile
+    private var splitsByPiece: Map<String, List<String>> = emptyMap()
+
+    @Volatile
+    private var assetLoadAttempted: Boolean = false
+
+    private val loadLock = Any()
+
+    val isLoaded: Boolean
+        get() = splitsByPiece.isNotEmpty()
+
+    val entryCount: Int
+        get() = splitsByPiece.size
+
+    fun currentSplits(): Map<String, List<String>> = splitsByPiece
+
+    fun ensureLoaded(context: Context?) {
+        if (splitsByPiece.isNotEmpty() || context == null) return
+        synchronized(loadLock) {
+            if (splitsByPiece.isNotEmpty() || assetLoadAttempted) return
+            assetLoadAttempted = true
+            runCatching {
+                context.applicationContext.assets.open(BUNDLED_ASSET_PATH).use { stream ->
+                    loadFromStream(stream)
+                }
+            }
+        }
+    }
+
+    fun loadFromFile(file: File): Int {
+        if (!file.isFile) return 0
+        return file.inputStream().use { loadFromStream(it) }
+    }
+
+    fun loadFromStream(stream: InputStream): Int {
+        val parsed = parseTsv(BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText())
+        if (parsed.isNotEmpty()) {
+            splitsByPiece = parsed
+        }
+        return parsed.size
+    }
+
+    fun parseTsv(tsvText: String): Map<String, List<String>> {
+        val out = LinkedHashMap<String, List<String>>(2048)
+        tsvText.lineSequence().forEach { rawLine ->
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+            val tabIdx = rawLine.indexOf('\t')
+            if (tabIdx <= 0 || tabIdx >= rawLine.lastIndex) return@forEach
+            val word = rawLine.substring(0, tabIdx)
+            val rest = rawLine.substring(tabIdx + 1).substringBefore('\t').trimEnd('\r', '\n')
+            if (word.isEmpty() || rest.isEmpty()) return@forEach
+            val parts = rest.split('|')
+            if (parts.isEmpty() || parts.any { it.isEmpty() }) return@forEach
+            val joined = parts.joinToString("")
+            if (joined.length != word.length || !joined.equals(word, ignoreCase = true)) return@forEach
+            if (parts.size == 1 && parts[0] == word) return@forEach
+            out[word] = parts
+        }
+        return out
+    }
+}
 
 /**
  * Pure-Kotlin loader and encoder for Hugging Face `tokenizer.json` SentencePiece Unigram models
@@ -20,6 +95,7 @@ import kotlin.math.min
  *  - Viterbi DP maximum-likelihood segmentation over the Unigram vocabulary
  *  - UTF-8 `<0xXX>` byte fallback for out-of-vocabulary characters
  *  - Optional BOS (`<s>`) prepending per `config.json`'s `text_add_bos`
+ *  - Optional Irodori v5 misread single-token replacement (`v5_token_splits.tsv`, PR #88)
  */
 class HuggingFaceUnigramTokenizer private constructor(
     private val pieceToId: Map<String, Int>,
@@ -34,10 +110,48 @@ class HuggingFaceUnigramTokenizer private constructor(
     private val byteTokenIds: IntArray,
     private val metaspaceReplacement: String?,
     private val metaspacePrepend: Boolean,
+    private val tokenSplitsById: Map<Int, LongArray> = emptyMap(),
 ) {
     val vocabSize: Int get() = scores.size
+    val tokenSplitCount: Int get() = tokenSplitsById.size
 
-    fun encode(text: String, addBos: Boolean = true): LongArray {
+    fun withTokenSplits(splitsByPiece: Map<String, List<String>>): HuggingFaceUnigramTokenizer {
+        if (splitsByPiece.isEmpty()) return this
+        val compiled = HashMap<Int, LongArray>(splitsByPiece.size * 2)
+        for ((word, parts) in splitsByPiece) {
+            val srcId = pieceToId[word] ?: continue
+            val repIds = LongArray(parts.size)
+            var allFound = true
+            for (i in parts.indices) {
+                val id = pieceToId[parts[i]]
+                if (id == null) {
+                    allFound = false
+                    break
+                }
+                repIds[i] = id.toLong()
+            }
+            if (allFound) {
+                compiled[srcId] = repIds
+            }
+        }
+        return HuggingFaceUnigramTokenizer(
+            pieceToId = pieceToId,
+            scores = scores,
+            maxPieceLength = maxPieceLength,
+            unkPenalty = unkPenalty,
+            unkTokenId = unkTokenId,
+            bosTokenId = bosTokenId,
+            eosTokenId = eosTokenId,
+            padTokenId = padTokenId,
+            byteFallback = byteFallback,
+            byteTokenIds = byteTokenIds,
+            metaspaceReplacement = metaspaceReplacement,
+            metaspacePrepend = metaspacePrepend,
+            tokenSplitsById = compiled,
+        )
+    }
+
+    fun encode(text: String, addBos: Boolean = true, applyTokenSplits: Boolean = false): LongArray {
         val out = ArrayList<Long>(text.length + 2)
         if (addBos && bosTokenId != null) {
             out.add(bosTokenId.toLong())
@@ -47,7 +161,8 @@ class HuggingFaceUnigramTokenizer private constructor(
         }
 
         val preprocessed = applyPreTokenizer(text)
-        encodeUnigramViterbi(preprocessed, out)
+        val activeSplits = if (applyTokenSplits && tokenSplitsById.isNotEmpty()) tokenSplitsById else null
+        encodeUnigramViterbi(preprocessed, out, activeSplits)
         return out.toLongArray()
     }
 
@@ -61,9 +176,25 @@ class HuggingFaceUnigramTokenizer private constructor(
         }
     }
 
-    private fun encodeUnigramViterbi(s: String, out: MutableList<Long>) {
+    private fun encodeUnigramViterbi(
+        s: String,
+        out: MutableList<Long>,
+        activeSplits: Map<Int, LongArray>? = null,
+    ) {
         val n = s.length
         if (n == 0) return
+
+        val inTag = if (activeSplits != null) {
+            BooleanArray(n).also { flags ->
+                ANNOTATION_TAG_REGEX.findAll(s).forEach { match ->
+                    for (idx in match.range) {
+                        if (idx in flags.indices) flags[idx] = true
+                    }
+                }
+            }
+        } else {
+            null
+        }
 
         val bestScore = DoubleArray(n + 1) { Double.NEGATIVE_INFINITY }
         val bestPrev = IntArray(n + 1) { -1 }
@@ -134,7 +265,12 @@ class HuggingFaceUnigramTokenizer private constructor(
         for (idx in tokens.size - 1 downTo 0) {
             val tok = tokens[idx]
             if (tok >= 0) {
-                out.add(tok.toLong())
+                val rep = activeSplits?.get(tok)
+                if (rep != null && !overlapsTag(inTag, starts[idx], ends[idx])) {
+                    for (rId in rep) out.add(rId)
+                } else {
+                    out.add(tok.toLong())
+                }
             } else {
                 val chunk = s.substring(starts[idx], ends[idx])
                 if (byteFallback) {
@@ -174,7 +310,19 @@ class HuggingFaceUnigramTokenizer private constructor(
 
     companion object {
         private const val FALLBACK_TOKEN_MARKER = -2
+        // Matches Irodori v5 annotation tags (`<whisper>`, `</whisper>`, `[soft giggle]`) in preprocessed text
+        private val ANNOTATION_TAG_REGEX = Regex("""</?[A-Za-z][A-Za-z0-9_-]*>|\[[^\[\]]+]""")
         private val json = Json { ignoreUnknownKeys = true }
+
+        private fun overlapsTag(inTag: BooleanArray?, start: Int, end: Int): Boolean {
+            if (inTag == null) return false
+            val lo = start.coerceAtLeast(0)
+            val hi = end.coerceAtMost(inTag.size)
+            for (i in lo until hi) {
+                if (inTag[i]) return true
+            }
+            return false
+        }
 
         fun fromFile(tokenizerJsonFile: File): HuggingFaceUnigramTokenizer {
             require(tokenizerJsonFile.isFile) { "tokenizer.json not found: ${tokenizerJsonFile.absolutePath}" }
