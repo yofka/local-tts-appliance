@@ -74,6 +74,7 @@ adlib	アドリブ
 admin	アドミン
 admiral	アドミラル
 adobe	アドビ
+adreno	アドレノ
 adrian	アドリアン
 adult	アダルト
 advance	アドバンス
@@ -233,6 +234,7 @@ amba	アンバ
 amber	アンバー
 ambition	アンビション
 ambitious	アンビシャス
+amd	エーエムディー
 ameba	アメーバ
 amen	アーメン
 america	アメリカ
@@ -368,6 +370,7 @@ aquarius	アクアリウス
 arab	アラブ
 arac	アラック
 arai	アライ
+aratako	アラタコ
 arca	アーカ
 arcade	アーケード
 arcadia	アルカディア
@@ -514,6 +517,7 @@ automatic	オートマティック
 automobile	オートモビール
 automod	オートモッド
 autoplay	オートプレイ
+autoregressive	オートリグレッシブ
 autorenew	オートリニュー
 autoscaling	オートスケーリング
 autovacuum	オートバキューム
@@ -1448,6 +1452,7 @@ clipping	クリッピング
 clips	クリップス
 clock	クロック
 clone	クローン
+cloning	クローニング
 clos	クロス
 close	クローズ
 closed	クローズド
@@ -1488,6 +1493,7 @@ cocoon	コクーン
 cocoro	ココロ
 coda	コーダ
 code	コード
+codec	コーデック
 coded	コーデッド
 codepoint	コードポイント
 coder	コーダー
@@ -1772,6 +1778,7 @@ ctrl	コントロール
 cubase	キューベース
 cubesat	キューブサット
 cubic	キュービック
+cuda	クーダ
 cult	カルト
 culture	カルチャー
 culumi	クルミ
@@ -1911,6 +1918,7 @@ decca	デッカ
 december	ディセンバー
 deck	デック
 decline	ディクライン
+decoder	デコーダー
 decoding	デコーディング
 decompress	デコンプレス
 decorator	デコレーター
@@ -2053,6 +2061,7 @@ dior	ディオール
 dios	ディオス
 dir en grey	ディルアングレイ
 direct	ダイレクト
+directml	ダイレクトエムエル
 director	ディレクター
 directory	ディレクトリー
 directx	ダイレクトエックス
@@ -2083,6 +2092,8 @@ display	ディスプレイ
 displayport	ディスプレイポート
 displays	ディスプレイズ
 distance	ディスタンス
+distillation	ディスティレーション
+distilled	ディスティルド
 district	ディストリクト
 diva	ディーバ
 divas	ディーバズ
@@ -2370,6 +2381,7 @@ emacs	イーマックス
 email	イーメール
 embed	エンベッド
 embedded	エンベデッド
+embedding	エンベディング
 emblem	エンブレム
 emergency	エマージェンシー
 emica	エミカ
@@ -2397,6 +2409,7 @@ enable	イネーブル
 enabled	イネーブルド
 enac	イナック
 enbw	イーエヌビーダブリュー
+encoder	エンコーダー
 encoding	エンコーディング
 encore	アンコール
 encores	アンコール
@@ -2849,6 +2862,7 @@ foorin	フーリン
 foot	フット
 football	フットボール
 footcut	フットカット
+footprint	フットプリント
 forbes	フォーブズ
 forbidden	フォービドゥン
 force	フォース
@@ -3084,6 +3098,8 @@ gets	ゲッツ
 getter	ゲッター
 gewehr	ゲヴェーア
 ggmbh	ジージーエムビーエイチ
+ggml	ジージーエムエル
+gguf	ジージーユーエフ
 ggwp	ジージーダブリューピー
 ghost	ゴースト
 giant	ジャイアント
@@ -3220,6 +3236,8 @@ grabpack	グラブパック
 grace	グレース
 grad	グラッド
 grade	グレード
+gradium	グラディウム
+gradle	グレードル
 graduation	グラジュエイション
 graf	グラフ
 graffiti	グラフィティ
@@ -3698,6 +3716,7 @@ imagenet	イメージネット
 imagine	イマジン
 imago	イマゴ
 imam	イマーム
+imatrix	アイマトリックス
 imdb	アイエムディービー
 imdkm	イムドク
 imessage	アイメッセージ
@@ -3764,6 +3783,7 @@ initial	イニシャル
 initio	イニシオ
 initrd	イニットアールディー
 inla	アイエヌエルエー
+inline	インライン
 inner	インナー
 innocence	イノセンス
 innocent	イノセント
@@ -3821,6 +3841,7 @@ invites	インバイツ
 invoice	インボイス
 invoke	インボーク
 ioctl	アイオクトル
+ios	アイオーエス
 ipad	アイパッド
 ipad air	アイパッドエア
 ipados	アイパッドオーエス
@@ -4208,12 +4229,14 @@ koch	コッホ
 kochi	コウチ
 kodak	コダック
 kodo	コドー
+koeiro	コエイロ
 koekie	クーキー
 koekje	クークイェ
 kohola	コホラ
 koji	コウジ
 koki	コキ
 koko	ココ
+kokoro	ココロ
 koma	コマ
 komachi	コマチ
 kombat	コンバット
@@ -4315,6 +4338,7 @@ lastorder	ラストオーダー
 latch	ラッチ
 late	レイト
 latency	レイテンシー
+latent	レイテント
 later	レイター
 latex	ラテック
 latidens	ラティデンズ
@@ -4531,6 +4555,7 @@ lone	ローン
 lonely	ロンリー
 long	ロング
 longing	ロンギング
+longtail	ロングテール
 look	ルック
 looking	ルッキング
 loom	ルーム
@@ -4759,6 +4784,7 @@ masters	マスターズ
 masu	マス
 mata	マタ
 match	マッチ
+matching	マッチング
 mate	メイト
 mater	メイター
 material	マテリアル
@@ -4809,6 +4835,7 @@ means	ミーンズ
 mearth	マース
 meat	ミート
 mebius	メビウス
+mecari	メカリ
 medal	メダル
 medalist	メダリスト
 meddra	メドラ
@@ -5212,6 +5239,7 @@ mule	ミュール
 multi	マルチ
 multicast	マルチキャスト
 multics	マルティックス
+multilingual	マルチリンガル
 multistream	マルチストリーム
 multistreaming	マルチストリーミング
 mulvany	マルヴァニー
@@ -5383,6 +5411,7 @@ networks	ネットワークス
 netz	ネッツ
 neue	ノイエ
 neuf	ヌフ
+neuphonic	ニューフォニック
 neural	ニューラル
 neuron	ニューロン
 neutral	ニュートラル
@@ -5460,6 +5489,7 @@ nitto	ニットー
 niziu	ニジュー
 nmap	エヌマップ
 nmol	ナノモル
+nnapi	エヌエヌエーピーアイ
 noble	ノーブル
 nobody	ノーバディー
 nocturne	ノクターン
@@ -5602,6 +5632,7 @@ olympic	オリンピック
 omega	オメガ
 omegat	オメガティー
 omnibus	オムニバス
+omnivoice	オムニヴォイス
 onair	オンエア
 onara	オナラ
 onboard	オンボード
@@ -6073,6 +6104,7 @@ point	ポイント
 points	ポインツ
 poison	ポイズン
 poker	ポーカー
+pokka	ポッカ
 polar	ポーラー
 polaris	ポラリス
 pole	ポール
@@ -6232,6 +6264,7 @@ proper	プロパー
 prophecy	プロフェシー
 prophet	プロフェット
 propix	プロピックス
+prosody	プロソディ
 protected	プロテクテッド
 protein	プロテイン
 proteus	プロテウス
@@ -6297,6 +6330,7 @@ qualcomm	クアルコム
 qualifier	クオリファイアー
 quality	クオリティ
 quantized	クオンタイズド
+quantization	クオンタイゼーション
 quanto	クアント
 quantum	クアンタム
 quarantine	クォランティーン
@@ -6439,6 +6473,7 @@ reality	リアリティー
 realize	リアライズ
 really	リアリー
 realms	レルムズ
+realtime	リアルタイム
 reaper	リーパー
 reason	リーズン
 rebase	リベース
@@ -6807,6 +6842,7 @@ sacs	サックス
 sadie	サディ
 safari	サファリ
 safe	セーフ
+safetensors	セーフテンソルズ
 safety	セーフティー
 sagdeg	サグデッグ
 sage	セージ
@@ -6823,6 +6859,7 @@ saitama	サイタマ
 saito	サイトウ
 saji	サジ
 sakai	サカイ
+sakana	サカナ
 saki	サキ
 sako	サコ
 saku	サク
@@ -6989,6 +7026,7 @@ selene	セレネ
 self	セルフ
 selhi	セルヒ
 sell	セル
+semantic	セマンティック
 semaphore	セマフォ
 semeval	セムエバル
 semi	セミ
@@ -7011,6 +7049,7 @@ sera	セラ
 serial	シリアル
 serialize	シリアライズ
 series	シリーズ
+serifu	セリフ
 serious	シリアス
 serpent	サーペント
 sers	サーズ
@@ -7064,6 +7103,7 @@ shea	シア
 sheep	シープ
 shell	シェル
 shelter	シェルター
+sherpa	シェルパ
 sherut	シェラット
 shgb	エスエイチジービー
 shiba	シバ
@@ -7178,6 +7218,7 @@ silver	シルバー
 sima	シマ
 simacek	シマチェク
 simap	シマップ
+simd	シムド
 simeji	シメジ
 simon	サイモン
 simple	シンプル
@@ -7394,6 +7435,7 @@ spear	スピア
 spec	スペック
 special	スペシャル
 spectre	スペクター
+spectrogram	スペクトログラム
 spectrum	スペクトラム
 speech	スピーチ
 speedrun	スピードラン
@@ -7447,6 +7489,7 @@ squash	スカッシュ
 squeak	スクイーク
 srgb	エスアールジービー
 ssdna	エスエスディーエヌエー
+ssml	エスエスエムエル
 ssrf	エスエスアールエフ
 ssrna	エスエスアールエヌエー
 stable	ステイブル
@@ -7849,6 +7892,7 @@ tesla	テスラ
 tessie	テシー
 test	テスト
 tether	テザー
+tethering	テザリング
 teto	テト
 tetris	テトリス
 tetsu	テツ
@@ -7879,6 +7923,7 @@ theorem	セオレム
 theory	セオリー
 therapy	セラピー
 there	ゼア
+thermal	サーマル
 thesaurus	シソーラス
 these	ジーズ
 theta	シータ
@@ -7942,6 +7987,7 @@ timeline	タイムライン
 timeout	タイムアウト
 timer	タイマー
 times	タイムズ
+timestamp	タイムスタンプ
 timez	ティメズ
 timezone	タイムゾーン
 timi	ティミ
@@ -7986,6 +8032,7 @@ token	トークン
 tokenization	トークナイゼーション
 tokenize	トークナイズ
 tokens	トークンズ
+tokenizer	トークナイザー
 toki	トキ
 toko	トコ
 toks	トックス
@@ -8400,6 +8447,7 @@ veysonnaz	ヴェゾナー
 vibe	ヴァイブ
 viber	ヴァイバー
 vibes	ヴァイブズ
+vibevoice	ヴァイブヴォイス
 vibra	ヴィブラ
 vibration	バイブレーション
 vice	ヴァイス
@@ -8479,6 +8527,7 @@ vmax	ブイマックス
 vmware	ブイエムウェア
 vocal	ヴォーカル
 voce	ヴォーチェ
+vocoder	ボコーダー
 vodafone	ボーダフォン
 vogel	ヴォーゲル
 vogue	ヴォーグ
@@ -8588,6 +8637,7 @@ watson	ワトソン
 watts	ワッツ
 waubojeeg	ワウボジーグ
 wavedvd	ウェーブディーブイディー
+waveform	ウェーブフォーム
 waver	ウェイバー
 waves	ウェーブズ
 wayland	ウェイランド
@@ -8601,15 +8651,18 @@ wdym	ダブリューディーワイエム
 weak	ウィーク
 weapon	ウェポン
 wear	ウェア
+wearable	ウェアラブル
 weather	ウェザー
 weathernews	ウェザーニューズ
 webapp	ウェブアプリ
+webassembly	ウェブアセンブリ
 webauthn	ウェブオースエヌ
 webcam	ウェブカム
 webcm	ウェブシーエム
 weber	ウェバー
 webex	ウェベックス
 webgl	ウェブジーエル
+webgpu	ウェブジーピーユー
 webhook	ウェブフック
 webio	ウェビオ
 webkit	ウェブキット
@@ -8829,6 +8882,7 @@ xlink	エックスリンク
 xlsx	エックスエルエスエックス
 xmas	クリスマス
 xnest	エックスネスト
+xnnpack	エックスエヌエヌパック
 xoxo	エックスオーエックスオー
 xpand	エクスパンド
 xpath	エックスパス
@@ -8936,6 +8990,7 @@ zenith	ゼニス
 zeno	ゼノ
 zephyr	ゼファー
 zepp	ゼップ
+zero	ゼロ
 zeta	ゼタ
 zetima	ゼティマ
 zeus	ゼウス
@@ -8960,6 +9015,7 @@ zoff	ゾフ
 zomato	ゾマト
 zombie	ゾンビー
 zone	ゾーン
+zonos	ゾノス
 zoom	ズーム
 zoome	ズーム
 zope	ゾープ
