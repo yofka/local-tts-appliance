@@ -51,6 +51,7 @@ import com.wearai.localtts.server.engine.Qwen3JaReadingMode
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
 import com.wearai.localtts.server.engine.SeedVcCfgMode
 import com.wearai.localtts.server.engine.SamplingConfig
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import kotlin.math.roundToInt
 
 /**
@@ -103,6 +104,7 @@ fun ModelParameterPanel(
             PokkaTtsEngine.ENGINE_ID -> PokkaParamsSection(params, installedModelFiles, onChange)
             Lfm3AudioGgufEngine.ENGINE_ID -> Lfm3AudioParamsSection(params, installedModelFiles, onChange)
             ChibiTtsEngine.ENGINE_ID -> ChibiParamsSection(params, onChange)
+            SerifuTtsEngine.ENGINE_ID -> SerifuParamsSection(params, onChange)
             Qwen3TtsMnnEngine.ENGINE_ID,
             Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID,
             "zonos3-mini-ggml",
@@ -1527,6 +1529,75 @@ private fun ChibiParamsSection(
     Text(
         text = "Android 内蔵 V8 (JavaScriptSandbox) で公式 Wasm を実行します。chibi-yomi と Google Mecari を切り替えて読み・アクセント・速度を比較できます。",
         style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SerifuParamsSection(
+    params: EngineLaunchParams,
+    onChange: (EngineLaunchParams) -> Unit,
+) {
+    Text("日本語 読み・ピッチアクセント G2P (chibi-tts 辞書流用 / JMdict フォールバック)", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Qwen3JaReadingMode.entries.forEach { mode ->
+            FilterChip(
+                selected = params.serifuJaReadingMode == mode,
+                onClick = { onChange(params.copy(serifuJaReadingMode = mode)) },
+                label = { Text(mode.label) },
+            )
+        }
+    }
+
+    Text("フローマッチング ステップ数 & 前処理", style = MaterialTheme.typography.labelMedium)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(2 to "2st (超高速)", 4 to "4st (公式既定)", 6 to "6st", 8 to "8st").forEach { (st, label) ->
+            FilterChip(
+                selected = params.serifuSteps == st,
+                onClick = { onChange(params.copy(serifuSteps = st)) },
+                label = { Text(label) },
+            )
+        }
+        FilterChip(
+            selected = params.enableJapaneseNormalization,
+            onClick = { onChange(params.copy(enableJapaneseNormalization = !params.enableJapaneseNormalization)) },
+            label = { Text(if (params.enableJapaneseNormalization) "前段正規化(日付等): ON" else "前段正規化(日付等): OFF") },
+        )
+    }
+
+    ParameterSliderRow(
+        label = "話速 (Speed)",
+        valueText = "%.2fx".format(params.serifuSpeed),
+        value = params.serifuSpeed,
+        valueRange = 0.5f..1.8f,
+        steps = 25,
+        onValueChange = {
+            val snapped = ((it * 20f).roundToInt() / 20f).coerceIn(0.5f, 1.8f)
+            onChange(params.copy(serifuSpeed = snapped))
+        },
+    )
+
+    CpuThreadsRow(
+        cpuThreads = params.cpuThreads,
+        onSelect = { onChange(params.copy(cpuThreads = it)) },
+        options = listOf(2, 4, 6, 8),
+    )
+
+    Text(
+        text = "明示アクセント記法: [橋|はし|2|が] / [箸|はし|1|が] / [端|はし|0|が]、はし'が、または serifu: h a sh i ] g a . で単語の起伏を指定できます。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        text = "ライセンス: ${SerifuTtsEngine.LICENSE_CREDIT}",
+        style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

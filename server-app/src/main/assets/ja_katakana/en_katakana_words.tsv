@@ -74,6 +74,7 @@ adlib	アドリブ
 admin	アドミン
 admiral	アドミラル
 adobe	アドビ
+adreno	アドレノ
 adrian	アドリアン
 adult	アダルト
 advance	アドバンス
@@ -123,6 +124,7 @@ aime	アイミー
 aimer	エメ
 aiming	エイミング
 aion	アイオン
+air	エアー
 aira	アイラ
 airbnb	エアビーアンドビー
 airdrop	エアドロップ
@@ -322,6 +324,7 @@ antenna	アンテナ
 anthem	アンセム
 anthology	アンソロジー
 anthony	アンソニー
+anthropic	アンソロピック
 anti	アンティ
 antinny	アンティニー
 antoine	アントワン
@@ -427,6 +430,7 @@ arxiv	アーカイブ
 asahi	アサヒ
 asakusa	アサクサ
 asami	アサミ
+asana	アサナ
 ascend	アセンド
 asfi	アスフィ
 asha	アシャ
@@ -784,6 +788,7 @@ bisect	バイセクト
 bish	ビッシュ
 bishop	ビショップ
 bison	バイソン
+bitbucket	ビットバケット
 bitcash	ビットキャッシュ
 bitch	ビッチ
 bitcoin	ビットコイン
@@ -797,6 +802,7 @@ bitter	ビター
 bittersweet	ビタースウィート
 bittorrent	ビットレント
 bivi	ビヴィ
+bixby	ビクスビー
 bizarre	ビザール
 black	ブラック
 blackberry	ブラックベリー
@@ -1418,6 +1424,7 @@ classi	クラッシ
 classic	クラシック
 classics	クラシックス
 classz	クラスゼット
+claude	クロード
 claudia	クラウディア
 claws	クローズ
 clay	クレイ
@@ -1437,6 +1444,7 @@ clipper	クリッパー
 clips	クリップス
 clock	クロック
 clone	クローン
+cloning	クローニング
 clos	クロス
 close	クローズ
 closed	クローズド
@@ -1477,6 +1485,7 @@ cocoon	コクーン
 cocoro	ココロ
 coda	コーダ
 code	コード
+codec	コーデック
 coded	コーデッド
 codepoint	コードポイント
 coder	コーダー
@@ -1586,6 +1595,7 @@ confidential	コンフィデンシャル
 config	コンフィグ
 confirm	コンファーム
 confirmed	コンファームド
+confluence	コンフルエンス
 congrats	コングラッツ
 congratulations	コングラチュレーションズ
 conifa	コニファ
@@ -1774,6 +1784,7 @@ current	カレント
 curry	カレー
 curse	カース
 curses	カーシズ
+cursor	カーソル
 curve	カーブ
 custom	カスタム
 cute	キュート
@@ -1908,6 +1919,7 @@ deep	ディープ
 deepl	ディープエル
 deepmind	ディープマインド
 deeps	ディープス
+deepseek	ディープシーク
 deepzengo	ディープゼンゴ
 default	デフォルト
 defence	ディフェンス
@@ -2359,6 +2371,7 @@ emacs	イーマックス
 email	イーメール
 embed	エンベッド
 embedded	エンベデッド
+embedding	エンベディング
 emblem	エンブレム
 emergency	エマージェンシー
 emica	エミカ
@@ -2737,6 +2750,7 @@ fintech	フィンテック
 fiore	フィオーレ
 fire	ファイアー
 fire tv	ファイアティービー
+firebase	ファイアベース
 firebird	ファイアバード
 fireeye	ファイアアイ
 firefly	ファイアフライ
@@ -3034,6 +3048,7 @@ geforce	ジーフォース
 geisha	ゲイシャ
 geki	ゲキ
 gemini	ジェミニ
+gemma	ジェマ
 gems	ジェムズ
 gemstone	ジェムストーン
 genbank	ジェンバンク
@@ -3070,6 +3085,8 @@ gets	ゲッツ
 getter	ゲッター
 gewehr	ゲヴェーア
 ggmbh	ジージーエムビーエイチ
+ggml	ジージーエムエル
+gguf	ジージーユーエフ
 ggwp	ジージーダブリューピー
 ghost	ゴースト
 giant	ジャイアント
@@ -3142,6 +3159,7 @@ gobject	ジーオブジェクト
 goblin	ゴブリン
 gobolinux	ゴボリナックス
 goddess	ゴッデス
+godot	ゴドー
 gods	ゴッズ
 goes	ゴーズ
 gofundme	ゴーファンドミー
@@ -3152,6 +3170,7 @@ gohands	ゴーハンズ
 goin	ゴーイン
 going	ゴーイング
 gojira	ゴジラ
+golang	ゴーラング
 golden	ゴールデン
 goma	ゴマ
 gomes	ゴメス
@@ -3247,6 +3266,7 @@ grimm	グリム
 grip	グリップ
 gris	グリス
 grit	グリット
+grok	グロック
 groove	グルーヴ
 groovin	グルービン
 groovy	グルービー
@@ -3582,6 +3602,7 @@ huawei	フアウェイ
 hucard	ヒューカード
 hudson	ハドソン
 hufelinhart	フーフェリンハルト
+huggingface	ハギングフェイス
 hugh	ヒュー
 hughes	ヒューズ
 hugo	ヒューゴ
@@ -3682,6 +3703,7 @@ imagenet	イメージネット
 imagine	イマジン
 imago	イマゴ
 imam	イマーム
+imatrix	アイマトリックス
 imdb	アイエムディービー
 imdkm	イムドク
 imessage	アイメッセージ
@@ -3943,6 +3965,7 @@ jiko	ジコ
 jimbocho	ジンボウチョウ
 jimmy	ジミー
 jing	ジン
+jira	ジラ
 jive	ジャイブ
 joan	ジョアン
 jobs	ジョブズ
@@ -4198,6 +4221,7 @@ kohola	コホラ
 koji	コウジ
 koki	コキ
 koko	ココ
+kokoro	ココロ
 koma	コマ
 komachi	コマチ
 kombat	コンバット
@@ -4213,6 +4237,7 @@ korean	コリアン
 korn	コーン
 kosmos	コスモス
 kotaku	コタク
+kotlin	コトリン
 koto	コト
 kotoka	コトカ
 koyama	コヤマ
@@ -4430,6 +4455,7 @@ lina	リナ
 lincoln	リンカーン
 linda	リンダ
 lindsay	リンジー
+line	ライン
 linea	リネア
 linear	リニアー
 liner	ライナー
@@ -4741,6 +4767,7 @@ masters	マスターズ
 masu	マス
 mata	マタ
 match	マッチ
+matching	マッチング
 mate	メイト
 mater	メイター
 material	マテリアル
@@ -5194,6 +5221,7 @@ mule	ミュール
 multi	マルチ
 multicast	マルチキャスト
 multics	マルティックス
+multilingual	マルチリンガル
 multistream	マルチストリーム
 multistreaming	マルチストリーミング
 mulvany	マルヴァニー
@@ -5370,6 +5398,7 @@ neural	ニューラル
 neuron	ニューロン
 neutral	ニュートラル
 neutrino	ニュートリノ
+neutts	ニューティーティーエス
 neuv	ニューヴィー
 neve	ネヴ
 never	ネバー
@@ -5389,6 +5418,7 @@ newwave	ニューウェーブ
 nexgen	ネクスジェン
 next	ネクスト
 nextgen	ネクストジェン
+nextjs	ネクストジェーエス
 nextone	ネクストーン
 nextstep	ネクストステップ
 nextz	ネクスツ
@@ -5491,6 +5521,7 @@ nothing	ナッシング
 notice	ノーティス
 notification	ノーティフィケーション
 notifications	ノーティフィケーションズ
+notion	ノーション
 notteco	ノッテコ
 nova	ノバ
 novas	ノヴァス
@@ -5530,6 +5561,7 @@ nuova	ヌオヴァ
 nupedia	ニューペディア
 nuts	ナッツ
 nutty	ナッティ
+nvidia	エヌビディア
 nvme	エヌブイエムイー
 nyan	ニャン
 oasis	オアシス
@@ -5572,13 +5604,16 @@ okumura	オクムラ
 okura	オクラ
 okwave	オーケーウェイブ
 oldies	オールディーズ
+oled	オーエルイーディー
 olive	オリーブ
 oliver	オリバー
 olivia	オリビア
+ollama	オラマ
 olympic	オリンピック
 omega	オメガ
 omegat	オメガティー
 omnibus	オムニバス
+omnivoice	オムニヴォイス
 onair	オンエア
 onara	オナラ
 onboard	オンボード
@@ -5595,6 +5630,7 @@ onion	オニオン
 onkyo	オンキョウ
 online	オンライン
 only	オンリー
+onnx	オニキス
 onyx	オニックス
 oops	ウップス
 ootd	オーオーティーディー
@@ -5616,6 +5652,7 @@ opengl	オープンジーエル
 openid	オープンアイディー
 opening	オープニング
 openjdk	オープンジェーディーケー
+openjtalk	オープンジェートーク
 openmg	オープンエムジー
 openmp	オープンエムピー
 opennlp	オープンエヌエルピー
@@ -5875,6 +5912,7 @@ permission	パーミッション
 permissionless	パーミッションレス
 permissions	パーミッションズ
 pero	ペロ
+perplexity	パープレキシティ
 perry	ペリー
 person	パーソン
 persona	ペルソナ
@@ -6044,6 +6082,7 @@ point	ポイント
 points	ポインツ
 poison	ポイズン
 poker	ポーカー
+pokka	ポッカ
 polar	ポーラー
 polaris	ポラリス
 pole	ポール
@@ -6251,6 +6290,7 @@ pyoro	ピョロ
 pypy	パイパイ
 pyramid	ピラミッド
 python	パイソン
+pytorch	パイトーチ
 pyxis	ピクシス
 qace	ケイス
 qahar	カハル
@@ -6263,6 +6303,7 @@ quadra	クアドラ
 quadro	クワドロ
 quake	クエイク
 quakecon	クエイクコン
+qualcomm	クアルコム
 qualifier	クオリファイアー
 quality	クオリティ
 quantization	クオンタイゼーション
@@ -6301,6 +6342,7 @@ qunqun	クンクン
 quora	クオラ
 quorum	クオラム
 quotation	クオテーション
+qwen	キューウェン
 raas	ラース
 rabbit	ラビット
 rabde	ラブデ
@@ -6407,6 +6449,7 @@ reality	リアリティー
 realize	リアライズ
 really	リアリー
 realms	レルムズ
+realtime	リアルタイム
 reaper	リーパー
 reason	リーズン
 rebase	リベース
@@ -6775,6 +6818,7 @@ sacs	サックス
 sadie	サディ
 safari	サファリ
 safe	セーフ
+safetensors	セーフテンソルズ
 safety	セーフティー
 sagdeg	サグデッグ
 sage	セージ
@@ -7025,6 +7069,7 @@ shard	シャード
 sharding	シャーディング
 share	シェア
 shared	シェアード
+sharepoint	シェアポイント
 shark	シャーク
 sharp	シャープ
 sharpness	シャープネス
@@ -7034,6 +7079,7 @@ shea	シア
 sheep	シープ
 shell	シェル
 shelter	シェルター
+sherpa	シェルパ
 sherut	シェラット
 shgb	エスエイチジービー
 shiba	シバ
@@ -7081,6 +7127,7 @@ shoot	シュート
 shooting	シューティング
 shop	ショップ
 shopee	ショッピー
+shopify	ショッピファイ
 shopping	ショッピング
 shore	ショア
 short	ショート
@@ -7316,6 +7363,7 @@ sony	ソニー
 soon	スーン
 sophia	ソフィア
 sophie	ソフィー
+sora	ソラ
 sorae	ソラエ
 sorcerer	ソーサラー
 soro	ソロ
@@ -7417,6 +7465,7 @@ squash	スカッシュ
 squeak	スクイーク
 srgb	エスアールジービー
 ssdna	エスエスディーエヌエー
+ssml	エスエスエムエル
 ssrf	エスエスアールエフ
 ssrna	エスエスアールエヌエー
 stable	ステイブル
@@ -7606,6 +7655,7 @@ sunset	サンセット
 sunshine	サンシャイン
 sunsister	サンシスター
 suonich	スオニク
+supabase	スーパベース
 superbrawl	スーパーブロール
 supercell	スーパーセル
 superfly	スーパーフライ
@@ -7798,6 +7848,7 @@ tender	テンダー
 tenjin	テンジン
 tennis	テニス
 tense	テンス
+tensorflow	テンソルフロー
 teny	テニー
 tera	テラ
 teredo	テレド
@@ -7950,6 +8001,7 @@ tohknet	トークネット
 toigo	トイゴ
 tokai	トウカイ
 token	トークン
+tokenizer	トークナイザー
 toki	トキ
 toko	トコ
 toks	トックス
@@ -8066,6 +8118,7 @@ trees	ツリーズ
 trefle	トレフル
 treg	ティーレグ
 trek	トレック
+trello	トレロ
 treme	トレメ
 tren	トレン
 trend	トレンド
@@ -8338,6 +8391,7 @@ veoh	ヴィーオ
 vera	ベラ
 verb	ヴァーブ
 verbatim	ヴァーバティム
+vercel	バーセル
 verde	ヴェルデ
 verge	ヴァージ
 verify	ベリファイ
@@ -8361,6 +8415,7 @@ veysonnaz	ヴェゾナー
 vibe	ヴァイブ
 viber	ヴァイバー
 vibes	ヴァイブズ
+vibevoice	ヴァイブヴォイス
 vibra	ヴィブラ
 vibration	バイブレーション
 vice	ヴァイス
@@ -8413,6 +8468,7 @@ visibility	ビジビリティー
 visible	ビジブル
 visicalc	ヴィジカルク
 vision	ビジョン
+visionos	ビジョンオーエス
 visions	ヴィジョンズ
 visit	ヴィジット
 visitor	ヴィジター
@@ -8469,6 +8525,7 @@ vous	ヴー
 voyage	ボヤージュ
 voyager	ボイジャー
 vrchat	ブイアールチャット
+vscode	ブイエスコード
 vsti	ブイエスティーアイ
 vtable	ブイテーブル
 vtuber	ブイチューバー
@@ -8538,6 +8595,7 @@ wasted	ウェイステッド
 wasteland	ウェイストランド
 watch	ウォッチ
 watching	ウォッチング
+watchos	ウォッチオーエス
 watchparty	ウォッチパーティー
 watchtime	ウォッチタイム
 water	ウォーター
@@ -8564,12 +8622,14 @@ wearable	ウェアラブル
 weather	ウェザー
 weathernews	ウェザーニューズ
 webapp	ウェブアプリ
+webassembly	ウェブアセンブリ
 webauthn	ウェブオースエヌ
 webcam	ウェブカム
 webcm	ウェブシーエム
 weber	ウェバー
 webex	ウェベックス
 webgl	ウェブジーエル
+webgpu	ウェブジーピーユー
 webhook	ウェブフック
 webio	ウェビオ
 webkit	ウェブキット
@@ -8765,6 +8825,7 @@ xavixport	ザビックスポート
 xbox	エックスボックス
 xboxone	エックスボックスワン
 xceed	エクシード
+xcode	エックスコード
 xdrive	エクスドライブ
 xdsl	エックスディーエスエル
 xemacs	エックスイーマックス
@@ -8896,6 +8957,7 @@ zenith	ゼニス
 zeno	ゼノ
 zephyr	ゼファー
 zepp	ゼップ
+zero	ゼロ
 zeta	ゼタ
 zetima	ゼティマ
 zeus	ゼウス
@@ -8920,6 +8982,7 @@ zoff	ゾフ
 zomato	ゾマト
 zombie	ゾンビー
 zone	ゾーン
+zonos	ゾノス
 zoom	ズーム
 zoome	ズーム
 zope	ゾープ

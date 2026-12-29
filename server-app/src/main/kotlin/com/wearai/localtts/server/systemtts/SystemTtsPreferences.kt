@@ -18,6 +18,7 @@ import com.wearai.localtts.server.engine.PhononNativeBridge
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaNativeBridge
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import com.wearai.localtts.server.voice.EngineVoiceCatalog
 import com.wearai.localtts.server.voice.ResolvedVoiceSelection
 import kotlinx.serialization.encodeToString
@@ -67,6 +68,7 @@ object AutoDetectEngineSelector {
         PokkaTtsEngine.ENGINE_ID,
         NeuTtsMiniEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
+        SerifuTtsEngine.ENGINE_ID,
         PhononTtsEngine.ENGINE_ID,
         IrodoriCpuNativeEngine.ENGINE_ID,
         Lfm3AudioGgufEngine.ENGINE_ID,
@@ -74,7 +76,7 @@ object AutoDetectEngineSelector {
     )
 
     const val AUTO_DETECT_PRIORITY_LABEL: String =
-        "Irodori ONNX → Pokka Mini → NeuTTS Mini 1 → chibi-tts → Phonon 40M → Irodori C++ → LFM3-Audio-2B → Google+SeedVC"
+        "Irodori ONNX → Pokka Mini → NeuTTS Mini 1 → chibi-tts → Serifu TTS → Phonon 40M → Irodori C++ → LFM3-Audio-2B → Google+SeedVC"
 
     fun resolveModelDir(engineId: String, modelsRootDirs: List<File>): File? {
         for (root in modelsRootDirs) {
@@ -127,6 +129,7 @@ object AutoDetectEngineSelector {
                 PokkaTtsEngine.listInstalledVariants(dir).isNotEmpty()
             }
             ChibiTtsEngine.ENGINE_ID -> resolveChibiReadyMode(dir) != null
+            SerifuTtsEngine.ENGINE_ID -> SerifuTtsEngine.isModelDirReady(dir)
             PhononTtsEngine.ENGINE_ID -> {
                 if (!hasNativePhonon || dir == null) return false
                 dir.listFiles()?.any { f ->

@@ -1,5 +1,6 @@
 package com.wearai.localtts.server.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,24 +29,172 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.wearai.localtts.server.engine.ChibiTtsEngine
+import com.wearai.localtts.server.engine.GoogleTtsSeedVcEngine
+import com.wearai.localtts.server.engine.IrodoriCpuNativeEngine
+import com.wearai.localtts.server.engine.IrodoriTtsOnnxEngine
+import com.wearai.localtts.server.engine.Lfm3AudioGgufEngine
+import com.wearai.localtts.server.engine.NeuTtsMiniEngine
+import com.wearai.localtts.server.engine.PhononTtsEngine
+import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.Qwen3TtsMnnEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import com.wearai.localtts.server.model.ManagedModelInfo
 import com.wearai.localtts.server.model.ModelManagerUiState
 import com.wearai.localtts.server.model.ModelReadiness
 import com.wearai.localtts.server.model.ModelStorageManager
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
+
+internal object ModelManagerToc {
+    const val SECTION_STORAGE_AND_TOKEN = "storage_and_token"
+    const val MODEL_SECTION_PREFIX = "model:"
+
+    fun modelSectionId(engineId: String): String = "$MODEL_SECTION_PREFIX$engineId"
+}
+
+internal fun shortModelTocLabel(engineId: String, displayName: String): String = when (engineId) {
+    IrodoriTtsOnnxEngine.ENGINE_ID -> "Irodori ONNX"
+    IrodoriCpuNativeEngine.ENGINE_ID -> "Irodori C++"
+    PhononTtsEngine.ENGINE_ID -> "Phonon 40M"
+    NeuTtsMiniEngine.ENGINE_ID -> "NeuTTS Mini"
+    PokkaTtsEngine.ENGINE_ID -> "Pokka"
+    Lfm3AudioGgufEngine.ENGINE_ID -> "LFM3-Audio"
+    ChibiTtsEngine.ENGINE_ID -> "chibi-tts"
+    SerifuTtsEngine.ENGINE_ID -> "Serifu TTS"
+    Qwen3TtsMnnEngine.ENGINE_ID -> "Qwen3-TTS"
+    Qwen3TtsMnnEngine.LONGTAIL_ENGINE_ID -> "LongTail 1.7B"
+    GoogleTtsSeedVcEngine.ENGINE_ID -> "Seed-VC"
+    else -> {
+        val base = displayName
+            .substringBefore(" (")
+            .substringBefore("（")
+            .trim()
+            .ifEmpty { engineId }
+        if (base.length > 16) base.take(15) + "…" else base
+    }
+}
+
+internal fun buildModelManagerTocEntries(
+    state: ModelManagerUiState,
+    hasTokenInput: Boolean = state.savedHfToken.isNotBlank(),
+): List<TocEntry> {
+    val entries = mutableListOf<TocEntry>()
+    val tokenStatusLabel = when {
+        state.isVerifyingToken -> "確認中"
+        hasTokenInput -> "HF保存済"
+        else -> null
+    }
+    val tokenStatusTone = when {
+        state.isVerifyingToken -> TocBadgeTone.PRIMARY
+        hasTokenInput -> TocBadgeTone.SECONDARY
+        else -> TocBadgeTone.NEUTRAL
+    }
+    entries += TocEntry(
+        id = ModelManagerToc.SECTION_STORAGE_AND_TOKEN,
+        numberLabel = "1",
+        title = "保存先パス・HFトークン設定",
+        shortLabel = "保存先・HF",
+        statusLabel = tokenStatusLabel,
+        statusTone = tokenStatusTone,
+    )
+    state.models.forEachIndexed { index, info ->
+        val prog = info.downloadProgress
+        val (statusLabel, statusTone) = when {
+            prog != null -> {
+                val label = if (!prog.isIndeterminate && prog.totalBytes > 0L) {
+                    "DL ${(prog.fraction * 100f).toInt()}%"
+                } else {
+                    "DL中"
+                }
+                label to TocBadgeTone.PRIMARY
+            }
+            info.readiness == ModelReadiness.READY -> info.readiness.label to TocBadgeTone.SECONDARY
+            info.readiness == ModelReadiness.INCOMPLETE -> info.readiness.label to TocBadgeTone.TERTIARY
+            else -> info.readiness.label to TocBadgeTone.NEUTRAL
+        }
+        entries += TocEntry(
+            id = ModelManagerToc.modelSectionId(info.engineId),
+            numberLabel = (index + 2).toString(),
+            title = info.displayName,
+            shortLabel = shortModelTocLabel(info.engineId, info.displayName),
+            statusLabel = statusLabel,
+            statusTone = statusTone,
+        )
+    }
+    return entries
+}
+
+internal fun buildModelManagerSummaryText(state: ModelManagerUiState): String {
+    val sizeText = ModelStorageManager.formatByteSize(state.totalStorageBytes)
+    if (state.models.isEmpty()) {
+        return "合計使用容量: $sizeText"
+    }
+    val readyCount = state.models.count { it.readiness == ModelReadiness.READY }
+    val downloadingCount = state.models.count { it.downloadProgress != null }
+    return buildString {
+        append("合計: $sizeText | 配置済み: $readyCount/${state.models.size}")
+        if (downloadingCount > 0) {
+            append(" | DL中: $downloadingCount")
+        }
+    }
+}
+
+internal fun buildModelManagerTocSubtitle(state: ModelManagerUiState): String {
+    val sizeText = ModelStorageManager.formatByteSize(state.totalStorageBytes)
+    if (state.models.isEmpty()) {
+        return "現在表示中のカードをハイライト表示しています"
+    }
+    val readyCount = state.models.count { it.readiness == ModelReadiness.READY }
+    val downloadingCount = state.models.count { it.downloadProgress != null }
+    return buildString {
+        append("配置済み $readyCount/${state.models.size}件・合計 $sizeText")
+        if (downloadingCount > 0) {
+            append("・DL中 ${downloadingCount}件")
+        }
+        append("（現在位置をハイライト）")
+    }
+}
+
+internal fun resolveActiveModelManagerSection(
+    entries: List<TocEntry>,
+    scrollY: Int,
+    sectionOffsets: Map<String, Int>,
+    thresholdPx: Int = 80,
+    isAtBottom: Boolean = false,
+): String {
+    val orderedIds = entries.map { it.id }
+    val fallback = orderedIds.firstOrNull() ?: ModelManagerToc.SECTION_STORAGE_AND_TOKEN
+    return resolveActiveTocSection(
+        orderedIds = orderedIds,
+        scrollY = scrollY,
+        sectionOffsets = sectionOffsets,
+        fallback = fallback,
+        thresholdPx = thresholdPx,
+        isAtBottom = isAtBottom,
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,11 +210,60 @@ fun ModelManagerScreen(
     onVerifyHfToken: (token: String?) -> Unit = {},
     onOpenUrl: (url: String) -> Unit = {},
     pathCopyNotice: String = "",
+    scrollState: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier,
 ) {
     var hfTokenInput by remember { mutableStateOf(state.savedHfToken) }
     var showTokenField by remember { mutableStateOf(false) }
     var revealTokenText by remember { mutableStateOf(false) }
+
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val sectionOffsets = remember { mutableStateMapOf<String, Int>() }
+    var viewportTopY by remember { mutableFloatStateOf(0f) }
+    var showTocSheet by remember { mutableStateOf(false) }
+
+    val thresholdPx = with(density) { 48.dp.roundToPx() }
+    val floatingPillTriggerPx = with(density) { 96.dp.roundToPx() }
+
+    val tocEntries = remember(state, hfTokenInput) {
+        buildModelManagerTocEntries(
+            state = state,
+            hasTokenInput = ModelStorageManager.normalizeHfToken(hfTokenInput).isNotEmpty(),
+        )
+    }
+    val tocEntryIds = remember(tocEntries) { tocEntries.map { it.id }.toSet() }
+    LaunchedEffect(tocEntryIds) {
+        sectionOffsets.keys.retainAll(tocEntryIds)
+    }
+
+    val activeSectionId by remember(tocEntries, thresholdPx, floatingPillTriggerPx) {
+        derivedStateOf {
+            val maxScroll = scrollState.maxValue
+            val isAtBottom = maxScroll > floatingPillTriggerPx && scrollState.value >= maxScroll - 2
+            resolveActiveModelManagerSection(
+                entries = tocEntries,
+                scrollY = scrollState.value,
+                sectionOffsets = sectionOffsets,
+                thresholdPx = thresholdPx,
+                isAtBottom = isAtBottom,
+            )
+        }
+    }
+    val activeEntry = remember(tocEntries, activeSectionId) {
+        tocEntries.firstOrNull { it.id == activeSectionId } ?: tocEntries.first()
+    }
+    val showFloatingToc by remember(floatingPillTriggerPx) {
+        derivedStateOf { scrollState.value > floatingPillTriggerPx }
+    }
+
+    fun Modifier.registerModelSection(sectionId: String): Modifier =
+        this.onGloballyPositioned { coords ->
+            val unscrolledY = (coords.positionInRoot().y - viewportTopY + scrollState.value)
+                .roundToInt()
+                .coerceAtLeast(0)
+            sectionOffsets[sectionId] = unscrolledY
+        }
 
     LaunchedEffect(state.savedHfToken) {
         if (ModelStorageManager.normalizeHfToken(hfTokenInput) != state.savedHfToken) {
@@ -73,153 +271,214 @@ fun ModelManagerScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .onGloballyPositioned { coords ->
+                viewportTopY = coords.positionInRoot().y
+            },
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     text = "モデル管理・ダウンロード",
                     style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "合計使用容量: ${ModelStorageManager.formatByteSize(state.totalStorageBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-            OutlinedButton(onClick = onRefresh) {
-                Text("再スキャン")
-            }
-        }
-
-        // Storage root & optional HF token card
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("モデル保存ルートパス", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    text = state.modelsRootPath,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    OutlinedButton(onClick = { onCopyPath(state.modelsRootPath) }) {
-                        Text("ルートパスをコピー")
-                    }
-                    FilterChip(
-                        selected = showTokenField || hfTokenInput.isNotBlank(),
-                        onClick = { showTokenField = !showTokenField },
-                        label = { Text(if (hfTokenInput.isNotBlank()) "HFトークン保存済み" else "HFトークン設定 (任意)") },
-                    )
-                    if (hfTokenInput.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = { onVerifyHfToken(hfTokenInput) },
-                            enabled = !state.isVerifyingToken,
-                        ) {
-                            Text(if (state.isVerifyingToken) "確認中..." else "トークン確認")
-                        }
-                    }
+                OutlinedButton(onClick = { showTocSheet = true }) {
+                    Text("☰ 目次")
                 }
-                if (showTokenField) {
-                    OutlinedTextField(
-                        value = hfTokenInput,
-                        onValueChange = {
-                            hfTokenInput = it
-                            onUpdateHfToken(it)
-                        },
-                        label = { Text("Hugging Face Access Token (端末内に自動保存)") },
-                        placeholder = { Text("hf_...") },
-                        singleLine = true,
-                        visualTransformation = if (revealTokenText) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = buildModelManagerSummaryText(state),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = onRefresh) {
+                    Text("再スキャン")
+                }
+            }
+
+            // Storage root & optional HF token card
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .registerModelSection(ModelManagerToc.SECTION_STORAGE_AND_TOKEN),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("モデル保存ルートパス", style = MaterialTheme.typography.labelLarge)
                     Text(
-                        text = "Gatedモデル (Phonon等) には ①モデルページでの利用規約同意 と ②Fine-grainedトークンの「Read access to contents of all public gated repos you can access」ON（またはClassic Readトークン）が必要です。",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = state.modelsRootPath,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        TextButton(onClick = { revealTokenText = !revealTokenText }) {
-                            Text(if (revealTokenText) "トークンを隠す" else "トークンを表示")
+                        OutlinedButton(onClick = { onCopyPath(state.modelsRootPath) }) {
+                            Text("ルートパスをコピー")
                         }
-                        TextButton(
-                            onClick = { onOpenUrl("https://huggingface.co/settings/tokens") },
-                        ) {
-                            Text("HFトークン設定を開く")
-                        }
-                        TextButton(
-                            onClick = { onOpenUrl("https://huggingface.co/${ModelStorageManager.DEFAULT_GATED_CHECK_REPO}") },
-                        ) {
-                            Text("Phonon同意ページを開く")
-                        }
-                        TextButton(
-                            onClick = { onOpenUrl("https://huggingface.co/${ModelStorageManager.NEUTTS_DEFAULT_REPO}") },
-                        ) {
-                            Text("NeuTTS同意ページを開く")
-                        }
+                        FilterChip(
+                            selected = showTokenField || hfTokenInput.isNotBlank(),
+                            onClick = { showTokenField = !showTokenField },
+                            label = { Text(if (hfTokenInput.isNotBlank()) "HFトークン保存済み" else "HFトークン設定 (任意)") },
+                        )
                         if (hfTokenInput.isNotBlank()) {
-                            TextButton(
-                                onClick = {
-                                    hfTokenInput = ""
-                                    onUpdateHfToken("")
-                                },
+                            OutlinedButton(
+                                onClick = { onVerifyHfToken(hfTokenInput) },
+                                enabled = !state.isVerifyingToken,
                             ) {
-                                Text("トークン削除", color = MaterialTheme.colorScheme.error)
+                                Text(if (state.isVerifyingToken) "確認中..." else "トークン確認")
                             }
                         }
                     }
-                }
-                if (state.hfTokenStatus.isNotEmpty()) {
-                    Text(
-                        text = state.hfTokenStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (state.hfTokenStatus.startsWith("エラー")) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
-                }
-                if (pathCopyNotice.isNotEmpty()) {
-                    Text(
-                        text = pathCopyNotice,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (showTokenField) {
+                        OutlinedTextField(
+                            value = hfTokenInput,
+                            onValueChange = {
+                                hfTokenInput = it
+                                onUpdateHfToken(it)
+                            },
+                            label = { Text("Hugging Face Access Token (端末内に自動保存)") },
+                            placeholder = { Text("hf_...") },
+                            singleLine = true,
+                            visualTransformation = if (revealTokenText) VisualTransformation.None else PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "Gatedモデル (Phonon等) には ①モデルページでの利用規約同意 と ②Fine-grainedトークンの「Read access to contents of all public gated repos you can access」ON（またはClassic Readトークン）が必要です。",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(onClick = { revealTokenText = !revealTokenText }) {
+                                Text(if (revealTokenText) "トークンを隠す" else "トークンを表示")
+                            }
+                            TextButton(
+                                onClick = { onOpenUrl("https://huggingface.co/settings/tokens") },
+                            ) {
+                                Text("HFトークン設定を開く")
+                            }
+                            TextButton(
+                                onClick = { onOpenUrl("https://huggingface.co/${ModelStorageManager.DEFAULT_GATED_CHECK_REPO}") },
+                            ) {
+                                Text("Phonon同意ページを開く")
+                            }
+                            TextButton(
+                                onClick = { onOpenUrl("https://huggingface.co/${ModelStorageManager.NEUTTS_DEFAULT_REPO}") },
+                            ) {
+                                Text("NeuTTS同意ページを開く")
+                            }
+                            if (hfTokenInput.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        hfTokenInput = ""
+                                        onUpdateHfToken("")
+                                    },
+                                ) {
+                                    Text("トークン削除", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                    if (state.hfTokenStatus.isNotEmpty()) {
+                        Text(
+                            text = state.hfTokenStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.hfTokenStatus.startsWith("エラー")) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                        )
+                    }
+                    if (pathCopyNotice.isNotEmpty()) {
+                        Text(
+                            text = pathCopyNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
+
+            state.models.forEach { info ->
+                ManagedModelCard(
+                    info = info,
+                    hfToken = ModelStorageManager.normalizeHfToken(hfTokenInput).ifEmpty { null },
+                    onStartDownload = onStartDownload,
+                    onCancelDownload = onCancelDownload,
+                    onDeleteFile = onDeleteFile,
+                    onDeleteAllFiles = onDeleteAllFiles,
+                    onCopyPath = onCopyPath,
+                    onOpenUrl = onOpenUrl,
+                    modifier = Modifier.registerModelSection(ModelManagerToc.modelSectionId(info.engineId)),
+                )
+            }
+
+            // Ensure floating TOC pill at bottom-end never obscures the last card's buttons
+            Spacer(modifier = Modifier.height(72.dp))
         }
 
-        state.models.forEach { info ->
-            ManagedModelCard(
-                info = info,
-                hfToken = ModelStorageManager.normalizeHfToken(hfTokenInput).ifEmpty { null },
-                onStartDownload = onStartDownload,
-                onCancelDownload = onCancelDownload,
-                onDeleteFile = onDeleteFile,
-                onDeleteAllFiles = onDeleteAllFiles,
-                onCopyPath = onCopyPath,
-                onOpenUrl = onOpenUrl,
+        if (showFloatingToc) {
+            FloatingTocPill(
+                activeShortLabel = activeEntry.shortLabel,
+                onClick = { showTocSheet = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp),
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        if (showTocSheet) {
+            SectionTocBottomSheet(
+                title = "モデル管理 目次（タップでジャンプ）",
+                subtitle = buildModelManagerTocSubtitle(state),
+                entries = tocEntries,
+                activeEntryId = activeSectionId,
+                onSelectEntry = { targetId ->
+                    showTocSheet = false
+                    val targetY = sectionOffsets[targetId] ?: 0
+                    coroutineScope.launch {
+                        scrollState.animateScrollTo(targetY.coerceAtLeast(0))
+                    }
+                },
+                onDismiss = { showTocSheet = false },
+                footerContent = {
+                    OutlinedButton(
+                        onClick = {
+                            showTocSheet = false
+                            onRefresh()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("↻ モデル一覧を再スキャン")
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -234,6 +493,7 @@ private fun ManagedModelCard(
     onDeleteAllFiles: (engineId: String) -> Unit,
     onCopyPath: (path: String) -> Unit,
     onOpenUrl: (url: String) -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
     var sourceInput by remember(info.engineId) { mutableStateOf(info.defaultSourceUrl) }
     var filesExpanded by remember(info.engineId) { mutableStateOf(true) }
@@ -251,7 +511,7 @@ private fun ManagedModelCard(
         info.readiness.label
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),

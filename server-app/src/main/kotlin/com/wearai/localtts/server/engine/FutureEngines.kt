@@ -86,6 +86,7 @@ class EngineRegistry(
         neuTtsBackendFactory: (() -> NeuTtsRuntimeBackend)? = null,
         pokkaBackendFactory: (() -> PokkaRuntimeBackend)? = null,
         chibiBackendFactory: (() -> ChibiRuntimeBackend)? = null,
+        serifuBackendFactory: (() -> SerifuInferenceBackend)? = null,
         irodoriCpuBackendFactory: (() -> IrodoriCpuRuntimeBackend)? = null,
         llamaCppBackendFactory: (() -> LlamaCppTtsRuntimeBackend)? = null,
         qwen3ReadingConverterFactory: (() -> JapaneseKanaReadingConverter)? = null,
@@ -117,6 +118,12 @@ class EngineRegistry(
             }
             if (chibiBackendFactory != null) {
                 put(ChibiTtsEngine.ENGINE_ID) { ChibiTtsEngine(backend = chibiBackendFactory()) }
+            }
+            put(SerifuTtsEngine.ENGINE_ID) {
+                SerifuTtsEngine(
+                    backend = serifuBackendFactory?.invoke() ?: OnnxSerifuInferenceBackend(),
+                    readingConverter = qwen3ReadingConverterFactory?.invoke(),
+                )
             }
             put(Qwen3TtsMnnEngine.ENGINE_ID) {
                 Qwen3TtsMnnEngine(readingConverter = qwen3ReadingConverterFactory?.invoke())

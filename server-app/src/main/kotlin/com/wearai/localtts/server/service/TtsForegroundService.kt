@@ -35,6 +35,7 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaTtsEngine
 import com.wearai.localtts.server.engine.RemoteIrodoriServerEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import com.wearai.localtts.server.engine.TtsEngine
 import com.wearai.localtts.server.engine.VoiceProfile
 import com.wearai.localtts.server.net.DeviceTelemetrySnapshot
@@ -96,6 +97,7 @@ data class ServerUiState(
         PokkaTtsEngine.ENGINE_ID,
         Lfm3AudioGgufEngine.ENGINE_ID,
         ChibiTtsEngine.ENGINE_ID,
+        SerifuTtsEngine.ENGINE_ID,
         "qwen3-tts-mnn",
         "longtail-tts-mnn",
         "zonos3-mini-ggml",
@@ -499,6 +501,7 @@ class TtsForegroundService : Service() {
         is PokkaTtsEngine -> engine.runtimeDiagnostics
         is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
         is ChibiTtsEngine -> engine.runtimeDiagnostics
+        is SerifuTtsEngine -> engine.runtimeDiagnostics
         else -> ""
     }
 
@@ -574,6 +577,11 @@ class TtsForegroundService : Service() {
                     engine.setActiveVoice(params.selectedVoiceId)
                 }
             }
+            is SerifuTtsEngine -> {
+                if (params.selectedVoiceId.isNotBlank()) {
+                    engine.setActiveVoice(params.selectedVoiceId)
+                }
+            }
             is IrodoriTtsOnnxEngine -> {
                 val caption = EngineVoiceCatalog.resolveIrodoriCaption(
                     params.selectedVoiceId,
@@ -629,6 +637,8 @@ class TtsForegroundService : Service() {
                 EngineVoiceCatalog.buildLfm3Voices().map { it.toVoiceInfo() }
             is ChibiTtsEngine ->
                 EngineVoiceCatalog.buildChibiVoices(engine.availableVoiceIds()).map { it.toVoiceInfo() }
+            is SerifuTtsEngine ->
+                EngineVoiceCatalog.SERIFU_VOICES.map { it.toVoiceInfo() }
             is IrodoriTtsOnnxEngine ->
                 EngineVoiceCatalog.IRODORI_CAPTION_VOICES.map { it.toVoiceInfo() }
             is IrodoriCpuNativeEngine ->
@@ -713,6 +723,9 @@ class TtsForegroundService : Service() {
                         targetEngine.setActiveVoice(voiceId)
                     }
                     is ChibiTtsEngine -> {
+                        targetEngine.setActiveVoice(voiceId)
+                    }
+                    is SerifuTtsEngine -> {
                         targetEngine.setActiveVoice(voiceId)
                     }
                     is IrodoriTtsOnnxEngine -> {

@@ -300,7 +300,8 @@ class LanguageRoutingTtsEngine(
             trimmedReq.equals(VoiceProfileStore.DEFAULT_MOCK_VOICE_ID, ignoreCase = true) ||
             trimmedReq.startsWith("irodori_", ignoreCase = true) ||
             trimmedReq.equals("yamato", ignoreCase = true) ||
-            trimmedReq.equals("mio", ignoreCase = true)
+            trimmedReq.equals("mio", ignoreCase = true) ||
+            SerifuTtsEngine.BUILTIN_VOICES.any { it.name.equals(trimmedReq, ignoreCase = true) }
 
         if (!isPlaceholder && isVoiceCompatibleWithEngineAndLang(nonJaEngineId, trimmedReq, detectedLang)) {
             return trimmedReq
@@ -384,6 +385,7 @@ class LanguageRoutingTtsEngine(
             is PokkaTtsEngine -> engine.runtimeDiagnostics
             is Lfm3AudioGgufEngine -> engine.runtimeDiagnostics
             is ChibiTtsEngine -> engine.runtimeDiagnostics
+            is SerifuTtsEngine -> engine.runtimeDiagnostics
             is Qwen3TtsMnnEngine -> engine.runtimeDiagnostics
             else -> ""
         }

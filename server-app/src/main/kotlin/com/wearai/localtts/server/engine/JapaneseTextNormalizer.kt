@@ -10,6 +10,17 @@ package com.wearai.localtts.server.engine
 object JapaneseTextNormalizer {
 
     private val tagSplitRegex = Regex("""(\[[^\[\]]+])""")
+    private val intlJpPhoneRegex = Regex(
+        """(?<![A-Za-z0-9０-９\-－‐‑‒–−_+＋])([+＋][8８][1１])\s*[\-－‐‑‒–−]\s*([0０]?[1-9１-９][0-9０-９]{0,3})\s*[\-－‐‑‒–−]\s*([0-9０-９]{1,4})\s*[\-－‐‑‒–−]\s*([0-9０-９]{3,4})(?![A-Za-z0-9０-９\-－‐‑‒–−_])""",
+    )
+    private val parenJpPhoneRegex = Regex(
+        """(?<![A-Za-z0-9０-９\-－‐‑‒–−_+＋])[（(]\s*([0０][1-9１-９][0-9０-９]{0,3})\s*[)）]\s*([0-9０-９]{1,4})\s*[\-－‐‑‒–−]\s*([0-9０-９]{3,4})(?![A-Za-z0-9０-９\-－‐‑‒–−_])""",
+    )
+    private val domesticJpPhoneRegex = Regex(
+        """(?<![A-Za-z0-9０-９\-－‐‑‒–−_+＋])([0０][1-9１-９][0-9０-９]{0,3})[\-－‐‑‒–−]([0-9０-９]{1,4})[\-－‐‑‒–−]([0-9０-９]{3,4})(?![A-Za-z0-9０-９\-－‐‑‒–−_])""",
+    )
+    private val jpMobilePrefixes = setOf("090", "080", "070", "050", "020")
+    private val jpTenDigitTollPrefixes = setOf("0120", "0570", "0990")
     private val ymdDateRegex = Regex(
         """(?<![A-Za-z0-9./／:_+-])(19\d{2}|20\d{2})\s*[/／]\s*(0?[1-9]|1[0-2])\s*[/／]\s*(0?[1-9]|[12]\d|3[01])(?![A-Za-z0-9./／])""",
     )
@@ -127,6 +138,18 @@ object JapaneseTextNormalizer {
         "RTF" to "アールティーエフ",
         "TTFA" to "ティーティーエフエー",
         "CER" to "シーイーアール",
+        "GGUF" to "ジージーユーエフ",
+        "GGML" to "ジージーエムエル",
+        "WebGPU" to "ウェブジーピーユー",
+        "Adreno" to "アドレノ",
+        "OpenCL" to "オープンシーエル",
+        "Vulkan" to "ヴァルカン",
+        "Wasm" to "ワズム",
+        "SSML" to "エスエスエムエル",
+        "Pokka" to "ポッカ",
+        "Phonon" to "フォノン",
+        "NeuTTS" to "ニューティーティーエス",
+        "Kokoro" to "ココロ",
     )
 
     private val defaultGlossaryPatterns: List<Pair<Regex, String>> = compileGlossary(defaultGlossary)
@@ -155,6 +178,104 @@ object JapaneseTextNormalizer {
                 else -> ch
             }
             sb.append(mapped)
+        }
+        return sb.toString()
+    }
+
+    private fun toAsciiDigits(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            if (ch in '０'..'９') {
+                sb.append(('0'.code + (ch.code - '０'.code)).toChar())
+            } else {
+                sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun isValidJapanesePhoneGroups(rawG1: String, rawG2: String, rawG3: String): Boolean {
+        val g1 = toAsciiDigits(rawG1)
+        val g2 = toAsciiDigits(rawG2)
+        val g3 = toAsciiDigits(rawG3)
+        if (g1.length !in 2..5 || g1[0] != '0' || g1[1] == '0') return false
+        val total = g1.length + g2.length + g3.length
+        return when (total) {
+            10 -> when {
+                g1 in jpTenDigitTollPrefixes && g2.length == 3 && g3.length == 3 -> true
+                g3.length == 4 && g1.length + g2.length == 6 && g2.length in 1..4 -> true
+                else -> false
+            }
+            11 -> when {
+                g1 in jpMobilePrefixes && g2.length == 4 && g3.length == 4 -> true
+                g1 == "0800" && g2.length == 3 && g3.length == 4 -> true
+                else -> false
+            }
+            else -> false
+        }
+    }
+
+    private fun normalizePhoneNumbersInProse(input: String): String {
+        if (!input.any { it == '-' || it == '－' || it == '‐' || it == '‑' || it == '‒' || it == '–' || it == '−' }) {
+            return input
+        }
+        var text = intlJpPhoneRegex.replace(input) { m ->
+            val g2 = toAsciiDigits(m.groupValues[2])
+            val g3 = toAsciiDigits(m.groupValues[3])
+            val g4 = toAsciiDigits(m.groupValues[4])
+            val domesticG1 = if (g2.startsWith('0')) g2 else "0$g2"
+            if (isValidJapanesePhoneGroups(domesticG1, g3, g4)) {
+                "+81 $g2 $g3 $g4"
+            } else {
+                m.value
+            }
+        }
+        text = parenJpPhoneRegex.replace(text) { m ->
+            val g1 = toAsciiDigits(m.groupValues[1])
+            val g2 = toAsciiDigits(m.groupValues[2])
+            val g3 = toAsciiDigits(m.groupValues[3])
+            if (isValidJapanesePhoneGroups(g1, g2, g3)) {
+                "$g1 $g2 $g3"
+            } else {
+                m.value
+            }
+        }
+        text = domesticJpPhoneRegex.replace(text) { m ->
+            val g1 = toAsciiDigits(m.groupValues[1])
+            val g2 = toAsciiDigits(m.groupValues[2])
+            val g3 = toAsciiDigits(m.groupValues[3])
+            if (isValidJapanesePhoneGroups(g1, g2, g3)) {
+                "$g1 $g2 $g3"
+            } else {
+                m.value
+            }
+        }
+        return text
+    }
+
+    /**
+     * Converts hyphenated Japanese phone numbers (e.g. `03-1234-5678`, `090-1234-5678`,
+     * `0120-123-456`, `(03)1234-5678`, `+81-3-1234-5678`, and full-width variants) into
+     * space-separated digit groups so Japanese TTS frontends (notably NeuTTS Mini 1 / Open JTalk)
+     * do not misparse hyphens.
+     *
+     * Safely preserves ISO dates (`2026-12-27`), negative numbers (`-5`, `-10℃`), numeric ranges
+     * (`10-20`), postal codes (`123-4567`), longer hyphenated IDs/cards, and inline `[tag]` blocks.
+     */
+    fun normalizePhoneNumbers(input: String): String {
+        if (input.isEmpty()) return input
+        if (!input.contains('[')) return normalizePhoneNumbersInProse(input)
+        val sb = StringBuilder(input.length)
+        var lastIndex = 0
+        for (match in tagSplitRegex.findAll(input)) {
+            if (match.range.first > lastIndex) {
+                sb.append(normalizePhoneNumbersInProse(input.substring(lastIndex, match.range.first)))
+            }
+            sb.append(match.value)
+            lastIndex = match.range.last + 1
+        }
+        if (lastIndex < input.length) {
+            sb.append(normalizePhoneNumbersInProse(input.substring(lastIndex)))
         }
         return sb.toString()
     }
@@ -256,6 +377,7 @@ object JapaneseTextNormalizer {
     private fun normalizeProse(segment: String, patterns: List<Pair<Regex, String>>): String {
         var text = toHalfWidthAscii(segment)
 
+        text = normalizePhoneNumbersInProse(text)
         text = normalizeSlashDates(text)
         text = yenRegex.replace(text) { m -> "${m.groupValues[1].replace(",", "")}円" }
         text = usdRegex.replace(text) { m -> "${m.groupValues[1].replace(",", "")}ドル" }

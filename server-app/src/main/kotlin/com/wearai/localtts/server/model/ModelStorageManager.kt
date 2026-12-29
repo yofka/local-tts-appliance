@@ -9,6 +9,7 @@ import com.wearai.localtts.server.engine.NeuTtsMiniEngine
 import com.wearai.localtts.server.engine.PhononTtsEngine
 import com.wearai.localtts.server.engine.PokkaModelVariant
 import com.wearai.localtts.server.engine.PokkaTtsEngine
+import com.wearai.localtts.server.engine.SerifuTtsEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -968,6 +969,20 @@ class ModelStorageManager(
                         ModelReadiness.INCOMPLETE to "chibi-tts-int4.gguf が見つかりません"
                 }
             }
+            SerifuTtsEngine.ENGINE_ID -> {
+                val baseNames = names.map { it.substringAfterLast('/') }.toSet()
+                val hasCore = setOf("text.onnx", "step.onnx", "decoder.onnx").all { it in baseNames }
+                val hasConfig = "config.json" in baseNames
+                val hasReadingDict = "reading.json" in baseNames
+                when {
+                    hasCore && hasConfig -> {
+                        val dictNote = if (hasReadingDict) " + JMdict補助辞書" else ""
+                        ModelReadiness.READY to "Serifu TTS ONNX 3本$dictNote 準備完了（文アクセント強化には chibi-tts の Mecari / chibi-yomi 併用推奨）"
+                    }
+                    hasCore -> ModelReadiness.READY to "Serifu TTS ONNX 3本 準備完了（config.json 未配置時は内蔵既定を使用）"
+                    else -> ModelReadiness.INCOMPLETE to "models/text.onnx, step.onnx, decoder.onnx が不足しています"
+                }
+            }
             "qwen3-tts-mnn", "longtail-tts-mnn" -> {
                 val hasInt4 = names.any { (it.startsWith("int4/") || it.startsWith("q4/") || it.startsWith("4bit/")) && it.endsWith(".mnn") }
                 val hasInt8 = names.any { (it.startsWith("int8/") || it.startsWith("q8/") || it.startsWith("8bit/")) && it.endsWith(".mnn") }
@@ -1071,6 +1086,13 @@ class ModelStorageManager(
                 defaultSourceUrl = CHIBI_DEFAULT_SOURCE,
                 sourceHint = "Apache-2.0 / HFトークン不要: 既定 ($CHIBI_DEFAULT_SOURCE) で chibi-tts (3MB) + chibi-yomi (6.8MB + 英語辞書) + Google Mecari (25MB) の計約35MBを一括取得",
                 requiredExtensions = setOf(".gguf", ".tsv", ".xz"),
+            ),
+            ModelCatalogSpec(
+                engineId = SerifuTtsEngine.ENGINE_ID,
+                displayName = "Serifu TTS (日本語・アクセント指定・6声)",
+                defaultSourceUrl = SerifuTtsEngine.DEFAULT_REPO_ID,
+                sourceHint = "CC BY-SA 4.0（decoder.onnxのみMIT・HFトークン不要・商用可/要クレジット）: 既定 (${SerifuTtsEngine.DEFAULT_REPO_ID}) から config.json + models/{text,step,decoder}.onnx + reading.json（計約134MB）を取得。クレジット: Serifu TTS by erlidev",
+                requiredExtensions = setOf(".onnx", ".json"),
             ),
             ModelCatalogSpec(
                 engineId = "qwen3-tts-mnn",
@@ -1320,6 +1342,20 @@ class ModelStorageManager(
                             baseName.startsWith("dacvae_decode_qnn")
                         )) ||
                         (hasOnnx && baseName.startsWith("voice_decoder_") && baseName.endsWith(".bin"))
+                }
+            }
+            // For Serifu TTS (`erlidev/serifu-tts`), keep config.json + core 3 ONNX + reading.json (~134 MB)
+            // and exclude examples/, reference/, and Haqumei-only reader/reading ONNX files (~18 MB saved).
+            if (engineId == SerifuTtsEngine.ENGINE_ID) {
+                val serifuSelected = filtered.filter { node ->
+                    val lower = node.path.lowercase()
+                    val base = lower.substringAfterLast('/')
+                    !lower.startsWith("examples/") &&
+                        !lower.startsWith("reference/") &&
+                        base in setOf("config.json", "text.onnx", "step.onnx", "decoder.onnx", "reading.json")
+                }
+                if (serifuSelected.isNotEmpty()) {
+                    return serifuSelected
                 }
             }
             // For Seed-VC ONNX (`moonbox-dev/Seed-VC-v2-ONNX`), prefer `int8/` subfolder over `fp16/` (~718 MB vs ~1.6 GB)

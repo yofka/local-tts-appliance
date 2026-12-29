@@ -37,6 +37,18 @@
       "category": "engine",
       "related_engines": ["qwen3-tts-mnn"],
       "check": "commits"
+    },
+    {
+      "repo": "bgub/pokka",
+      "category": "engine",
+      "related_engines": ["pokka-tts"],
+      "check": "commits"
+    },
+    {
+      "repo": "w-okada/irodori-tts-server",
+      "category": "engine",
+      "related_engines": ["irodori-remote-server"],
+      "check": "commits"
     }
   ],
   "huggingface_queries": [
@@ -64,6 +76,16 @@
       "params": {
         "pipeline_tag": "text-to-speech",
         "search": "gguf",
+        "sort": "lastModified",
+        "direction": "-1",
+        "limit": "10"
+      }
+    },
+    {
+      "name": "hf_tts_onnx_recent",
+      "params": {
+        "pipeline_tag": "text-to-speech",
+        "search": "onnx",
         "sort": "lastModified",
         "direction": "-1",
         "limit": "10"
