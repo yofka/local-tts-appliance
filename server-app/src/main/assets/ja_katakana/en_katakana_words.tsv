@@ -180,6 +180,7 @@ alias	エイリアス
 alice	アリス
 alien	エイリアン
 align	アライン
+alignment	アライメント
 alipay	アリペイ
 alive	アライブ
 all the best	オールザベスト
@@ -254,6 +255,7 @@ amour	アムール
 amsterdam	アムステルダム
 amuse	アミューズ
 amusement	アミューズメント
+amx	エーエムエックス
 analysis	アナリシス
 analytics	アナリティクス
 anan	アナン
@@ -792,6 +794,7 @@ bite	バイト
 bites	バイツ
 bitkeeper	ビットキーパー
 bitmusic	ビットミュージック
+bitnet	ビットネット
 bits	ビッツ
 bitsummit	ビットサミット
 bitter	ビター
@@ -802,6 +805,7 @@ bixby	ビクスビー
 bizarre	ビザール
 black	ブラック
 blackberry	ブラックベリー
+blackwell	ブラックウェル
 blade	ブレード
 blades	ブレイズ
 blake	ブレイク
@@ -919,6 +923,7 @@ boyfriend	ボーイフレンド
 boys	ボーイズ
 bozo	ボゾー
 bozz	ボズ
+bpe	ビーピーイー
 brad	ブラッド
 bradley	ブラッドリー
 brain	ブレイン
@@ -1367,6 +1372,8 @@ chuck	チャック
 chula	チュラ
 chun	チュン
 chunk	チャンク
+chunking	チャンキング
+chunkwise	チャンクワイズ
 church	チャーチ
 chuun	チュン
 ciao	チャオ
@@ -1437,6 +1444,7 @@ clio	クリオ
 clip	クリップ
 clipboard	クリップボード
 clipper	クリッパー
+clipping	クリッピング
 clips	クリップス
 clock	クロック
 clone	クローン
@@ -1725,6 +1733,7 @@ crimes	クライムズ
 crimson	クリムゾン
 cringe	クリンジ
 crisis	クライシス
+crispasr	クリスプエーエスアール
 crispy	クリスピー
 critical	クリティカル
 cron	クロン
@@ -1803,6 +1812,7 @@ cynthia	シンシア
 cypher	サイファー
 cyrix	サイリックス
 cytus	サイタス
+dac	ディーエーシー
 dada	ダダ
 daddy	ダディ
 daemon	デーモン
@@ -2463,6 +2473,7 @@ erwin	アーウィン
 esata	イーサタ
 escape	エスケープ
 esim	イーシム
+espeak	イースピーク
 esports	イースポーツ
 espresso	エスプレッソ
 esprit	エスプリ
@@ -2763,6 +2774,7 @@ fixture	フィクスチャー
 fixup	フィックスアップ
 fizz	フィズ
 fkiss	エフキス
+flac	フラック
 flag	フラグ
 flair	フレア
 flak	フラック
@@ -2959,6 +2971,7 @@ fuzz	ファズ
 fuzzy	ファジー
 fwiw	エフダブリューアイダブリュー
 fyre	ファイアー
+g2p	ジーツーピー
 gaas	ジーエーエーエス
 gacha	ガチャ
 gachi	ガチ
@@ -3791,6 +3804,7 @@ internet	インターネット
 interval	インターバル
 interview	インタビュー
 into	イントゥー
+intone	イントーン
 intro	イントロ
 introduction	イントロダクション
 intuos	イントゥオス
@@ -4173,6 +4187,7 @@ kiyo	キヨ
 kiyoshi	キヨシ
 klab	ケイラボ
 klaxon	クラクソン
+kleidiai	クライディエーアイ
 klein	クライン
 kmart	クマート
 kmtt	ケーエムティーティー
@@ -4503,6 +4518,7 @@ logging	ロギング
 logic	ロジック
 login	ログイン
 logirl	ロガール
+logits	ロジッツ
 logos	ロゴス
 logosease	ロゴシーズ
 logy	ロジー
@@ -4527,6 +4543,7 @@ los angeles	ロサンゼルス
 lose	ルーズ
 loser	ルーザー
 loss	ロス
+lossless	ロスレス
 lost	ロスト
 lostbelt	ロストベルト
 lotus	ロータス
@@ -5186,6 +5203,7 @@ msxturbor	エムエスエックスターボアール
 mtdna	エムティーディーエヌエー
 mtor	エムトール
 mtorc	エムトールシー
+mtp	エムティーピー
 much	マッチ
 mudigi	ムディジ
 mugen	ムゲン
@@ -5561,6 +5579,7 @@ office	オフィス
 officer	オフィサー
 official	オフィシャル
 offline	オフライン
+offload	オフロード
 offt	オフト
 ogawa	オガワ
 oggi	オッジ
@@ -5706,6 +5725,7 @@ overdue	オーバーデュー
 overlayfs	オーバーレイエフエス
 override	オーバーライド
 overscan	オーバースキャン
+overshoot	オーバーシュート
 overture	オーバーチャー
 overview	オーバービュー
 owen	オーウェン
@@ -5839,6 +5859,7 @@ paytm	ペイティーエム
 pazz	パズ
 pcie	ピーシーアイイー
 pcjr	ピーシージュニア
+pcm	ピーシーエム
 peace	ピース
 peaceful	ピースフル
 peach	ピーチ
@@ -5906,6 +5927,7 @@ philosophy	フィロソフィー
 phobos	フォボス
 phoenix	フェニックス
 phone	フォン
+phoneme	フォニーム
 phong	フォン
 phonon	フォノン
 phorm	フォーム
@@ -6225,6 +6247,7 @@ prpc	ピーアールピーシー
 pseudo	スード
 psinet	ピーエスアイネット
 psiphon	サイフォン
+pss	ピーエスエス
 pstvd	ピーエスティーブイディー
 psyche	サイキ
 ptcl	ピーティーシーエル
@@ -6273,6 +6296,7 @@ quakecon	クエイクコン
 qualcomm	クアルコム
 qualifier	クオリファイアー
 quality	クオリティ
+quantized	クオンタイズド
 quanto	クアント
 quantum	クアンタム
 quarantine	クォランティーン
@@ -7581,6 +7605,7 @@ subtitles	サブタイトルズ
 subtitling	サブタイタリング
 subversion	サブバージョン
 subway	サブウェイ
+subword	サブワード
 success	サクセス
 suchmos	サチモス
 suck	サック
@@ -7667,6 +7692,7 @@ swisscom	スイスコム
 switch	スイッチ
 swoop	スウープ
 sxun	スクスン
+sycl	シクル
 syfy	サイファイ
 symbian	シンビアン
 symbol	シンボル
@@ -7723,6 +7749,7 @@ talent	タレント
 tales	テイルズ
 taliesin	タリエシン
 talk	トーク
+talker	トーカー
 talking	トーキング
 talks	トークス
 tall	トール
@@ -7862,6 +7889,7 @@ thin	シン
 thing	シング
 things	シングス
 think	シンク
+thinker	シンカー
 thinking	シンキング
 thinkpad	シンクパッド
 third	サード
@@ -7955,6 +7983,9 @@ tohknet	トークネット
 toigo	トイゴ
 tokai	トウカイ
 token	トークン
+tokenization	トークナイゼーション
+tokenize	トークナイズ
+tokens	トークンズ
 toki	トキ
 toko	トコ
 toks	トックス
@@ -8297,6 +8328,7 @@ uver	ウーバー
 uverworld	ウーバーワールド
 vacation	ヴァケイション
 vacuum	ヴァキューム
+vad	ブイエーディー
 vaderland	ファーデルラント
 vadim	ヴァディム
 vale	ヴァレ
@@ -8473,6 +8505,7 @@ vote	ヴォート
 vothm	ヴォスム
 voucher	バウチャー
 vous	ヴー
+voxcpm	ボックスシーピーエム
 voyage	ボヤージュ
 voyager	ボイジャー
 vrchat	ブイアールチャット
