@@ -126,6 +126,18 @@ object JapaneseTextNormalizer {
         "URL" to "ユーアールエル",
         "AI" to "エーアイ",
         "OS" to "オーエス",
+        "GGUF" to "ジージーユーエフ",
+        "GGML" to "ジージーエムエル",
+        "WebGPU" to "ウェブジーピーユー",
+        "Adreno" to "アドレノ",
+        "OpenCL" to "オープンシーエル",
+        "Vulkan" to "ヴァルカン",
+        "Wasm" to "ワズム",
+        "SSML" to "エスエスエムエル",
+        "Pokka" to "ポッカ",
+        "Phonon" to "フォノン",
+        "NeuTTS" to "ニューティーティーエス",
+        "Kokoro" to "ココロ",
     )
 
     private val defaultGlossaryPatterns: List<Pair<Regex, String>> = compileGlossary(defaultGlossary)

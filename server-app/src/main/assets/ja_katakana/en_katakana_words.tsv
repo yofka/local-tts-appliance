@@ -74,6 +74,7 @@ adlib	アドリブ
 admin	アドミン
 admiral	アドミラル
 adobe	アドビ
+adreno	アドレノ
 adrian	アドリアン
 adult	アダルト
 advance	アドバンス
@@ -1440,6 +1441,7 @@ clipper	クリッパー
 clips	クリップス
 clock	クロック
 clone	クローン
+cloning	クローニング
 clos	クロス
 close	クローズ
 closed	クローズド
@@ -1480,6 +1482,7 @@ cocoon	コクーン
 cocoro	ココロ
 coda	コーダ
 code	コード
+codec	コーデック
 coded	コーデッド
 codepoint	コードポイント
 coder	コーダー
@@ -2360,6 +2363,7 @@ emacs	イーマックス
 email	イーメール
 embed	エンベッド
 embedded	エンベデッド
+embedding	エンベディング
 emblem	エンブレム
 emergency	エマージェンシー
 emica	エミカ
@@ -3071,6 +3075,8 @@ gets	ゲッツ
 getter	ゲッター
 gewehr	ゲヴェーア
 ggmbh	ジージーエムビーエイチ
+ggml	ジージーエムエル
+gguf	ジージーユーエフ
 ggwp	ジージーダブリューピー
 ghost	ゴースト
 giant	ジャイアント
@@ -3685,6 +3691,7 @@ imagenet	イメージネット
 imagine	イマジン
 imago	イマゴ
 imam	イマーム
+imatrix	アイマトリックス
 imdb	アイエムディービー
 imdkm	イムドク
 imessage	アイメッセージ
@@ -4199,6 +4206,7 @@ kohola	コホラ
 koji	コウジ
 koki	コキ
 koko	ココ
+kokoro	ココロ
 koma	コマ
 komachi	コマチ
 kombat	コンバット
@@ -4742,6 +4750,7 @@ masters	マスターズ
 masu	マス
 mata	マタ
 match	マッチ
+matching	マッチング
 mate	メイト
 mater	メイター
 material	マテリアル
@@ -5194,6 +5203,7 @@ mule	ミュール
 multi	マルチ
 multicast	マルチキャスト
 multics	マルティックス
+multilingual	マルチリンガル
 multistream	マルチストリーム
 multistreaming	マルチストリーミング
 mulvany	マルヴァニー
@@ -5583,6 +5593,7 @@ olympic	オリンピック
 omega	オメガ
 omegat	オメガティー
 omnibus	オムニバス
+omnivoice	オムニヴォイス
 onair	オンエア
 onara	オナラ
 onboard	オンボード
@@ -6051,6 +6062,7 @@ point	ポイント
 points	ポインツ
 poison	ポイズン
 poker	ポーカー
+pokka	ポッカ
 polar	ポーラー
 polaris	ポラリス
 pole	ポール
@@ -6415,6 +6427,7 @@ reality	リアリティー
 realize	リアライズ
 really	リアリー
 realms	レルムズ
+realtime	リアルタイム
 reaper	リーパー
 reason	リーズン
 rebase	リベース
@@ -6783,6 +6796,7 @@ sacs	サックス
 sadie	サディ
 safari	サファリ
 safe	セーフ
+safetensors	セーフテンソルズ
 safety	セーフティー
 sagdeg	サグデッグ
 sage	セージ
@@ -7040,6 +7054,7 @@ shea	シア
 sheep	シープ
 shell	シェル
 shelter	シェルター
+sherpa	シェルパ
 sherut	シェラット
 shgb	エスエイチジービー
 shiba	シバ
@@ -7423,6 +7438,7 @@ squash	スカッシュ
 squeak	スクイーク
 srgb	エスアールジービー
 ssdna	エスエスディーエヌエー
+ssml	エスエスエムエル
 ssrf	エスエスアールエフ
 ssrna	エスエスアールエヌエー
 stable	ステイブル
@@ -7955,6 +7971,7 @@ tohknet	トークネット
 toigo	トイゴ
 tokai	トウカイ
 token	トークン
+tokenizer	トークナイザー
 toki	トキ
 toko	トコ
 toks	トックス
@@ -8368,6 +8385,7 @@ veysonnaz	ヴェゾナー
 vibe	ヴァイブ
 viber	ヴァイバー
 vibes	ヴァイブズ
+vibevoice	ヴァイブヴォイス
 vibra	ヴィブラ
 vibration	バイブレーション
 vice	ヴァイス
@@ -8571,12 +8589,14 @@ wear	ウェア
 weather	ウェザー
 weathernews	ウェザーニューズ
 webapp	ウェブアプリ
+webassembly	ウェブアセンブリ
 webauthn	ウェブオースエヌ
 webcam	ウェブカム
 webcm	ウェブシーエム
 weber	ウェバー
 webex	ウェベックス
 webgl	ウェブジーエル
+webgpu	ウェブジーピーユー
 webhook	ウェブフック
 webio	ウェビオ
 webkit	ウェブキット
@@ -8903,6 +8923,7 @@ zenith	ゼニス
 zeno	ゼノ
 zephyr	ゼファー
 zepp	ゼップ
+zero	ゼロ
 zeta	ゼタ
 zetima	ゼティマ
 zeus	ゼウス
@@ -8927,6 +8948,7 @@ zoff	ゾフ
 zomato	ゾマト
 zombie	ゾンビー
 zone	ゾーン
+zonos	ゾノス
 zoom	ズーム
 zoome	ズーム
 zope	ゾープ
