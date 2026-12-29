@@ -576,8 +576,10 @@ bachelor	バチェラー
 bachicco	バチコ
 bacillus	バシラス
 back	バック
+backchannel	バックチャネル
 backend	バックエンド
 backlog	バックログ
+backpressure	バックプレッシャー
 backseat	バックシート
 backstage	バックステージ
 backup	バックアップ
@@ -1493,6 +1495,7 @@ cocoon	コクーン
 cocoro	ココロ
 coda	コーダ
 code	コード
+codebook	コードブック
 codec	コーデック
 coded	コーデッド
 codepoint	コードポイント
@@ -1604,6 +1607,7 @@ config	コンフィグ
 confirm	コンファーム
 confirmed	コンファームド
 confluence	コンフルエンス
+conformer	コンフォーマー
 congrats	コングラッツ
 congratulations	コングラチュレーションズ
 conifa	コニファ
@@ -1745,6 +1749,7 @@ critical	クリティカル
 cron	クロン
 crop	クロップ
 cross	クロス
+crossfade	クロスフェード
 crossfire	クロスファイアー
 crossing	クロッシング
 crossover	クロスオーバー
@@ -1966,6 +1971,7 @@ dena	ディーエヌエー
 denim	デニム
 denis	デニス
 dennis	デニス
+denoiser	デノイザー
 densi	デンシ
 dent	デント
 deny	ディナイ
@@ -1977,6 +1983,7 @@ dependency	ディペンデンシー
 deploy	デプロイ
 dept	デプト
 depth	デプス
+dequantize	デクオンタイズ
 derby	ダービー
 deseco	デセコ
 deselect	ディセレクト
@@ -2024,6 +2031,7 @@ diamond	ダイヤモンド
 diamonds	ダイアモンズ
 dian	ダイアン
 diana	ダイアナ
+diarization	ダイアライゼーション
 diary	ダイアリー
 dice	ダイス
 dicer	ダイサー
@@ -2192,6 +2200,7 @@ downgrade	ダウングレード
 download	ダウンロード
 downloads	ダウンロードズ
 downmix	ダウンミックス
+downsample	ダウンサンプル
 downstream	ダウンストリーム
 dpkg	ディーピーケージー
 dracula	ドラキュラ
@@ -2409,6 +2418,7 @@ enable	イネーブル
 enabled	イネーブルド
 enac	イナック
 enbw	イーエヌビーダブリュー
+encodec	エンコーデック
 encoder	エンコーダー
 encoding	エンコーディング
 encore	アンコール
@@ -2421,6 +2431,7 @@ endless	エンドレス
 endo	エンド
 endorsement	エンドースメント
 endpoint	エンドポイント
+endpointing	エンドポインティング
 ends	エンズ
 eneloop	エネループ
 enemy	エネミー
@@ -2655,6 +2666,7 @@ farmer	ファーマー
 fashion	ファッション
 fast	ファスト
 fastcgi	ファストシージーアイ
+fastconformer	ファストコンフォーマー
 faster	ファスター
 fatal	フェイタル
 fatale	ファタール
@@ -2754,6 +2766,7 @@ find	ファインド
 finder	ファインダー
 fine	ファイン
 finepix	ファインピックス
+finetune	ファインチューン
 finger	フィンガー
 fingers	フィンガーズ
 finish	フィニッシュ
@@ -3253,6 +3266,7 @@ grande	グランデ
 grant	グラント
 grape	グレープ
 graph	グラフ
+grapheme	グラフェム
 graphic	グラフィック
 graphics	グラフィックス
 graphql	グラフキューエル
@@ -3491,6 +3505,7 @@ hideo	ヒデオ
 hidex	ハイデックス
 hifa	ヒファ
 hifi	ハイファイ
+hifigan	ハイファイガン
 hige	ヒゲ
 high	ハイ
 higher	ハイアー
@@ -3562,6 +3577,7 @@ hometown	ホームタウン
 homma	ホンマ
 homme	オム
 homo	ホモ
+homograph	ホモグラフ
 honda	ホンダ
 hondajet	ホンダジェット
 honest	オネスト
@@ -3762,6 +3778,7 @@ indycar	インディカー
 ines	イネス
 inetd	アイネットディー
 infamous	インファマス
+inference	インファレンス
 inferno	インフェルノ
 infini	インフィニ
 infinite	インフィニット
@@ -3824,6 +3841,7 @@ internet	インターネット
 interval	インターバル
 interview	インタビュー
 into	イントゥー
+intonation	イントネーション
 intone	イントーン
 intro	イントロ
 introduction	イントロダクション
@@ -4574,6 +4592,7 @@ lostbelt	ロストベルト
 lotus	ロータス
 lou reed	ルーリード
 loud	ラウド
+loudness	ラウドネス
 louis	ルイス
 loundraw	ラウンドロー
 lounge	ラウンジ
@@ -4831,6 +4850,7 @@ mdgs	エムディージーエス
 mdns	エムディーエヌエス
 meal	ミール
 mean	ミーン
+meanflow	ミーンフロー
 means	ミーンズ
 mearth	マース
 meat	ミート
@@ -4916,6 +4936,7 @@ messiah	メサイア
 mesto	メスト
 meta	メタ
 metacritic	メタクリティック
+metadata	メタデータ
 metagame	メタゲーム
 metal	メタル
 metamorphose	メタモルフォーズ
@@ -4942,6 +4963,7 @@ michi	ミチ
 michitomo	ミチトモ
 mickey	ミッキー
 micro	マイクロ
+microcontroller	マイクロコントローラー
 microphone	マイクロフォン
 microphonium	マイクロフォニウム
 microsd	マイクロエスディー
@@ -5148,6 +5170,7 @@ monitor	モニター
 monk	モンク
 monkey	モンキー
 mono	モノ
+monolingual	モノリンガル
 monolith	モノリス
 monorepo	モノレポ
 monos	モノス
@@ -5240,6 +5263,7 @@ multi	マルチ
 multicast	マルチキャスト
 multics	マルティックス
 multilingual	マルチリンガル
+multimodal	マルチモーダル
 multistream	マルチストリーム
 multistreaming	マルチストリーミング
 mulvany	マルヴァニー
@@ -5523,6 +5547,7 @@ nori	ノリ
 noriko	ノリコ
 normal	ノーマル
 normalize	ノーマライズ
+normalizer	ノーマライザー
 norman	ノーマン
 norn	ノルン
 north	ノース
@@ -5959,6 +5984,7 @@ phobos	フォボス
 phoenix	フェニックス
 phone	フォン
 phoneme	フォニーム
+phonemizer	フォネマイザー
 phong	フォン
 phonon	フォノン
 phorm	フォーム
@@ -6181,6 +6207,7 @@ precious	プレシャス
 precise	プリサイス
 predia	プレディア
 preferences	プリファレンシズ
+prefill	プリフィル
 prelude	プレリュード
 premier	プレミアー
 premiere	プレミア
@@ -6331,6 +6358,7 @@ qualifier	クオリファイアー
 quality	クオリティ
 quantized	クオンタイズド
 quantization	クオンタイゼーション
+quantizer	クオンタイザー
 quanto	クアント
 quantum	クアンタム
 quarantine	クォランティーン
@@ -6593,6 +6621,8 @@ required	リクワイアード
 rera	レラ
 reram	リラム
 rerun	リラン
+resample	リサンプル
+resampler	リサンプラー
 rescue	レスキュー
 research	リサーチ
 resend	リセンド
@@ -6618,6 +6648,7 @@ resume	レジューム
 rete	リート
 retention	リテンション
 retina	レティナ
+retrain	リトレイン
 retreat	リトリート
 retro	レトロ
 return	リターン
@@ -6883,6 +6914,7 @@ same	セイム
 samesite	セイムサイト
 sammy	サミー
 sample	サンプル
+sampler	サンプラー
 sampling	サンプリング
 samson	サムソン
 samsung	サムスン
@@ -7403,6 +7435,7 @@ souls	ソウルズ
 sound	サウンド
 soundcloud	サウンドクラウド
 sounds	サウンズ
+soundstream	サウンドストリーム
 soundtrack	サウンドトラック
 soundud	サウンドユーディー
 soup	スープ
@@ -7437,6 +7470,7 @@ special	スペシャル
 spectre	スペクター
 spectrogram	スペクトログラム
 spectrum	スペクトラム
+speculative	スペキュラティブ
 speech	スピーチ
 speedrun	スピードラン
 speedrunner	スピードランナー
@@ -7745,6 +7779,7 @@ symphony	シンフォニー
 sync	シンク
 syndrome	シンドローム
 synth	シンセ
+synthesizer	シンセサイザー
 syquest	サイクエスト
 syringae	シリンガエ
 syriza	シリザ
@@ -7988,6 +8023,7 @@ timeout	タイムアウト
 timer	タイマー
 times	タイムズ
 timestamp	タイムスタンプ
+timestep	タイムステップ
 timez	ティメズ
 timezone	タイムゾーン
 timi	ティミ
@@ -8126,6 +8162,8 @@ trance	トランス
 trans	トランス
 transaction	トランザクション
 transcode	トランスコード
+transcribe	トランスクライブ
+transcription	トランスクリプション
 transfer	トランスファー
 transformer	トランスフォーマー
 transformers	トランスフォーマーズ
@@ -8310,6 +8348,7 @@ unibus	ユニバス
 unica	ユニカ
 unicode	ユニコード
 uniface	ユニフェイス
+unigram	ユニグラム
 uniko	ユニコ
 union	ユニオン
 uniphier	ユニフィエ
@@ -8356,6 +8395,7 @@ upnp	ユーピーエヌピー
 upon	アポン
 upper	アッパー
 uppercase	アッパーケース
+upsample	アップサンプル
 upstream	アップストリーム
 uranus	ウラヌス
 urban	アーバン
@@ -8528,6 +8568,7 @@ vmware	ブイエムウェア
 vocal	ヴォーカル
 voce	ヴォーチェ
 vocoder	ボコーダー
+vocos	ボコス
 vodafone	ボーダフォン
 vogel	ヴォーゲル
 vogue	ヴォーグ
@@ -8609,6 +8650,7 @@ ward	ウォード
 ware	ウェア
 warez	ウェアズ
 warm	ウォーム
+warmup	ウォームアップ
 warner	ワーナー
 warning	ワーニング
 warp	ワープ
