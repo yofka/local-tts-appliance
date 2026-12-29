@@ -918,9 +918,9 @@ class ModelStorageManager(
                     names.contains("config.json") &&
                     names.contains("tokenizer-v5.json")
                 val readyVariants = buildList {
-                    if (hasMiniQ8) add("Pokka Mini Q8 (162MB・クローン可)")
-                    if (hasFlagshipQ8) add("Pokka 1.0 Q8 (497MB・25言語)")
-                    if (hasMiniWeb) add("Pokka Mini Web (143MB)")
+                    if (hasMiniQ8) add("Pokka Mini 1.1 Q8 (162MB・10s VADクローン可)")
+                    if (hasFlagshipQ8) add("Pokka 1.1 Q8 (497MB・25言語)")
+                    if (hasMiniWeb) add("Pokka Mini 1.1 Web (143MB)")
                     if (isEmpty() && hasFlat) add("Pokka バンドル")
                 }
                 if (readyVariants.isNotEmpty()) {
@@ -1054,23 +1054,23 @@ class ModelStorageManager(
             ),
             ModelCatalogSpec(
                 engineId = PhononTtsEngine.ENGINE_ID,
-                displayName = "Phonon 40M (日本語)",
+                displayName = "Phonon 40M (日本語 / 4.5M EN)",
                 defaultSourceUrl = "gradium/phonon-40m-ja",
-                sourceHint = "Gatedモデル (CC BY-NC 4.0): 事前に huggingface.co/gradium/phonon-40m-ja で利用規約に同意し、Gated読取権限付きのHFトークンを設定してください（Q8 GGUF 約75MB）",
+                sourceHint = "Gatedモデル (CC BY-NC 4.0): 事前に huggingface.co/gradium/phonon-40m-ja で利用規約に同意し、Gated読取権限付きのHFトークンを設定してください（JA 40M Q8 約75MB / 超軽量英語9話者枠は gradium/phonon-4.5m-en-9voices 約11.5MB も指定可）",
                 requiredExtensions = setOf(".gguf", ".safetensors", ".json"),
             ),
             ModelCatalogSpec(
                 engineId = NeuTtsMiniEngine.ENGINE_ID,
-                displayName = "NeuTTS Mini 1 (48ms・9言語)",
+                displayName = "NeuTTS Mini 1 v2.1 (KleidiAI・20話者・9言語)",
                 defaultSourceUrl = NEUTTS_DEFAULT_REPO,
                 sourceHint = "Gatedモデル (NeuTTS Open License 1.1・年商100万ドル未満商用可): 事前に huggingface.co/neuphonic/neutts-mini-1 で利用規約に同意しHFトークンを設定してください（本体75MB + 日本語辞書102MB + クローン用47MB）",
                 requiredExtensions = setOf(".gguf", ".dic", ".bin", ".def"),
             ),
             ModelCatalogSpec(
                 engineId = PokkaTtsEngine.ENGINE_ID,
-                displayName = "Pokka 1.0 / Mini (Apache-2.0・15/25言語)",
+                displayName = "Pokka 1.1 / Mini (v1.2・Apache-2.0・15/25言語)",
                 defaultSourceUrl = PokkaTtsEngine.DEFAULT_REPO_ID,
-                sourceHint = "Apache-2.0・HFトークン不要・商用OK: 既定 (bgub/pokka) で軽量版 pokka-mini-q8 (約162MB・15言語・5秒クローン対応) を取得。上位版は bgub/pokka#pokka-q8 (約497MB・25言語) を指定",
+                sourceHint = "Apache-2.0・HFトークン不要・商用OK: 既定 (bgub/pokka) で軽量版 pokka-mini-q8 (約162MB・15言語・10秒VADクローン・[word](/ipa/)対応) を取得。上位版は bgub/pokka#pokka-q8 (約497MB・25言語) を指定",
                 requiredExtensions = setOf(".safetensors", ".json", ".gz"),
             ),
             ModelCatalogSpec(

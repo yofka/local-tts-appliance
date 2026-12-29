@@ -1803,7 +1803,13 @@ class IrodoriTtsOnnxEngine(
             qnnCacheDir = qnnCacheDir,
         )
         tokenizer = files.tokenizerFile?.takeIf { it.isFile }?.let { tokFile ->
-            HuggingFaceUnigramTokenizer.fromFile(tokFile)
+            val base = HuggingFaceUnigramTokenizer.fromFile(tokFile)
+            val splits = IrodoriV5TokenSplits.currentSplits()
+            if (splits.isNotEmpty() && files.manifest.modelVersion.contains("v5", ignoreCase = true)) {
+                base.withTokenSplits(splits)
+            } else {
+                base
+            }
         }
         autoSessionSpeaker = null
         autoSessionSpeakerKey = null
@@ -1869,8 +1875,13 @@ class IrodoriTtsOnnxEngine(
         )
 
         val activeTokenizer = tokenizer
+        val isV5Model = manifest.modelVersion.contains("v5", ignoreCase = true)
         val tokenIds = if (activeTokenizer != null) {
-            activeTokenizer.encode(preparedText, addBos = manifest.textAddBos)
+            activeTokenizer.encode(
+                preparedText,
+                addBos = manifest.textAddBos,
+                applyTokenSplits = isV5Model,
+            )
         } else {
             tokenizeFallbackUtf8(preparedText)
         }
@@ -2110,6 +2121,7 @@ class IrodoriTtsOnnxEngine(
                     windowAudio.size
                 }
 
+                val winGain = computePeakGuardGain(windowAudio, 0, emitLimit)
                 var offset = 0
                 while (offset < emitLimit && !cancelFlag.get()) {
                     val end = min(emitLimit, offset + chunkSamples)
@@ -2117,7 +2129,7 @@ class IrodoriTtsOnnxEngine(
                         PcmAudioChunk(
                             seqNo = seqNo++,
                             sampleRate = sampleRate,
-                            pcmBytes = floatToPcm16Le(windowAudio, offset, end),
+                            pcmBytes = floatToPcm16Le(windowAudio, offset, end, winGain),
                             isLast = isFinalWindow && end >= emitLimit,
                         ),
                     )
@@ -2142,6 +2154,7 @@ class IrodoriTtsOnnxEngine(
             }
 
             val waveform = trimTrailingSilence(rawWaveform, sampleRate)
+            val fullGain = computePeakGuardGain(waveform, 0, waveform.size)
             var offset = 0
             while (offset < waveform.size && !cancelFlag.get()) {
                 val end = min(waveform.size, offset + chunkSamples)
@@ -2149,7 +2162,7 @@ class IrodoriTtsOnnxEngine(
                     PcmAudioChunk(
                         seqNo = seqNo++,
                         sampleRate = sampleRate,
-                        pcmBytes = floatToPcm16Le(waveform, offset, end),
+                        pcmBytes = floatToPcm16Le(waveform, offset, end, fullGain),
                         isLast = end >= waveform.size,
                     ),
                 )
@@ -2680,13 +2693,32 @@ class IrodoriTtsOnnxEngine(
             return resampled
         }
 
-        private fun floatToPcm16Le(samples: FloatArray, start: Int, end: Int): ByteArray {
+        /**
+         * Aratako/Irodori-TTS #92: scale full-scale overshoots uniformly by peak instead of
+         * hard-clipping samples so generated PCM avoids clipping distortion and volume steps.
+         */
+        internal fun computePeakGuardGain(samples: FloatArray, start: Int = 0, end: Int = samples.size): Float {
+            var peak = 0.0f
+            for (i in start until end) {
+                val a = kotlin.math.abs(samples[i])
+                if (a.isFinite() && a > peak) peak = a
+            }
+            return if (peak > 1.0f) 1.0f / peak else 1.0f
+        }
+
+        internal fun floatToPcm16Le(
+            samples: FloatArray,
+            start: Int,
+            end: Int,
+            gain: Float = computePeakGuardGain(samples, start, end),
+        ): ByteArray {
             val count = end - start
             val out = ByteArray(count * 2)
             val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
             for (i in start until end) {
-                val clamped = samples[i].coerceIn(-1.0f, 1.0f)
-                bb.putShort((clamped * 32767.0f).roundToInt().toShort())
+                val raw = samples[i]
+                val scaled = if (raw.isFinite()) (raw * gain).coerceIn(-1.0f, 1.0f) else 0.0f
+                bb.putShort((scaled * 32767.0f).roundToInt().toShort())
             }
             return out
         }

@@ -363,13 +363,15 @@ class LanguageRoutingTtsEngineTest {
             params.copy(routingLoadPolicy = RoutingLoadPolicy.EAGER).withoutVoiceSelection(),
         )
 
-        // Verify Spanish additions across engines & mappers
+        // Verify Spanish additions across engines & mappers (NeuTTS 2.1 defaults: valeria/nora/haruka, v2.0 voices retained)
         val neuVoices = EngineVoiceCatalog.buildNeuTtsVoices(null)
+        assertTrue(neuVoices.any { it.id == "valeria" && it.language == "es" })
+        assertTrue(neuVoices.any { it.id == "javier" && it.language == "es" })
         assertTrue(neuVoices.any { it.id == "lucia" && it.language == "es" })
         assertTrue(neuVoices.any { it.id == "carmen" && it.language == "es" })
         assertTrue(neuVoices.any { it.id == "diego" && it.language == "es" })
-        assertEquals("lucia", NeuTtsMiniEngine.resolveVoiceForLanguage("haruka", "es"))
-        assertEquals("amelia", NeuTtsMiniEngine.resolveVoiceForLanguage("haruka", "en"))
+        assertEquals("valeria", NeuTtsMiniEngine.resolveVoiceForLanguage("haruka", "es"))
+        assertEquals("nora", NeuTtsMiniEngine.resolveVoiceForLanguage("haruka", "en"))
         assertEquals("haruka", NeuTtsMiniEngine.resolveVoiceForLanguage("haruka", "ja"))
 
         assertEquals("spanish", Qwen3TtsMnnEngine.mapLanguageTag("es"))

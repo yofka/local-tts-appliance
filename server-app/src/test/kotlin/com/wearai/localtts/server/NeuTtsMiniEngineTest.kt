@@ -427,4 +427,13 @@ class NeuTtsMiniEngineTest {
         assertTrue(chunks.last().isLast)
         engine.release()
     }
+
+    @Test
+    fun v210BuiltinVoicesAndLanguageDefaultsAreRegistered() {
+        val ids = NeuTtsMiniEngine.BUILTIN_VOICES.map { it.id }.toSet()
+        assertTrue(ids.containsAll(listOf("haruka", "ren", "kenji", "nora", "arthur", "valeria", "javier")))
+        assertEquals("haruka", NeuTtsMiniEngine.defaultVoiceIdForLanguage("ja"))
+        assertEquals("nora", NeuTtsMiniEngine.defaultVoiceIdForLanguage("en"))
+        assertEquals("valeria", NeuTtsMiniEngine.defaultVoiceIdForLanguage("es"))
+    }
 }

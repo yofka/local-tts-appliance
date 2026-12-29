@@ -725,4 +725,66 @@ class IrodoriTtsOnnxEngineTest {
         assertEquals(1, styleCalls)
         engine.release()
     }
+
+    @Test
+    fun v5TokenSplitsTsvLoadsAndReplacesMisreadTokensWhilePreservingTags() {
+        val assetTsv = File("src/main/assets/irodori/v5_token_splits.tsv")
+        assertTrue("Bundled v5_token_splits.tsv must exist", assetTsv.isFile)
+        val count = com.wearai.localtts.server.engine.IrodoriV5TokenSplits.loadFromFile(assetTsv)
+        assertEquals(1644, count)
+
+        val miniVocabJson = """
+            {
+              "added_tokens": [{"id": 1, "content": "<s>", "special": true}],
+              "pre_tokenizer": {"type": "Metaspace", "replacement": "▁", "prepend_scheme": "always"},
+              "model": {
+                "type": "Unigram",
+                "unk_id": 0,
+                "byte_fallback": false,
+                "vocab": [
+                  ["<unk>", 0.0],
+                  ["<s>", 0.0],
+                  ["▁", -1.0],
+                  ["GOOGLE", -2.0],
+                  ["Google", -3.0],
+                  ["SOFTWARE", -2.0],
+                  ["Soft", -3.0],
+                  ["ware", -3.0],
+                  ["[", -1.0],
+                  ["]", -1.0]
+                ]
+              }
+            }
+        """.trimIndent()
+        val tok = HuggingFaceUnigramTokenizer.fromJsonString(miniVocabJson)
+            .withTokenSplits(com.wearai.localtts.server.engine.IrodoriV5TokenSplits.currentSplits())
+        assertEquals(2, tok.tokenSplitCount)
+
+        // With splits OFF: GOOGLE stays id 3, SOFTWARE stays id 5
+        val rawIds = tok.encode("GOOGLE SOFTWARE", addBos = false, applyTokenSplits = false).toList()
+        assertEquals(listOf(2L, 3L, 2L, 5L), rawIds)
+
+        // With splits ON: GOOGLE -> Google (4), SOFTWARE -> Soft|ware (6, 7)
+        val splitIds = tok.encode("GOOGLE SOFTWARE", addBos = false, applyTokenSplits = true).toList()
+        assertEquals(listOf(2L, 4L, 2L, 6L, 7L), splitIds)
+
+        // Annotation tags ([GOOGLE]) keep original token IDs untouched
+        val tagIds = tok.encode("[GOOGLE] SOFTWARE", addBos = false, applyTokenSplits = true).toList()
+        assertEquals(listOf(2L, 8L, 3L, 9L, 2L, 6L, 7L), tagIds)
+    }
+
+    @Test
+    fun peakGuardScalesOvershootsWithoutClippingAndLeavesNormalSignalUntouched() {
+        val normal = floatArrayOf(-0.5f, 0.25f, 0.8f)
+        assertEquals(1.0f, IrodoriTtsOnnxEngine.computePeakGuardGain(normal), 1e-6f)
+
+        val overshoot = floatArrayOf(1.0f, 2.0f, -1.0f)
+        val gain = IrodoriTtsOnnxEngine.computePeakGuardGain(overshoot)
+        assertEquals(0.5f, gain, 1e-6f)
+        val pcm = IrodoriTtsOnnxEngine.floatToPcm16Le(overshoot, 0, overshoot.size, gain)
+        val buf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(16384.toShort(), buf.short)
+        assertEquals(32767.toShort(), buf.short)
+        assertEquals((-16383).toShort(), buf.short)
+    }
 }

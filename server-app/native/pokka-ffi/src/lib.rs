@@ -1,5 +1,8 @@
 use pokka_core::mimi::MimiEncoder;
-use pokka_core::{GenParams, PokkaFrontend, PokkaModel, StreamSilenceTrimmer};
+use pokka_core::{
+    default_chunk_max_steps, filter_silence_stop, pause_samples, short_chunk_silence_samples,
+    vad_pack_voice, GenParams, PokkaFrontend, PokkaModel, SilenceStopMonitor, StreamSilenceTrimmer,
+};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +18,7 @@ pub struct PokkaHandle {
     has_mimi: bool,
 }
 
-static VERSION_CSTR: &[u8] = b"1.0.5\0";
+static VERSION_CSTR: &[u8] = b"1.2.0\0";
 
 fn cstr_to_str<'a>(ptr: *const c_char) -> &'a str {
     if ptr.is_null() {
@@ -205,13 +208,9 @@ fn load_wav_mono_24k(path: &Path) -> Result<Vec<f32>, String> {
         out
     };
 
-    // Cap reference audio to 10 seconds (240,000 samples @ 24 kHz)
+    // Pack up to 10 seconds (240,000 samples @ 24 kHz) of active speech via Pokka 1.1+ VAD
     let max_samples = 24_000 * 10;
-    Ok(if resampled.len() > max_samples {
-        resampled[..max_samples].to_vec()
-    } else {
-        resampled
-    })
+    Ok(vad_pack_voice(&resampled, max_samples))
 }
 
 /// Writes a valid safetensors file containing a single F32 `[frames, 32]` tensor named `voice_latents`.
@@ -501,9 +500,9 @@ pub extern "C" fn pokka_speak_stream(
         },
     };
 
-    // Build chunk token sequences
-    let chunk_tokens: Vec<(Vec<u32>, bool)> = if eff_lang == "ja" && !ja_reading_str.is_empty() {
-        // Split pre-resolved Japanese reading cleanly at sentence boundaries if needed
+    // Build chunk token sequences (retaining chunk text for Pokka 1.1+ single-clause silence stop)
+    let chunk_tokens: Vec<(String, Vec<u32>, bool)> = if eff_lang == "ja" && !ja_reading_str.is_empty() {
+        // Split pre-resolved Japanese reading cleanly at sentence boundaries (merge_after_0 in 1.1+)
         let max_tok = pokka_core::chunking::default_max_tokens("ja");
         let parts = pokka_core::chunking::split(ja_reading_str, max_tok, true, 16, |s| {
             Ok::<_, std::convert::Infallible>(encode_japanese_reading(&h.frontend, s).len())
@@ -511,8 +510,11 @@ pub extern "C" fn pokka_speak_stream(
         .unwrap_or_else(|_| vec![(ja_reading_str.to_string(), false)]);
         parts
             .into_iter()
-            .map(|(part, is_para)| (encode_japanese_reading(&h.frontend, &part), is_para))
-            .filter(|(ids, _)| !ids.is_empty())
+            .map(|(part, is_para)| {
+                let ids = encode_japanese_reading(&h.frontend, &part);
+                (part, ids, is_para)
+            })
+            .filter(|(_, ids, _)| !ids.is_empty())
             .collect()
     } else {
         let max_tok = pokka_core::chunking::default_max_tokens(eff_lang);
@@ -521,9 +523,10 @@ pub extern "C" fn pokka_speak_stream(
             .split_text_for_tts(text_str, eff_lang, eff_var, max_tok);
         plan.into_iter()
             .map(|(chunk_text, is_para)| {
-                (h.frontend.encode(eff_lang, &chunk_text, eff_var), is_para)
+                let ids = h.frontend.encode(eff_lang, &chunk_text, eff_var);
+                (chunk_text, ids, is_para)
             })
-            .filter(|(ids, _)| !ids.is_empty())
+            .filter(|(_, ids, _)| !ids.is_empty())
             .collect()
     };
 
@@ -543,12 +546,11 @@ pub extern "C" fn pokka_speak_stream(
         d.mimi_chunk_frames.max(1)
     };
     let base_seed = if seed == 0 { 470u64 } else { seed };
-    let sr = d.sample_rate.max(8_000);
-    let sent_gap = vec![0.0f32; (sr as f32 * 0.16) as usize];
-    let para_gap = vec![0.0f32; (sr as f32 * 0.32) as usize];
+    let sent_gap = vec![0.0f32; pause_samples(false)];
+    let para_gap = vec![0.0f32; pause_samples(true)];
 
     let mut aborted = false;
-    for (ci, (tokens, is_para_end)) in chunk_tokens.iter().enumerate() {
+    for (ci, (chunk_text, tokens, is_para_end)) in chunk_tokens.iter().enumerate() {
         if aborted {
             break;
         }
@@ -557,24 +559,29 @@ pub extern "C" fn pokka_speak_stream(
             eos_threshold: d.eos_threshold,
             steps_after_eos: d.steps_after_eos,
             min_steps_before_eos: d.min_steps_before_eos,
+            max_steps: default_chunk_max_steps(tokens.len()),
             chunk_frames: eff_chunk_frames,
             seed: base_seed.wrapping_add(ci as u64),
-            ..GenParams::default()
         };
 
+        let mut silence_mon = short_chunk_silence_samples(chunk_text, tokens.len())
+            .map(SilenceStopMonitor::new);
         let mut trimmer = StreamSilenceTrimmer::new(120);
         h.model
             .stream_until(tokens, v_lat, v_frames, &params, None, |raw_pcm| {
-                if let Some(trimmed) = trimmer.push(raw_pcm) {
-                    if !trimmed.is_empty() {
-                        let cont = callback(trimmed.as_ptr(), trimmed.len(), user_data);
-                        if !cont {
-                            aborted = true;
-                            return false;
+                let (kept, keep_going) = filter_silence_stop(&mut silence_mon, raw_pcm);
+                if !kept.is_empty() {
+                    if let Some(trimmed) = trimmer.push(kept) {
+                        if !trimmed.is_empty() {
+                            let cont = callback(trimmed.as_ptr(), trimmed.len(), user_data);
+                            if !cont {
+                                aborted = true;
+                                return false;
+                            }
                         }
                     }
                 }
-                true
+                keep_going
             });
 
         if !aborted {

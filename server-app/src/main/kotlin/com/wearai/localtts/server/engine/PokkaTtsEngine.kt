@@ -28,7 +28,7 @@ enum class PokkaModelVariant(
 ) {
     MINI_Q8(
         id = "pokka-mini-q8",
-        displayName = "Pokka Mini Q8 (91M・15言語)",
+        displayName = "Pokka Mini 1.1 Q8 (91M・15言語)",
         hfSubdir = "pokka-mini-q8",
         approxSizeLabel = "約162MB",
         languageCount = 15,
@@ -36,7 +36,7 @@ enum class PokkaModelVariant(
     ),
     FLAGSHIP_Q8(
         id = "pokka-q8",
-        displayName = "Pokka 1.0 Q8 (421M・25言語)",
+        displayName = "Pokka 1.1 Q8 (421M・25言語)",
         hfSubdir = "pokka-q8",
         approxSizeLabel = "約497MB",
         languageCount = 25,
@@ -44,7 +44,7 @@ enum class PokkaModelVariant(
     ),
     MINI_WEB(
         id = "pokka-mini-web",
-        displayName = "Pokka Mini Web (91M・省容量)",
+        displayName = "Pokka Mini 1.1 Web (91M・省容量)",
         hfSubdir = "pokka-mini-web",
         approxSizeLabel = "約143MB",
         languageCount = 15,
@@ -191,8 +191,8 @@ class NativePokkaRuntimeBackend : PokkaRuntimeBackend {
             .takeIf { it > 0 }
             ?: PokkaTtsEngine.NATIVE_SAMPLE_RATE
         _hasMimiEncoder = PokkaNativeBridge.nativeHasMimiEncoder(handle)
-        val modelVer = PokkaNativeBridge.nativeModelVersion(handle).ifBlank { "pokka-1.0" }
-        val runtimeVer = PokkaNativeBridge.nativeVersion().ifBlank { "1.0.5" }
+        val modelVer = PokkaNativeBridge.nativeModelVersion(handle).ifBlank { "pokka-1.1" }
+        val runtimeVer = PokkaNativeBridge.nativeVersion().ifBlank { "1.2.0" }
         val mimiTag = if (_hasMimiEncoder) "Mimiクローン可" else "プリセット専用"
         _diagnostics = "$modelVer (Rust NEON+sdot v$runtimeVer, ${threads}T) | ${_sampleRate}Hz | $mimiTag"
     }
@@ -528,9 +528,14 @@ class PokkaTtsEngine(
             PokkaVoiceSpec("en-us-f", "English US Female (en-us-f)", "en", "en-US", variety = "en-US", gender = "female", description = "米国英語・標準女性"),
             PokkaVoiceSpec("en-us-f2", "English US Female 2 (en-us-f2)", "en", "en-US", variety = "en-US", gender = "female", description = "米国英語・高音質スタジオ女性"),
             PokkaVoiceSpec("en-us-m", "English US Male (en-us-m)", "en", "en-US", variety = "en-US", gender = "male", description = "米国英語・標準男性"),
+            PokkaVoiceSpec("en-us-m2", "English US Male 2 (en-us-m2)", "en", "en-US", variety = "en-US", gender = "male", description = "米国英語・男性2"),
             PokkaVoiceSpec("en-gb-f", "English UK Female (en-gb-f)", "en", "en-GB", variety = "en-GB", gender = "female", description = "英国英語・女性"),
             PokkaVoiceSpec("en-gb-m", "English UK Male (en-gb-m)", "en", "en-GB", variety = "en-GB", gender = "male", description = "英国英語・男性"),
+            PokkaVoiceSpec("en-gb-m2", "English UK Male 2 (en-gb-m2)", "en", "en-GB", variety = "en-GB", gender = "male", description = "英国英語・男性2"),
+            PokkaVoiceSpec("en-gb-m3", "English UK Male 3 (en-gb-m3)", "en", "en-GB", variety = "en-GB", gender = "male", description = "英国英語・男性3"),
             PokkaVoiceSpec("en-au-m", "English AU Male (en-au-m)", "en", "en-AU", variety = "en-AU", gender = "male", description = "豪州英語・男性"),
+            PokkaVoiceSpec("en-intl-f", "English Intl Female (en-intl-f)", "en", "en-US", variety = "en-US", gender = "female", description = "国際英語・女性"),
+            PokkaVoiceSpec("en-intl-m", "English Intl Male (en-intl-m)", "en", "en-US", variety = "en-US", gender = "male", description = "国際英語・男性"),
             PokkaVoiceSpec("es", "Spanish Female (es)", "es", "es-ES", gender = "female", description = "スペイン語・標準女性"),
             PokkaVoiceSpec("es-m", "Spanish Male (es-m)", "es", "es-ES", gender = "male", description = "スペイン語・男性"),
             PokkaVoiceSpec("zh", "Mandarin Chinese (zh)", "zh", "zh-CN", gender = "female", description = "中国語（普通話）"),

@@ -199,4 +199,13 @@ class IrodoriCpuNativeEngineTest {
         assertEquals("", fake.lastCaption)
         assertEquals("落ち着いた優しい口調で話す。", fake.lastStyle)
     }
+
+    @Test
+    fun floatToPcm16Le_scalesFullScaleOvershootByPeak() {
+        val pcm = IrodoriCpuNativeEngine.floatToPcm16Le(floatArrayOf(0.5f, 2.0f, -1.0f))
+        val bb = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(8192.toShort(), bb.short)
+        assertEquals(32767.toShort(), bb.short)
+        assertEquals((-16383).toShort(), bb.short)
+    }
 }
