@@ -165,6 +165,22 @@ object JapaneseTextNormalizer {
         "Phonon" to "フォノン",
         "NeuTTS" to "ニューティーティーエス",
         "Kokoro" to "ココロ",
+        "ZONOS3" to "ゾノススリー",
+        "DeltaNet" to "デルタネット",
+        "SuperBPE" to "スーパービーピーイー",
+        "iSTFT" to "アイエスティーエフティー",
+        "STFT" to "エスティーエフティー",
+        "mili-tts" to "ミリティーティーエス",
+        "MobileNetV5" to "モバイルネットブイファイブ",
+        "OpenMOSS" to "オープンモス",
+        "Supertone" to "スーパートーン",
+        "Neuphonic" to "ニューフォニック",
+        "Gradium" to "グラディウム",
+        "CrispASR" to "クリスプエーエスアール",
+        "DotProd" to "ドットプロッド",
+        "SVE2" to "エスブイイーツー",
+        "UTMOS" to "ユーティーモス",
+        "WER" to "ダブリューイーアール",
     )
 
     private val defaultGlossaryPatterns: List<Pair<Regex, String>> = compileGlossary(defaultGlossary)

@@ -392,6 +392,7 @@ area	エリア
 arena	アリーナ
 ares	アレス
 argh	アー
+argmax	アーグマックス
 argo	アルゴ
 argonaute	アルゴノート
 argonavis	アルゴナビス
@@ -1083,6 +1084,7 @@ cakes	ケイクス
 calc	カルク
 calendar	カレンダー
 cali	カリ
+calibration	キャリブレーション
 california	カリフォルニア
 caligula	カリグラ
 call	コール
@@ -1190,6 +1192,7 @@ catch	キャッチ
 catcher	キャッチャー
 category	カテゴリー
 cats	キャッツ
+causal	コーザル
 cause	コーズ
 caution	コーション
 cave	ケイブ
@@ -1505,6 +1508,7 @@ coffin	コフィン
 cogca	コグカ
 cogito	コギト
 cohen	コーエン
+coherence	コヒーレンス
 cohost	コーホスト
 coins	コインズ
 coke	コーク
@@ -1631,6 +1635,7 @@ contract	コントラクト
 contrast	コントラスト
 control	コントロール
 controller	コントローラー
+convolutional	コンボリューショナル
 convoy	コンボイ
 cook	クック
 cookie	クッキー
@@ -1954,6 +1959,7 @@ dell	デル
 della	デラ
 delphi	デルフィ
 delta	デルタ
+deltanet	デルタネット
 demand	デマンド
 demo	デモ
 democracy	デモクラシー
@@ -1966,6 +1972,7 @@ dena	ディーエヌエー
 denim	デニム
 denis	デニス
 dennis	デニス
+denoising	デノイジング
 densi	デンシ
 dent	デント
 deny	ディナイ
@@ -1977,6 +1984,7 @@ dependency	ディペンデンシー
 deploy	デプロイ
 dept	デプト
 depth	デプス
+depthwise	デプスワイズ
 derby	ダービー
 deseco	デセコ
 deselect	ディセレクト
@@ -1999,6 +2007,7 @@ detach	デタッチ
 detail	ディテール
 details	ディテールズ
 detective	ディテクティブ
+detokenizer	デトークナイザー
 detonator	デトネーター
 detroit	デトロイト
 detune	デチューン
@@ -2181,6 +2190,7 @@ dorothy	ドロシー
 dose	ドーズ
 dota	ドータ
 dotenv	ドットエンブ
+dotprod	ドットプロッド
 double	ダブル
 doubt	ダウト
 doug	ダグ
@@ -2192,6 +2202,7 @@ downgrade	ダウングレード
 download	ダウンロード
 downloads	ダウンロードズ
 downmix	ダウンミックス
+downsampling	ダウンサンプリング
 downstream	ダウンストリーム
 dpkg	ディーピーケージー
 dracula	ドラキュラ
@@ -2875,6 +2886,7 @@ forever	フォーエバー
 forget	フォーゲット
 fork	フォーク
 form	フォーム
+formant	フォルマント
 format	フォーマット
 formation	フォーメイション
 former	フォーマー
@@ -2926,6 +2938,7 @@ freeze	フリーズ
 french	フレンチ
 fresh	フレッシュ
 frft	エフアールエフティー
+fricative	フリカティブ
 fricke	フリッケ
 fridays	フライデーズ
 fried	フライド
@@ -3386,6 +3399,7 @@ hareca	ハレカ
 hareza	ハレザ
 harking	ハーキング
 harlem	ハーレム
+harmonic	ハーモニック
 harmony	ハーモニー
 haro	ハロ
 harold	ハロルド
@@ -3811,6 +3825,7 @@ institute	インスティテュート
 instrumental	インストゥルメンタル
 intel	インテル
 intelligence	インテリジェンス
+intelligibility	インテリジビリティ
 inter	インター
 interactive	インタラクティブ
 intercity	インターシティ
@@ -3890,6 +3905,7 @@ israel	イスラエル
 issue	イシュー
 issuer	イシュアー
 istd	イスト
+istft	アイエスティーエフティー
 italia	イタリア
 itanium	イタニウム
 itch	イッチ
@@ -5959,6 +5975,7 @@ phobos	フォボス
 phoenix	フェニックス
 phone	フォン
 phoneme	フォニーム
+phonetic	フォネティック
 phong	フォン
 phonon	フォノン
 phorm	フォーム
@@ -6114,6 +6131,7 @@ poll	ポール
 polo	ポロ
 poly	ポリー
 polygon	ポリゴン
+polyphone	ポリフォン
 pompon	ポンポン
 ponanza	ポナンザ
 pond	ポンド
@@ -6154,6 +6172,7 @@ poster	ポスター
 postgres	ポストグレス
 postgresql	ポストグレスキューエル
 postpet	ポストペット
+postprocessing	ポストプロセッシング
 postscript	ポストスクリプト
 potato	ポテト
 pots	ポッツ
@@ -6188,6 +6207,7 @@ premieres	プレミアーズ
 premium	プレミアム
 preo	プレオ
 prep	プレップ
+preprocessing	プリプロセッシング
 preroll	プリロール
 presence	プレゼンス
 present	プレゼント
@@ -6277,6 +6297,7 @@ protour	プロツアー
 proud	プラウド
 proxy	プロキシ
 prpc	ピーアールピーシー
+pruning	プルーニング
 pseudo	スード
 psinet	ピーエスアイネット
 psiphon	サイフォン
@@ -6571,6 +6592,7 @@ reny	レニー
 reol	レオル
 reon	レオン
 reorder	リオーダー
+repackage	リパッケージ
 repeat	リピート
 replace	リプレース
 replay	リプレイ
@@ -6593,6 +6615,7 @@ required	リクワイアード
 rera	レラ
 reram	リラム
 rerun	リラン
+resampling	リサンプリング
 rescue	レスキュー
 research	リサーチ
 resend	リセンド
@@ -7039,6 +7062,7 @@ sensation	センセイション
 sense	センス
 sensitive	センシティブ
 sensor	センサー
+sentencepiece	センテンスピース
 sentinel	センティネル
 seoul	ソウル
 sepia	セピア
@@ -7178,6 +7202,7 @@ shutdown	シャットダウン
 shuttle	シャトル
 shvak	シュヴァク
 sibelius	シベリウス
+sibilant	シビラント
 sibley	シブリー
 sick	シック
 sicks	シックス
@@ -7342,6 +7367,7 @@ soft	ソフト
 softbank	ソフトバンク
 softether	ソフトイーサ
 softly	ソフトリー
+softmax	ソフトマックス
 softsub	ソフトサブ
 software	ソフトウェア
 soil	ソイル
@@ -7426,6 +7452,7 @@ spark	スパーク
 sparking	スパーキング
 sparkle	スパークル
 sparkling	スパークリング
+sparsity	スパーシティ
 spartan	スパルタン
 sparty	スパーティ
 speak	スピーク
@@ -7434,6 +7461,7 @@ speaker	スピーカー
 spear	スピア
 spec	スペック
 special	スペシャル
+spectral	スペクトラル
 spectre	スペクター
 spectrogram	スペクトログラム
 spectrum	スペクトラム
@@ -7558,6 +7586,7 @@ stern	スターン
 steve	スティーブ
 steven	スティーブン
 stevens	スティーブンズ
+stft	エスティーエフティー
 stgit	エスティーギット
 stick	スティック
 sticker	ステッカー
@@ -7681,6 +7710,7 @@ sunshine	サンシャイン
 sunsister	サンシスター
 suonich	スオニク
 supabase	スーパベース
+superbpe	スーパービーピーイー
 superbrawl	スーパーブロール
 supercell	スーパーセル
 superfly	スーパーフライ
@@ -7981,6 +8011,7 @@ tiktoker	ティックトッカー
 till	ティル
 tilt	ティルト
 tilv	ティルヴ
+timbre	ティンバー
 time	タイム
 timeless	タイムレス
 timeline	タイムライン
@@ -8343,6 +8374,7 @@ unsubscribe	アンサブスクライブ
 untitled	アンタイトルド
 unum	アナム
 unused	アンユーズド
+unvoiced	アンボイスド
 unzip	アンジップ
 uomo	ウオモ
 upcoming	アップカミング
@@ -8356,6 +8388,7 @@ upnp	ユーピーエヌピー
 upon	アポン
 upper	アッパー
 uppercase	アッパーケース
+upsampling	アップサンプリング
 upstream	アップストリーム
 uranus	ウラヌス
 urban	アーバン
