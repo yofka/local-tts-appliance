@@ -120,6 +120,22 @@ DEFAULT_EN_TO_KANA_GLOSSARY: Dict[str, str] = {
     "STT": "エスティーティー",
     "TDT": "ティーディーティー",
     "VITS": "ビッツ",
+    "ZONOS3": "ゾノススリー",
+    "DeltaNet": "デルタネット",
+    "SuperBPE": "スーパービーピーイー",
+    "iSTFT": "アイエスティーエフティー",
+    "STFT": "エスティーエフティー",
+    "mili-tts": "ミリティーティーエス",
+    "MobileNetV5": "モバイルネットブイファイブ",
+    "OpenMOSS": "オープンモス",
+    "Supertone": "スーパートーン",
+    "Neuphonic": "ニューフォニック",
+    "Gradium": "グラディウム",
+    "CrispASR": "クリスプエーエスアール",
+    "DotProd": "ドットプロッド",
+    "SVE2": "エスブイイーツー",
+    "UTMOS": "ユーティーモス",
+    "WER": "ダブリューイーアール",
 }
 
 _TAG_SPLIT_RE = re.compile(r"(\[[^\[\]]+\])")
