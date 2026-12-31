@@ -32,6 +32,7 @@ access	アクセス
 accessibility	アクセシビリティ
 account	アカウント
 accounting	アカウンティング
+accumulator	アキュムレータ
 acer	エイサー
 acfa	アクファ
 acfun	アクファン
@@ -178,6 +179,7 @@ alfred	アルフレッド
 algebra	アルジェブラ
 alia	アリア
 alias	エイリアス
+aliasing	エイリアシング
 alice	アリス
 alien	エイリアン
 align	アライン
@@ -435,6 +437,7 @@ asakusa	アサクサ
 asami	アサミ
 asana	アサナ
 ascend	アセンド
+ascendc	アセンドシー
 asfi	アスフィ
 asha	アシャ
 ashes	アッシュズ
@@ -802,6 +805,7 @@ bitcoin	ビットコイン
 bite	バイト
 bites	バイツ
 bitkeeper	ビットキーパー
+bitmask	ビットマスク
 bitmusic	ビットミュージック
 bitnet	ビットネット
 bits	ビッツ
@@ -1125,6 +1129,7 @@ canon	キヤノン
 canonical	カノニカル
 cansat	カンサット
 cant	カント
+cantonese	カントニーズ
 canva	キャンバ
 canvas	キャンバス
 canyon	キャニオン
@@ -1662,6 +1667,7 @@ cops	コップス
 copy	コピー
 copyright	コピーライト
 core	コア
+coreml	コアエムエル
 corn	コーン
 cornelius	コーネリアス
 corner	コーナー
@@ -1962,6 +1968,7 @@ dejavu	デジャヴ
 dela	デラ
 delayed	ディレイド
 dele	デレ
+delegate	デリゲート
 delete	デリート
 deli	デリ
 delicious	デリシャス
@@ -1997,6 +2004,7 @@ dependency	ディペンデンシー
 deploy	デプロイ
 dept	デプト
 depth	デプス
+dequantization	デクオンタイゼーション
 dequantize	デクオンタイズ
 depthwise	デプスワイズ
 dequantized	デクオンタイズド
@@ -2039,6 +2047,7 @@ devils	デヴィルズ
 devo	デヴォ
 devops	デブオプス
 dfacto	ドファクト
+dflash	ディーフラッシュ
 dhcpv	ディーエイチシーピーブイ
 diablo	ディアブロ
 diag	ダイアグ
@@ -2434,6 +2443,7 @@ empires	エンパイアーズ
 empress	エンプレス
 empty	エンプティー
 emscripten	エムスクリプテン
+emulator	エミュレータ
 enable	イネーブル
 enabled	イネーブルド
 enac	イナック
@@ -2496,6 +2506,7 @@ epilogue	エピローグ
 episode	エピソード
 epoch	エポック
 eprix	イープリ
+epub	イーパブ
 equal	イコール
 equalizer	イコライザー
 equip	イクイップ
@@ -2835,6 +2846,7 @@ flash	フラッシュ
 flashback	フラッシュバック
 flat	フラット
 flatbuffers	フラットバッファーズ
+flatbuffer	フラットバッファ
 flavor	フレイバー
 flea	フリー
 fleet	フリート
@@ -3011,6 +3023,7 @@ funky	ファンキー
 funny	ファニー
 funta	フンタ
 fury	フューリー
+fused	フューズド
 fusianasan	フシアナサン
 fusion	フュージョン
 futaba	フタバ
@@ -3098,9 +3111,11 @@ geforce	ジーフォース
 geisha	ゲイシャ
 geki	ゲキ
 gemini	ジェミニ
+gemm	ジーイーエムエム
 gemma	ジェマ
 gems	ジェムズ
 gemstone	ジェムストーン
+gemv	ジーイーエムブイ
 genbank	ジェンバンク
 gender	ジェンダー
 gene	ジーン
@@ -3136,6 +3151,7 @@ getter	ゲッター
 gewehr	ゲヴェーア
 ggmbh	ジージーエムビーエイチ
 ggml	ジージーエムエル
+ggtts	ジージーティーティーエス
 gguf	ジージーユーエフ
 ggwp	ジージーダブリューピー
 ghost	ゴースト
@@ -3427,6 +3443,7 @@ harking	ハーキング
 harlem	ハーレム
 harmonic	ハーモニック
 harmony	ハーモニー
+harmonyos	ハーモニーオーエス
 haro	ハロ
 harold	ハロルド
 harp	ハープ
@@ -3683,6 +3700,7 @@ hurry	ハリー
 hurt	ハート
 husavik	フーサヴィーク
 hush	ハッシュ
+hvx	エイチブイエックス
 hwyaden	ハワデン
 hyde	ハイド
 hydra	ハイドラ
@@ -4249,6 +4267,7 @@ kitam	キタム
 kitara	キタラ
 kitchen	キッチン
 kite	カイト
+kittenml	キトゥンエムエル
 kitty	キティ
 kiva	キヴァ
 kiwi	キウィ
@@ -4760,6 +4779,7 @@ management	マネージメント
 manager	マネージャー
 manaka	マナカ
 manchester	マンチェスター
+mandarin	マンダリン
 maneo	マネオ
 manga	マンガ
 mango	マンゴ
@@ -4843,6 +4863,7 @@ material	マテリアル
 math	マス
 mathematica	マセマティカ
 mathml	マスエムエル
+matmul	マットマル
 matrix	マトリックス
 matrox	マトロックス
 matsu	マツ
@@ -4850,6 +4871,7 @@ matsumoto	マツモト
 matt	マット
 matter	マッター
 matthew	マシュー
+matvec	マットベック
 maven	メイヴン
 maverick	マベリック
 maxhavelaar	マックスハーフェラール
@@ -5142,6 +5164,8 @@ mmhg	ミリメートルスイギンチュウ
 mmmg	エムエムエムジー
 mmol	ミリモル
 mnet	エムネット
+mnnchat	エムエヌエヌチャット
+mnncli	エムエヌエヌシーエルアイ
 mobage	モバゲー
 mobcast	モブキャスト
 mobe	モーベ
@@ -5278,6 +5302,7 @@ moving	ムービング
 mozart	モーツァルト
 mozilla	モジラ
 mozo	モゾ
+mpack	エムパック
 mper	マー
 mplayer	エムプレイヤー
 mreb	ムレブ
@@ -5672,6 +5697,7 @@ officer	オフィサー
 official	オフィシャル
 offline	オフライン
 offload	オフロード
+offloading	オフローディング
 offt	オフト
 ogawa	オガワ
 oggi	オッジ
@@ -5702,6 +5728,7 @@ onboard	オンボード
 onboarding	オンボーディング
 once	ワンス
 ondo	オンド
+onednn	ワンディーエヌエヌ
 onedrive	ワンドライブ
 onefive	ワンファイブ
 oneplus	ワンプラス
@@ -5745,6 +5772,7 @@ openstreetmap	オープンストリートマップ
 opensuse	オープンスーゼ
 opentype	オープンタイプ
 openurl	オープンユーアールエル
+openvino	オープンヴィノ
 openvms	オープンブイエムエス
 opera	オペラ
 operation	オペレーション
@@ -5839,6 +5867,7 @@ pack	パック
 package	パッケージ
 paco	パコ
 pact	パクト
+padding	パディング
 pagan	パガン
 page	ページ
 pages	ページズ
@@ -6247,10 +6276,12 @@ pramo	プラモ
 prato	プラト
 pray	プレイ
 prayer	プレイヤー
+prebuilt	プリビルト
 precious	プレシャス
 precise	プリサイス
 predia	プレディア
 preferences	プリファレンシズ
+prefetch	プリフェッチ
 prefill	プリフィル
 prelude	プレリュード
 premier	プレミアー
@@ -6383,6 +6414,7 @@ putida	プティダ
 puyo	プヨ
 puzzle	パズル
 pylori	ピロリ
+pymnn	パイエムエヌエヌ
 pyoro	ピョロ
 pypy	パイパイ
 pyramid	ピラミッド
@@ -6646,6 +6678,7 @@ reny	レニー
 reol	レオル
 reon	レオン
 reorder	リオーダー
+repack	リパック
 repackage	リパッケージ
 repeat	リピート
 replace	リプレース
@@ -7979,6 +8012,7 @@ teredo	テレド
 terios	テリオス
 term	ターム
 terminal	ターミナル
+ternary	ターナリー
 terra	テラ
 terrace	テラス
 terror	テラー
@@ -8076,6 +8110,7 @@ tight	タイト
 tiki	ティキ
 tiktok	ティックトック
 tiktoker	ティックトッカー
+tiling	タイリング
 till	ティル
 tilt	ティルト
 tilv	ティルヴ
@@ -8671,6 +8706,7 @@ vrchat	ブイアールチャット
 vscode	ブイエスコード
 vsti	ブイエスティーアイ
 vtable	ブイテーブル
+vtcm	ブイティーシーエム
 vtuber	ブイチューバー
 vulcan	ヴァルカン
 vulkan	ヴァルカン
@@ -8936,6 +8972,7 @@ wordstar	ワードスター
 work	ワーク
 worker	ワーカー
 workers	ワーカーズ
+workgroup	ワークグループ
 workin	ワーキン
 working	ワーキング
 worknc	ワークエヌシー
