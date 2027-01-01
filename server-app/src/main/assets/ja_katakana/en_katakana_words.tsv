@@ -27,6 +27,7 @@ abyss	アビス
 academia	アカデミア
 academy	アカデミー
 accel	アクセル
+accentuation	アクセンチュエーション
 accept	アクセプト
 access	アクセス
 accessibility	アクセシビリティ
@@ -101,6 +102,7 @@ ageha	アゲハ
 agency	エージェンシー
 agenda	アジェンダ
 agent	エージェント
+agentic	エージェンティック
 ages	エイジズ
 aggregate	アグリゲート
 aggregation	アグリゲーション
@@ -121,6 +123,7 @@ aigo	アイゴ
 aika	アイカ
 aiko	アイコ
 aile	エイル
+ailia	アイリア
 aime	アイミー
 aimer	エメ
 aiming	エイミング
@@ -256,6 +259,7 @@ amor	アモール
 amore	アモーレ
 amos	アモス
 amour	アムール
+amphion	アンフィオン
 amsterdam	アムステルダム
 amuse	アミューズ
 amusement	アミューズメント
@@ -426,6 +430,7 @@ artemis	アルテミス
 artery	アーテリー
 arthur	アーサー
 article	アーティクル
+articulation	アーティキュレーション
 artiopoda	アーティオポダ
 artist	アーティスト
 artists	アーティスツ
@@ -1111,6 +1116,7 @@ camkii	カムケーツー
 camp	キャンプ
 campaign	キャンペーン
 campbell	キャンベル
+campplus	キャンププラス
 campus	キャンパス
 canada	カナダ
 canal	カナル
@@ -1644,7 +1650,9 @@ contract	コントラクト
 contrast	コントラスト
 control	コントロール
 controller	コントローラー
+conversational	カンバセーショナル
 convolutional	コンボリューショナル
+convolutions	コンボリューションズ
 convoy	コンボイ
 cook	クック
 cookie	クッキー
@@ -2108,6 +2116,7 @@ discovery	ディスカバリー
 discs	ディスクス
 disease	ディジーズ
 dishonored	ディスオナード
+disinformation	ディスインフォメーション
 disk	ディスク
 dism	ディズム
 dismiss	ディスミス
@@ -2273,6 +2282,7 @@ dsms	ディーエスエムエス
 dspace	ディースペース
 dsrna	ディーエスアールエヌエー
 dual	デュアル
+dualcodec	デュアルコーデック
 dubai	ドバイ
 duce	ドゥーチェ
 duck	ダック
@@ -2411,6 +2421,7 @@ email	イーメール
 embed	エンベッド
 embedded	エンベデッド
 embedding	エンベディング
+embeddings	エンベディングス
 emblem	エンブレム
 emergency	エマージェンシー
 emica	エミカ
@@ -2836,6 +2847,7 @@ flash	フラッシュ
 flashback	フラッシュバック
 flat	フラット
 flatbuffer	フラットバッファ
+flattened	フラットンド
 flavor	フレイバー
 flea	フリー
 fleet	フリート
@@ -2869,6 +2881,7 @@ flybe	フライビー
 flyer	フライヤー
 flying	フライング
 flyingdog	フライングドッグ
+fma	エフエムエー
 fmet	エフメット
 fmoc	エフモック
 fmri	エフエムアールアイ
@@ -2989,6 +3002,7 @@ frozen	フローズン
 fruit	フルーツ
 fruits	フルーツ
 fsck	エフエスシーケー
+fsq	エフエスキュー
 ftsz	エフティーエスゼット
 fttx	エフティーティーエックス
 fuck	ファック
@@ -3273,6 +3287,7 @@ gotta	ゴッタ
 government	ガバメント
 gpiib	ジーピーツービー
 gplv	ジーピーエルブイ
+gptq	ジーピーティーキュー
 grab	グラブ
 grabpack	グラブパック
 grace	グレース
@@ -3774,6 +3789,7 @@ immortal	イモータル
 imovie	アイムービー
 impact	インパクト
 imperial	インペリアル
+impersonation	インパーソネーション
 implements	インプリメンツ
 import	インポート
 impossible	インポッシブル
@@ -3829,6 +3845,7 @@ ings	イングズ
 inis	イニス
 init	イニット
 initial	イニシャル
+initializers	イニシャライザーズ
 initio	イニシオ
 initrd	イニットアールディー
 inla	アイエヌエルエー
@@ -3867,6 +3884,8 @@ intercity	インターシティ
 interest	インタレスト
 interface	インターフェース
 interfm	インターエフエム
+interleave	インターリーブ
+interleaved	インターリーブド
 interlude	インタールード
 intermission	インターミッション
 international	インターナショナル
@@ -4173,6 +4192,7 @@ kbar	キロバール
 kbit	キロビット
 kbps	キロビーピーエス
 kcal	キロカロリー
+kda	ケーディーエー
 keep	キープ
 keep out	キープアウト
 keepass	キーパス
@@ -4290,6 +4310,7 @@ koji	コウジ
 koki	コキ
 koko	ココ
 kokoro	ココロ
+kokoroku	ココロク
 koma	コマ
 komachi	コマチ
 kombat	コンバット
@@ -4334,6 +4355,7 @@ kuru	クル
 kuso	クソ
 kutoo	クトゥー
 kven	クヴェン
+kwargs	ケーダブリューアーグス
 kyash	キャッシュ
 kyiv	キーヴ
 kyle	カイル
@@ -5135,6 +5157,7 @@ mkii	マークツー
 mkiii	マークスリー
 mkiisr	マークツーエスアール
 mkiv	マークフォー
+mla	エムエルエー
 mlily	ムリリー
 mlops	エムエルオプス
 mlpet	ムルペット
@@ -5145,6 +5168,7 @@ mmciws	マクシウズ
 mmhg	ミリメートルスイギンチュウ
 mmmg	エムエムエムジー
 mmol	ミリモル
+mmq	エムエムキュー
 mnet	エムネット
 mnnchat	エムエヌエヌチャット
 mnncli	エムエヌエヌシーエルアイ
@@ -5171,6 +5195,7 @@ modemism	モデミズム
 moderation	モデレーション
 moderator	モデレーター
 modern	モダン
+modernbert	モダンバート
 modernism	モダニズム
 modi	モディ
 modified	モディファイド
@@ -5302,6 +5327,7 @@ mukbang	モッパン
 mule	ミュール
 multi	マルチ
 multicast	マルチキャスト
+multichar	マルチキャラ
 multics	マルティックス
 multilingual	マルチリンガル
 multimodal	マルチモーダル
@@ -5444,6 +5470,7 @@ nehalem	ネハレム
 neige	ネージュ
 neil	ニール
 neko	ネコ
+nekospeak	ネコスピーク
 nelson	ネルソン
 nemesis	ネメシス
 nendo	ネンド
@@ -5574,6 +5601,7 @@ nome	ノーム
 nona	ノナ
 noname	ノーネーム
 nonce	ノンス
+noncommercial	ノンコマーシャル
 none	ナン
 nonoc	ノノック
 nonowa	ノノワ
@@ -5587,6 +5615,7 @@ nordic	ノルディック
 nori	ノリ
 noriko	ノリコ
 normal	ノーマル
+normalise	ノーマライズ
 normalize	ノーマライズ
 normalizer	ノーマライザー
 norman	ノーマン
@@ -5729,6 +5758,7 @@ open the window	オープンザウィンドウ
 openai	オープンエーアイ
 openal	オープンエーエル
 openapi	オープンエーピーアイ
+openbmb	オープンビーエムビー
 openbsd	オープンビーエスディー
 opencl	オープンシーエル
 opencv	オープンシーブイ
@@ -6397,6 +6427,7 @@ pytorch	パイトーチ
 pyxis	ピクシス
 qace	ケイス
 qahar	カハル
+qairt	キューエーアイアールティー
 qira	キラ
 qlair	クレア
 qmail	キューメール
@@ -6409,6 +6440,7 @@ quakecon	クエイクコン
 qualcomm	クアルコム
 qualifier	クオリファイアー
 quality	クオリティ
+quantiser	クオンタイザー
 quantized	クオンタイズド
 quantization	クオンタイゼーション
 quantizer	クオンタイザー
@@ -6573,6 +6605,7 @@ receipt	レシート
 recents	リーセンツ
 recipients	レシピエンツ
 recode	リコード
+recogniser	レコグナイザー
 recon	リコン
 reconnect	リコネクト
 record	レコード
@@ -6611,6 +6644,7 @@ region	リージョン
 register	レジスター
 regret	リグレット
 regular	レギュラー
+rehost	リホスト
 reich	ライヒ
 reid	リード
 reign	レイン
@@ -7179,6 +7213,7 @@ shangri	シャングリ
 shape	シェープ
 sharaku	シャラク
 shard	シャード
+sharded	シャーデッド
 sharding	シャーディング
 share	シェア
 shared	シェアード
@@ -7493,6 +7528,7 @@ soulja	ソウルジャ
 souls	ソウルズ
 sound	サウンド
 soundcloud	サウンドクラウド
+soundfile	サウンドファイル
 sounds	サウンズ
 soundstream	サウンドストリーム
 soundtrack	サウンドトラック
@@ -7504,6 +7540,7 @@ south	サウス
 southern	サザン
 souvenir	スーベニア
 sowelu	ソエル
+soxr	ソックスアール
 space	スペース
 spacejet	スペースジェット
 spacex	スペースエックス
@@ -8090,6 +8127,7 @@ timer	タイマー
 times	タイムズ
 timestamp	タイムスタンプ
 timestep	タイムステップ
+timesteps	タイムステップス
 timez	ティメズ
 timezone	タイムゾーン
 timi	ティミ
@@ -8131,6 +8169,7 @@ tohknet	トークネット
 toigo	トイゴ
 tokai	トウカイ
 token	トークン
+tokenise	トークナイズ
 tokenization	トークナイゼーション
 tokenize	トークナイズ
 tokens	トークンズ
@@ -8158,6 +8197,7 @@ tong	トン
 tongue	タン
 tonight	トゥナイト
 tonnetz	トネッツ
+tontaube	トンタウベ
 tony	トニー
 tool	ツール
 toolbox	ツールボックス
@@ -8435,6 +8475,7 @@ unlimited	アンリミテッド
 unlink	アンリンク
 unlisted	アンリステッド
 unlock	アンロック
+unmodified	アンモディファイド
 unmount	アンマウント
 unmute	アンミュート
 unplugged	アンプラグド
@@ -8664,6 +8705,7 @@ vothm	ヴォスム
 voucher	バウチャー
 vous	ヴー
 voxcpm	ボックスシーピーエム
+voxsherpa	ボックスシェルパ
 voyage	ボヤージュ
 voyager	ボイジャー
 vrchat	ブイアールチャット
