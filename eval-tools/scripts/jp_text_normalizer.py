@@ -232,6 +232,23 @@ DEFAULT_EN_TO_KANA_GLOSSARY: Dict[str, str] = {
     "NekoSpeak": "ネコスピーク",
     "VoxSherpa": "ボックスシェルパ",
     "Kokoroku": "ココロク",
+    "Vekta": "ヴェクタ",
+    "Vekta-TTS": "ヴェクタ ティーティーエス",
+    "MOSS-TTS-Nano": "モス ティーティーエス ナノ",
+    "Xylolabs": "ザイロラブズ",
+    "Drama-3": "ドラマ 3",
+    "FLEURS": "フルール",
+    "AISHELL-3": "エーアイシェル 3",
+    "ZEROTH-Korean": "ゼロス コリアン",
+    "VietSpeech": "ヴィエトスピーチ",
+    "LSVSC": "エルエスブイエスシー",
+    "MXFP4": "エムエックスエフピー4",
+    "MMVQ": "エムエムブイキュー",
+    "Jinja": "ジンジャ",
+    "libllama": "リブラマ",
+    "libmtmd": "リブエムティーエムディー",
+    "ailia": "アイリア",
+    "WebNN": "ウェブエヌエヌ",
 }
 
 _TAG_SPLIT_RE = re.compile(r"(\[[^\[\]]+\])")

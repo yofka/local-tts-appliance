@@ -295,6 +295,23 @@ object JapaneseTextNormalizer {
         "NekoSpeak" to "ネコスピーク",
         "VoxSherpa" to "ボックスシェルパ",
         "Kokoroku" to "ココロク",
+        "Vekta" to "ヴェクタ",
+        "Vekta-TTS" to "ヴェクタ ティーティーエス",
+        "MOSS-TTS-Nano" to "モス ティーティーエス ナノ",
+        "Xylolabs" to "ザイロラブズ",
+        "Drama-3" to "ドラマ 3",
+        "FLEURS" to "フルール",
+        "AISHELL-3" to "エーアイシェル 3",
+        "ZEROTH-Korean" to "ゼロス コリアン",
+        "VietSpeech" to "ヴィエトスピーチ",
+        "LSVSC" to "エルエスブイエスシー",
+        "MXFP4" to "エムエックスエフピー4",
+        "MMVQ" to "エムエムブイキュー",
+        "Jinja" to "ジンジャ",
+        "libllama" to "リブラマ",
+        "libmtmd" to "リブエムティーエムディー",
+        "ailia" to "アイリア",
+        "WebNN" to "ウェブエヌエヌ",
     )
 
     private val defaultGlossaryPatterns: List<Pair<Regex, String>> = compileGlossary(defaultGlossary)
