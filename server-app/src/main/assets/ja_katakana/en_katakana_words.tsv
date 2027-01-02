@@ -27,6 +27,7 @@ abyss	アビス
 academia	アカデミア
 academy	アカデミー
 accel	アクセル
+accent	アクセント
 accentuation	アクセンチュエーション
 accept	アクセプト
 access	アクセス
@@ -143,6 +144,7 @@ airprint	エアプリント
 airs	エアーズ
 airtag	エアタグ
 airy	エアリー
+aishell	エーアイシェル
 aist	アイスト
 aitalk	エーアイトーク
 aivisspeech	アイビススピーチ
@@ -1053,6 +1055,8 @@ bump	バンプ
 buna	ブナ
 bunch	バンチ
 bund	バンド
+bundle	バンドル
+bundles	バンドルズ
 bunkamura	ブンカムラ
 bunny	バニー
 bunnys	バニーズ
@@ -1616,6 +1620,7 @@ compiler	コンパイラー
 complete	コンプリート
 completed	コンプリーテッド
 complex	コンプレックス
+composable	コンポーザブル
 compose	コンポーズ
 composer	コンポーザー
 composite	コンポジット
@@ -1965,6 +1970,7 @@ decca	デッカ
 december	ディセンバー
 deck	デック
 decline	ディクライン
+decode	デコード
 decoder	デコーダー
 decoding	デコーディング
 decompress	デコンプレス
@@ -2028,6 +2034,7 @@ dependency	ディペンデンシー
 deploy	デプロイ
 dept	デプト
 depth	デプス
+dequant	デクオンタイズ
 dequantization	デクオンタイゼーション
 dequantize	デクオンタイズ
 depthwise	デプスワイズ
@@ -2372,6 +2379,7 @@ ebis	エビス
 ebisu	エビス
 ebook	イーブック
 ebookjapan	イーブックジャパン
+ecapa	エカパ
 echo	エコー
 echoes	エコーズ
 eclipse	エクリプス
@@ -2571,6 +2579,7 @@ essjay	エスジェイ
 esso	エッソ
 essor	エッソー
 estate	エステイト
+estimator	エスティメーター
 estoi	イーエスティーオーアイ
 etag	イータグ
 eternal	エターナル
@@ -2644,6 +2653,7 @@ exposure	エクスポージャー
 expr	エクスプル
 express	エクスプレス
 expressions	エクスプレッションズ
+expressive	エクスプレッシブ
 extend	エクステンド
 extended	エクステンデッド
 extends	エクステンズ
@@ -2887,6 +2897,7 @@ flea	フリー
 fleet	フリート
 flesh	フレッシュ
 fleur	フルール
+fleurs	フルール
 flex	フレックス
 flexcomix	フレクスコミックス
 flexray	フレックスレイ
@@ -3748,6 +3759,7 @@ husavik	フーサヴィーク
 hush	ハッシュ
 hvx	エイチブイエックス
 hwyaden	ハワデン
+hybrid	ハイブリッド
 hyde	ハイド
 hydra	ハイドラ
 hydro	ハイドロ
@@ -3919,6 +3931,7 @@ instance	インスタンス
 instant	インスタント
 instax	インスタックス
 institute	インスティテュート
+instruct	インストラクト
 instrumental	インストゥルメンタル
 intel	インテル
 intelligence	インテリジェンス
@@ -4096,6 +4109,7 @@ jiko	ジコ
 jimbocho	ジンボウチョウ
 jimmy	ジミー
 jing	ジン
+jinja	ジンジャ
 jira	ジラ
 jive	ジャイブ
 joan	ジョアン
@@ -4551,6 +4565,8 @@ liber	リベル
 libera	リベラ
 liberty	リバティ
 libido	リビドー
+libllama	リブラマ
+libmtmd	リブエムティーエムディー
 libra	リブラ
 library	ライブラリー
 libre	リブレ
@@ -4719,6 +4735,7 @@ loving	ラヴィング
 lower	ロワー
 lowercase	ローワーケース
 loxp	ロックスピー
+lsvsc	エルエスブイエスシー
 ltvz	エルティーブイゼット
 luca	ルカ
 lucas	ルーカス
@@ -5223,6 +5240,7 @@ mmhg	ミリメートルスイギンチュウ
 mmmg	エムエムエムジー
 mmol	ミリモル
 mmq	エムエムキュー
+mmvq	エムエムブイキュー
 mnet	エムネット
 mnnchat	エムエヌエヌチャット
 mnncli	エムエヌエヌシーエルアイ
@@ -5384,6 +5402,7 @@ mule	ミュール
 multi	マルチ
 multicast	マルチキャスト
 multichar	マルチキャラ
+multicodebook	マルチコードブック
 multics	マルティックス
 multilingual	マルチリンガル
 multimodal	マルチモーダル
@@ -5426,6 +5445,7 @@ mutt	マット
 mutuals	ミューチュアルズ
 muworks	ミューワークス
 muzie	ミュージー
+mxfp4	エムエックスエフピーフォー
 mxpx	エムエックスピーエックス
 my turn	マイターン
 mydo	マイドー
@@ -5485,6 +5505,7 @@ nano	ナノ
 naoh	エヌエーオーエイチ
 napster	ナップスター
 narita	ナリタ
+narration	ナレーション
 nascita	ナシタ
 nash	ナッシュ
 nashville	ナッシュビル
@@ -5662,6 +5683,7 @@ noname	ノーネーム
 noncausal	ノンコーザル
 nonce	ノンス
 noncommercial	ノンコマーシャル
+noncontiguous	ノンコンティギュアス
 none	ナン
 nonoc	ノノック
 nonowa	ノノワ
@@ -5835,6 +5857,7 @@ opening	オープニング
 openjdk	オープンジェーディーケー
 openjtalk	オープンジェートーク
 openmg	オープンエムジー
+openmoss	オープンモス
 openmp	オープンエムピー
 opennlp	オープンエヌエルピー
 openoffice	オープンオフィス
@@ -6353,6 +6376,7 @@ prebuilt	プリビルト
 precious	プレシャス
 precise	プリサイス
 predia	プレディア
+predictor	プレディクター
 preemption	プリエンプション
 preferences	プリファレンシズ
 prefetch	プリフェッチ
@@ -6371,6 +6395,7 @@ present	プレゼント
 presented	プレゼンテッド
 presents	プレゼンツ
 preset	プリセット
+presets	プリセッツ
 president	プレジデント
 press	プレス
 pressure	プレッシャー
@@ -6513,6 +6538,7 @@ qualcomm	クアルコム
 qualifier	クオリファイアー
 quality	クオリティ
 quantiser	クオンタイザー
+quantize	クオンタイズ
 quantized	クオンタイズド
 quantization	クオンタイゼーション
 quantizer	クオンタイザー
@@ -6777,6 +6803,7 @@ reposts	リポスツ
 reprap	レップラップ
 republic	リパブリック
 repure	レピュア
+requantize	リクオンタイズ
 request	リクエスト
 requiem	レクイエム
 required	リクワイアード
@@ -7276,6 +7303,8 @@ sexual	セクシュアル
 sexy	セクシー
 sflow	エスフロー
 shade	シェード
+shader	シェーダー
+shaders	シェーダーズ
 shadow	シャドウ
 shadowban	シャドウバン
 shadowbanned	シャドウバンド
@@ -8051,6 +8080,7 @@ taxon	タクソン
 taylor	テイラー
 tcpdump	ティーシーピーダンプ
 tdnet	ティーディーネット
+tdnn	ティーディーエヌエヌ
 teacher	ティーチャー
 team	チーム
 teams	チームズ
@@ -8656,6 +8686,7 @@ vehicle	ビークル
 veil	ヴェイル
 vein	ヴェイン
 veja	ヴェジャ
+vekta	ヴェクタ
 velocity	ベロシティ
 velvet	ヴェルベット
 velvets	ヴェルベッツ
@@ -8710,6 +8741,7 @@ video	ビデオ
 vids	ヴィッズ
 vienna	ヴィエナ
 vies	ヴィース
+vietspeech	ヴィエトスピーチ
 view	ビュー
 viewcount	ビューカウント
 viewer	ビューアー
@@ -9158,6 +9190,7 @@ xvideos	エックスビデオズ
 xxxholic	ホリック
 xxxx	エックスエックスエックスエックス
 xxxxxx	エックスエックスエックスエックスエックスエックス
+xylolabs	ザイロラブズ
 yacc	ヤック
 yacy	ヤシー
 yaffle	ヤフル
@@ -9253,6 +9286,7 @@ zeno	ゼノ
 zephyr	ゼファー
 zepp	ゼップ
 zero	ゼロ
+zeroth	ゼロス
 zeta	ゼタ
 zetima	ゼティマ
 zeus	ゼウス
