@@ -83,6 +83,7 @@ advanced	アドバンスト
 adventure	アドベンチャー
 adventures	アドベンチャーズ
 advertising	アドバタイジング
+aec	エーイーシー
 aegis	イージス
 aell	エル
 aena	アエナ
@@ -544,6 +545,7 @@ aviation	アヴィエイション
 avid	アビッド
 avir	アヴィアー
 avtuber	エーブイチューバー
+avx2	エーブイエックスツー
 await	アウェイト
 awakening	アウェイクニング
 award	アワード
@@ -769,6 +771,8 @@ bicycle	バイシクル
 bien	ビアン
 biff	ビフ
 bigbang	ビッグバン
+bigru	バイジーアールユー
+bigvgan	ビッグブイガン
 biin	バイン
 bike	バイク
 biker	バイカー
@@ -1487,6 +1491,7 @@ cmax	シーマックス
 cmcd	シーエムシーディー
 cmlp	シーエムエルピー
 cmode	シーモード
+cmudict	シーエムユーディクト
 cnnj	シーエヌエヌジェー
 coach	コーチ
 coap	コープ
@@ -1508,6 +1513,7 @@ coda	コーダ
 code	コード
 codebook	コードブック
 codec	コーデック
+codecstream	コーデックストリーム
 coded	コーデッド
 codepoint	コードポイント
 coder	コーダー
@@ -1658,6 +1664,7 @@ cooking	クッキング
 cool	クール
 coop	コープ
 cooper	クーパー
+coopmat	クープマット
 coorie	コーリー
 coos	クーズ
 copilot	コパイロット
@@ -2062,6 +2069,7 @@ diary	ダイアリー
 dice	ダイス
 dicer	ダイサー
 dick	ディック
+dictation	ディクテーション
 dictionary	ディクショナリー
 diddy	ディディ
 didi	ディディ
@@ -2147,6 +2155,7 @@ djvu	デジャヴ
 dkps	ディーケーピーエス
 dlife	ディーライフ
 dlsite	ディーエルサイト
+dma	ディーエムエー
 dmards	ディーマーズ
 dmesg	ディーメッセージ
 dnaa	ディーエヌエーエー
@@ -2230,6 +2239,7 @@ downmix	ダウンミックス
 downsample	ダウンサンプル
 downsampling	ダウンサンプリング
 downstream	ダウンストリーム
+dpas	ディーパス
 dpkg	ディーピーケージー
 dracula	ドラキュラ
 draft	ドラフト
@@ -2539,6 +2549,7 @@ essjay	エスジェイ
 esso	エッソ
 essor	エッソー
 estate	エステイト
+estoi	イーエスティーオーアイ
 etag	イータグ
 eternal	エターナル
 eternity	エターニティ
@@ -2590,6 +2601,7 @@ exclusive	エクスクルーシブ
 excuse	エクスキューズ
 exec	エグゼック
 executive	エグゼクティブ
+executorch	エグゼキュートーチ
 exfat	エクスファット
 exhibition	エグジビション
 exif	エグジフ
@@ -3196,6 +3208,7 @@ glee	グリー
 glen	グレン
 glenn	グレン
 glhf	ジーエルエイチエフ
+glibc	ジーリブシー
 glide	グライド
 glider	グライダー
 glitch	グリッチ
@@ -3342,6 +3355,7 @@ ground	グラウンド
 group	グループ
 groupask	グルーパスク
 groupe	グループ
+groupnorm	グループノーム
 grove	グローブ
 grow	グロウ
 growing	グロウイング
@@ -3550,6 +3564,7 @@ hifa	ヒファ
 hifi	ハイファイ
 hifigan	ハイファイガン
 hige	ヒゲ
+higgsdac	ヒッグスダック
 high	ハイ
 higher	ハイアー
 highlights	ハイライツ
@@ -3956,6 +3971,7 @@ issue	イシュー
 issuer	イシュアー
 istd	イスト
 istft	アイエスティーエフティー
+istftnet	アイエスティーエフティーネット
 italia	イタリア
 itanium	イタニウム
 itch	イッチ
@@ -4219,6 +4235,7 @@ keys	キーズ
 keystore	キーストア
 keystudio	キースタジオ
 keytab	キータブ
+kg2p	ケージーツーピー
 khan	カン
 kick	キック
 kicker	キッカー
@@ -4487,6 +4504,7 @@ levin	レヴィン
 levine	レヴィン
 levy	レヴィー
 lewis	ルイス
+lexicon	レキシコン
 lgmonkees	エルジーモンキーズ
 liar	ライアー
 liaz	リアズ
@@ -4630,6 +4648,7 @@ look	ルック
 looking	ルッキング
 loom	ルーム
 loop	ループ
+loopback	ループバック
 loose	ルース
 loppi	ロッピー
 lora	ローラ
@@ -6280,6 +6299,7 @@ prebuilt	プリビルト
 precious	プレシャス
 precise	プリサイス
 predia	プレディア
+preemption	プリエンプション
 preferences	プリファレンシズ
 prefetch	プリフェッチ
 prefill	プリフィル
@@ -6302,6 +6322,7 @@ press	プレス
 pressure	プレッシャー
 presto	プレスト
 pretender	プリテンダー
+pretokenizer	プリトークナイザー
 pretty	プリティー
 preview	プレビュー
 prey	プレイ
@@ -6719,6 +6740,7 @@ response	レスポンス
 resq	レスキュー
 restart	リスタート
 restaurant	レストラン
+restoration	リストレーション
 restore	リストア
 restream	リストリーム
 restreaming	リストリーミング
@@ -6731,6 +6753,7 @@ rete	リート
 retention	リテンション
 retina	レティナ
 retrain	リトレイン
+retraining	リトレーニング
 retreat	リトリート
 retro	レトロ
 return	リターン
@@ -7075,6 +7098,7 @@ scope	スコープ
 scopes	スコープス
 scopus	スコーパス
 score	スコア
+scorecard	スコアカード
 scotland	スコットランド
 scott	スコット
 scout	スカウト
@@ -7333,6 +7357,7 @@ silico	シリコ
 silk	シルク
 silky	シルキー
 silly	シリー
+silu	シルー
 silva	シルバ
 silver	シルバー
 sima	シマ
@@ -7694,6 +7719,7 @@ sting	スティング
 stitch	ステッチ
 stock	ストック
 stockfish	ストックフィッシュ
+stoi	エスティーオーアイ
 stone	ストーン
 stones	ストーンズ
 stop	ストップ
@@ -7856,6 +7882,7 @@ sweet	スウィート
 sweeties	スウィーティーズ
 sweets	スイーツ
 swift	スイフト
+swiglu	スウィグルー
 swim	スウィム
 swing	スイング
 swish	スウィッシュ
@@ -8109,6 +8136,7 @@ tigers	タイガース
 tight	タイト
 tiki	ティキ
 tiktok	ティックトック
+tiktoken	ティックトークン
 tiktoker	ティックトッカー
 tiling	タイリング
 till	ティル
@@ -8499,6 +8527,7 @@ upper	アッパー
 uppercase	アッパーケース
 upsample	アップサンプル
 upsampling	アップサンプリング
+upscaling	アップスケーリング
 upstream	アップストリーム
 uranus	ウラヌス
 urban	アーバン
@@ -8514,6 +8543,7 @@ utada	ウタダ
 utaten	ウタテン
 utility	ユーティリティ
 utopia	ユートピア
+utterance	アタランス
 uver	ウーバー
 uverworld	ウーバーワールド
 vacation	ヴァケイション
@@ -8565,6 +8595,7 @@ venus	ヴィーナス
 veoh	ヴィーオ
 vera	ベラ
 verb	ヴァーブ
+verbalis	ヴァーバリス
 verbatim	ヴァーバティム
 vercel	バーセル
 verde	ヴェルデ
@@ -8678,6 +8709,7 @@ vogel	ヴォーゲル
 vogue	ヴォーグ
 voice	ヴォイス
 voiceover	ボイスオーバー
+voiceprint	ボイスプリント
 voices	ボイシズ
 voicy	ヴォイシー
 void	ボイド
@@ -8700,6 +8732,7 @@ vothm	ヴォスム
 voucher	バウチャー
 vous	ヴー
 voxcpm	ボックスシーピーエム
+voxlock	ヴォックスロック
 voyage	ボヤージュ
 voyager	ボイジャー
 vrchat	ブイアールチャット
