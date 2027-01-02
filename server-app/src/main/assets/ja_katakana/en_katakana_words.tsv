@@ -84,6 +84,7 @@ advanced	アドバンスト
 adventure	アドベンチャー
 adventures	アドベンチャーズ
 advertising	アドバタイジング
+aec	エーイーシー
 aegis	イージス
 aell	エル
 aena	アエナ
@@ -144,6 +145,7 @@ airtag	エアタグ
 airy	エアリー
 aist	アイスト
 aitalk	エーアイトーク
+aivisspeech	アイビススピーチ
 aiwa	アイワ
 aizawl	アイゾール
 ajax	エイジャックス
@@ -200,6 +202,7 @@ alliance	アライアンス
 allison	アリソン
 allmusic	オールミュージック
 allnightnippon	オールナイトニッポン
+allophone	アロフォン
 allow	アロウ
 allowlist	アローリスト
 ally	アリー
@@ -396,6 +399,7 @@ ardour	アーダー
 arduino	アルドゥイーノ
 area	エリア
 arena	アリーナ
+arenas	アリーナズ
 ares	アレス
 argh	アー
 argmax	アーグマックス
@@ -504,6 +508,7 @@ audible	オーディブル
 audience	オーディエンス
 audio	オーディオ
 audiobook	オーディオブック
+audiotrack	オーディオトラック
 audition	オーディション
 august	オーガスト
 augusta	オーガスタ
@@ -548,6 +553,7 @@ aviation	アヴィエイション
 avid	アビッド
 avir	アヴィアー
 avtuber	エーブイチューバー
+avx2	エーブイエックスツー
 await	アウェイト
 awakening	アウェイクニング
 award	アワード
@@ -586,6 +592,7 @@ bachicco	バチコ
 bacillus	バシラス
 back	バック
 backchannel	バックチャネル
+backchannels	バックチャンネルズ
 backend	バックエンド
 backlog	バックログ
 backpressure	バックプレッシャー
@@ -773,10 +780,13 @@ bicycle	バイシクル
 bien	ビアン
 biff	ビフ
 bigbang	ビッグバン
+bigru	バイジーアールユー
+bigvgan	ビッグブイガン
 biin	バイン
 bike	バイク
 biker	バイカー
 bilibili	ビリビリ
+bilingual	バイリンガル
 bill	ビル
 billa	ビラ
 billboard	ビルボード
@@ -1245,6 +1255,7 @@ centrino	セントリノ
 centurion	センチュリオン
 century	センチュリー
 ceph	セフ
+cepstrum	ケプストラム
 ceremony	セレモニー
 cerevo	セレボ
 certificate	サーティフィケート
@@ -1304,6 +1315,7 @@ chat	チャット
 chatbot	チャットボット
 chatgpt	チャットジーピーティー
 chatroom	チャットルーム
+chatterbox	チャッターボックス
 chatters	チャッターズ
 chay	チェイ
 cheap	チープ
@@ -1490,6 +1502,7 @@ cmax	シーマックス
 cmcd	シーエムシーディー
 cmlp	シーエムエルピー
 cmode	シーモード
+cmudict	シーエムユーディクト
 cnnj	シーエヌエヌジェー
 coach	コーチ
 coap	コープ
@@ -1510,10 +1523,13 @@ cocoro	ココロ
 coda	コーダ
 code	コード
 codebook	コードブック
+codebooks	コードブックス
 codec	コーデック
+codecstream	コーデックストリーム
 coded	コーデッド
 codepoint	コードポイント
 coder	コーダー
+codeswitch	コードスイッチ
 codex	コデックス
 cody	コーディ
 coeur	クール
@@ -1613,6 +1629,7 @@ concert	コンサート
 concerto	コンチェルト
 concurrency	コンカレンシー
 concurrent	コンカレント
+conditioner	コンディショナー
 condor	コンドル
 cone	コーン
 conextion	コネクション
@@ -1644,6 +1661,7 @@ conte	コンテ
 content	コンテント
 contest	コンテスト
 conti	コンティ
+contiguous	コンティギュアス
 continue	コンティニュー
 continued	コンティニュード
 contract	コントラクト
@@ -1661,6 +1679,7 @@ cooking	クッキング
 cool	クール
 coop	コープ
 cooper	クーパー
+coopmat	クープマット
 coorie	コーリー
 coos	クーズ
 copilot	コパイロット
@@ -1697,6 +1716,7 @@ cosplayer	コスプレイヤー
 cosplayers	コスプレイヤーズ
 cost	コスト
 costream	コストリーム
+cosyvoice	コージーボイス
 cota	コタ
 cotton	コットン
 could	クッド
@@ -1802,6 +1822,7 @@ ctrl	コントロール
 cubase	キューベース
 cubesat	キューブサット
 cubic	キュービック
+cublas	キューブラス
 cuda	クーダ
 cult	カルト
 culture	カルチャー
@@ -1820,6 +1841,7 @@ curses	カーシズ
 cursor	カーソル
 curve	カーブ
 custom	カスタム
+customvoice	カスタムボイス
 cute	キュート
 cutie	キューティー
 cuts	カッツ
@@ -1884,6 +1906,7 @@ dappi	ダッピ
 dapps	ダップス
 dara	ダラ
 dare	デア
+darija	ダリジャ
 dark	ダーク
 darkness	ダークネス
 darlin	ダーリン
@@ -2008,6 +2031,7 @@ depth	デプス
 dequantization	デクオンタイゼーション
 dequantize	デクオンタイズ
 depthwise	デプスワイズ
+dequantized	デクオンタイズド
 derby	ダービー
 deseco	デセコ
 deselect	ディセレクト
@@ -2050,6 +2074,7 @@ dfacto	ドファクト
 dflash	ディーフラッシュ
 dhcpv	ディーエイチシーピーブイ
 diablo	ディアブロ
+diacritic	ダイアクリティック
 diag	ダイアグ
 dial	ダイヤル
 dialogue	ダイアログ
@@ -2062,6 +2087,7 @@ diary	ダイアリー
 dice	ダイス
 dicer	ダイサー
 dick	ディック
+dictation	ディクテーション
 dictionary	ディクショナリー
 diddy	ディディ
 didi	ディディ
@@ -2148,11 +2174,13 @@ djvu	デジャヴ
 dkps	ディーケーピーエス
 dlife	ディーライフ
 dlsite	ディーエルサイト
+dma	ディーエムエー
 dmards	ディーマーズ
 dmesg	ディーメッセージ
 dnaa	ディーエヌエーエー
 dnab	ディーエヌエービー
 dnow	ドノウ
+dnsmos	ディーエヌエスモス
 dntp	ディーエヌティーピー
 dobb	ドブ
 dock	ドック
@@ -2231,6 +2259,7 @@ downmix	ダウンミックス
 downsample	ダウンサンプル
 downsampling	ダウンサンプリング
 downstream	ダウンストリーム
+dpas	ディーパス
 dpkg	ディーピーケージー
 dracula	ドラキュラ
 draft	ドラフト
@@ -2445,6 +2474,7 @@ empire	エンパイア
 empires	エンパイアーズ
 empress	エンプレス
 empty	エンプティー
+emscripten	エムスクリプテン
 emulator	エミュレータ
 enable	イネーブル
 enabled	イネーブルド
@@ -2541,6 +2571,7 @@ essjay	エスジェイ
 esso	エッソ
 essor	エッソー
 estate	エステイト
+estoi	イーエスティーオーアイ
 etag	イータグ
 eternal	エターナル
 eternity	エターニティ
@@ -2592,6 +2623,7 @@ exclusive	エクスクルーシブ
 excuse	エクスキューズ
 exec	エグゼック
 executive	エグゼクティブ
+executorch	エグゼキュートーチ
 exfat	エクスファット
 exhibition	エグジビション
 exif	エグジフ
@@ -2701,6 +2733,7 @@ fast	ファスト
 fastcgi	ファストシージーアイ
 fastconformer	ファストコンフォーマー
 faster	ファスター
+fastspeech	ファストスピーチ
 fatal	フェイタル
 fatale	ファタール
 fate	フェイト
@@ -2846,6 +2879,7 @@ flare	フレア
 flash	フラッシュ
 flashback	フラッシュバック
 flat	フラット
+flatbuffers	フラットバッファーズ
 flatbuffer	フラットバッファ
 flattened	フラットンド
 flavor	フレイバー
@@ -2946,6 +2980,7 @@ found	ファウンド
 foundation	ファウンデーション
 fountain	ファウンテン
 four	フォー
+fourier	フーリエ
 fourth	フォース
 foveon	フォビオン
 foxtail	フォックステール
@@ -3015,6 +3050,7 @@ fuki	フキ
 fukui	フクイ
 fukuoka	フクオカ
 full	フル
+fullduplex	フルデュプレックス
 fullscreen	フルスクリーン
 fumi	フミ
 fumika	フミカ
@@ -3199,6 +3235,7 @@ glee	グリー
 glen	グレン
 glenn	グレン
 glhf	ジーエルエイチエフ
+glibc	ジーリブシー
 glide	グライド
 glider	グライダー
 glitch	グリッチ
@@ -3288,6 +3325,7 @@ government	ガバメント
 gpiib	ジーピーツービー
 gplv	ジーピーエルブイ
 gptq	ジーピーティーキュー
+gqa	ジーキューエー
 grab	グラブ
 grabpack	グラブパック
 grace	グレース
@@ -3346,6 +3384,7 @@ ground	グラウンド
 group	グループ
 groupask	グルーパスク
 groupe	グループ
+groupnorm	グループノーム
 grove	グローブ
 grow	グロウ
 growing	グロウイング
@@ -3356,6 +3395,7 @@ grupo	グルポ
 gruppe	グルッペ
 grwm	ジーアールダブリューエム
 gtld	ジーティーエルディー
+gtuf	ジーティーユーエフ
 guard	ガード
 guardian	ガーディアン
 gucci	グッチ
@@ -3542,6 +3582,7 @@ heroine	ヒロイン
 heros	ヘロス
 hertz	ハーツ
 hess	ヘス
+hexagon	ヘキサゴン
 hibari	ヒバリ
 hibiki	ヒビキ
 hidden	ヒドゥン
@@ -3553,6 +3594,7 @@ hifa	ヒファ
 hifi	ハイファイ
 hifigan	ハイファイガン
 hige	ヒゲ
+higgsdac	ヒッグスダック
 high	ハイ
 higher	ハイアー
 highlights	ハイライツ
@@ -3624,6 +3666,7 @@ homma	ホンマ
 homme	オム
 homo	ホモ
 homograph	ホモグラフ
+homophone	ホモフォン
 honda	ホンダ
 hondajet	ホンダジェット
 honest	オネスト
@@ -3688,6 +3731,7 @@ hulu	フールー
 human	ヒューマン
 humanity	ヒューマニティ
 humming	ハミング
+hummingspeech	ハミングスピーチ
 hump	ハンプ
 hundred	ハンドレッド
 hunger	ハンガー
@@ -3811,6 +3855,7 @@ indeed	インディード
 independent	インディペンデント
 indesign	インデザイン
 index	インデックス
+indexeddb	インデックスドディービー
 india	インディア
 indian	インディアン
 indie	インディ
@@ -3961,6 +4006,7 @@ issue	イシュー
 issuer	イシュアー
 istd	イスト
 istft	アイエスティーエフティー
+istftnet	アイエスティーエフティーネット
 italia	イタリア
 itanium	イタニウム
 itch	イッチ
@@ -4225,6 +4271,7 @@ keys	キーズ
 keystore	キーストア
 keystudio	キースタジオ
 keytab	キータブ
+kg2p	ケージーツーピー
 khan	カン
 kick	キック
 kicker	キッカー
@@ -4354,6 +4401,7 @@ kurt	カート
 kuru	クル
 kuso	クソ
 kutoo	クトゥー
+kvcache	ケーブイキャッシュ
 kven	クヴェン
 kwargs	ケーダブリューアーグス
 kyash	キャッシュ
@@ -4434,6 +4482,7 @@ laview	ラビュー
 lawrence	ローレンス
 laws	ローズ
 layer	レイヤー
+layernorm	レイヤーノーム
 layla	レイラ
 lazarus	ラザラス
 lazy	レイジー
@@ -4493,6 +4542,7 @@ levin	レヴィン
 levine	レヴィン
 levy	レヴィー
 lewis	ルイス
+lexicon	レキシコン
 lgmonkees	エルジーモンキーズ
 liar	ライアー
 liaz	リアズ
@@ -4505,6 +4555,7 @@ libra	リブラ
 library	ライブラリー
 libre	リブレ
 libreoffice	リブレオフィス
+libritts	リブリティーティーエス
 libro	リブロ
 libs	リブス
 licca	リカ
@@ -4571,6 +4622,7 @@ lisp	リスプ
 list	リスト
 listen	リスン
 lite	ライト
+litert	ライトアールティー
 litmus	リトマス
 little	リトル
 live	ライブ
@@ -4635,6 +4687,7 @@ look	ルック
 looking	ルッキング
 loom	ルーム
 loop	ループ
+loopback	ループバック
 loose	ルース
 loppi	ロッピー
 lora	ローラ
@@ -5013,6 +5066,7 @@ mets	メッツ
 mexico	メキシコ
 meyer	マイヤー
 mezzo	メゾ
+mfcc	エムエフシーシー
 mglur	エムグルアール
 miami	マイアミ
 michael	マイケル
@@ -5252,6 +5306,7 @@ moog	ムーグ
 mook	ムック
 moon	ムーン
 moonlight	ムーンライト
+moonshine	ムーンシャイン
 moore	ムーア
 moot	ムート
 moots	ムーツ
@@ -5273,6 +5328,7 @@ mortar	モーター
 mortiis	モルティース
 morton	モートン
 mosaic	モザイク
+moshi	モシ
 most	モスト
 mostek	モステック
 mote	モート
@@ -5331,6 +5387,7 @@ multichar	マルチキャラ
 multics	マルティックス
 multilingual	マルチリンガル
 multimodal	マルチモーダル
+multiquery	マルチクエリ
 multistream	マルチストリーム
 multistreaming	マルチストリーミング
 mulvany	マルヴァニー
@@ -5441,6 +5498,7 @@ natsu	ナツ
 natts	ナッツ
 natura	ナチュラ
 natural	ナチュラル
+naturalness	ナチュラルネス
 nature	ネイチャー
 naughty	ノーティ
 nava	ナバ
@@ -5581,6 +5639,7 @@ nitto	ニットー
 niziu	ニジュー
 nmap	エヌマップ
 nmol	ナノモル
+nmse	エヌエムエスイー
 nnapi	エヌエヌエーピーアイ
 noble	ノーブル
 nobody	ノーバディー
@@ -5600,6 +5659,7 @@ nomad	ノーマッド
 nome	ノーム
 nona	ノナ
 noname	ノーネーム
+noncausal	ノンコーザル
 nonce	ノンス
 noncommercial	ノンコマーシャル
 none	ナン
@@ -5623,6 +5683,7 @@ norn	ノルン
 north	ノース
 northern	ノーザン
 nose	ノーズ
+noshuffle	ノーシャッフル
 nosql	ノーエスキューエル
 nostalgia	ノスタルジア
 notall	ノータル
@@ -5728,6 +5789,7 @@ olympic	オリンピック
 omega	オメガ
 omegat	オメガティー
 omnibus	オムニバス
+omnirice	オムニライス
 omnivoice	オムニヴォイス
 onair	オンエア
 onara	オナラ
@@ -5747,6 +5809,7 @@ onkyo	オンキョウ
 online	オンライン
 only	オンリー
 onnx	オニキス
+onnxruntime	オニキスランタイム
 onyx	オニックス
 oops	ウップス
 ootd	オーオーティーディー
@@ -5766,6 +5829,7 @@ opendns	オープンディーエヌエス
 openexr	オープンイーエックスアール
 openflow	オープンフロー
 opengl	オープンジーエル
+openhome	オープンホーム
 openid	オープンアイディー
 opening	オープニング
 openjdk	オープンジェーディーケー
@@ -5786,6 +5850,7 @@ opera	オペラ
 operation	オペレーション
 operator	オペレーター
 opinion	オピニオン
+opset	オプセット
 opteron	オプテロン
 optimistic	オプティミスティック
 optimus	オプティマス
@@ -5854,6 +5919,7 @@ overdrive	オーバードライブ
 overdue	オーバーデュー
 overlayfs	オーバーレイエフエス
 override	オーバーライド
+overrun	オーバーラン
 overscan	オーバースキャン
 overshoot	オーバーシュート
 overture	オーバーチャー
@@ -5917,6 +5983,7 @@ parade	パレード
 paradis	パラディス
 paradise	パラダイス
 paradox	パラドックス
+parakeet	パラキート
 parallelism	パラレリズム
 paramount	パラマウント
 paranoia	パラノイア
@@ -6059,6 +6126,7 @@ phobos	フォボス
 phoenix	フェニックス
 phone	フォン
 phoneme	フォニーム
+phonemization	フォネマイゼーション
 phonemizer	フォネマイザー
 phonetic	フォネティック
 phong	フォン
@@ -6285,6 +6353,7 @@ prebuilt	プリビルト
 precious	プレシャス
 precise	プリサイス
 predia	プレディア
+preemption	プリエンプション
 preferences	プリファレンシズ
 prefetch	プリフェッチ
 prefill	プリフィル
@@ -6307,6 +6376,7 @@ press	プレス
 pressure	プレッシャー
 presto	プレスト
 pretender	プリテンダー
+pretokenizer	プリトークナイザー
 pretty	プリティー
 preview	プレビュー
 prey	プレイ
@@ -6383,8 +6453,10 @@ protools	プロトゥールズ
 prototype	プロトタイプ
 protour	プロツアー
 proud	プラウド
+provenance	プロベナンス
 proxy	プロキシ
 prpc	ピーアールピーシー
+pruned	プルーンド
 pruning	プルーニング
 pseudo	スード
 psinet	ピーエスアイネット
@@ -6584,6 +6656,7 @@ real	リアル
 reald	リアルディー
 reality	リアリティー
 realize	リアライズ
+reallocation	リアロケーション
 really	リアリー
 realms	レルムズ
 realtime	リアルタイム
@@ -6727,6 +6800,7 @@ response	レスポンス
 resq	レスキュー
 restart	リスタート
 restaurant	レストラン
+restoration	リストレーション
 restore	リストア
 restream	リストリーム
 restreaming	リストリーミング
@@ -6739,6 +6813,7 @@ rete	リート
 retention	リテンション
 retina	レティナ
 retrain	リトレイン
+retraining	リトレーニング
 retreat	リトリート
 retro	レトロ
 return	リターン
@@ -6817,9 +6892,11 @@ river	リバー
 rivers	リバーズ
 riviera	リヴィエラ
 riya	リヤ
+rknn	アールケーエヌエヌ
 rlogin	アールログイン
 rmdir	アールエムディアー
 rmfdbo	アールエムエフディービーオー
+rmsnorm	アールエムエスノーム
 rnaa	アールエヌエーエー
 rnai	アールエヌエーアイ
 rnase	アールエヌエース
@@ -6869,6 +6946,7 @@ rollout	ロールアウト
 roma	ローマ
 roman	ローマン
 romance	ロマンス
+romanization	ローマナイゼーション
 romantic	ロマンティック
 rome	ローマ
 romeo	ロメオ
@@ -7081,6 +7159,7 @@ scope	スコープ
 scopes	スコープス
 scopus	スコーパス
 score	スコア
+scorecard	スコアカード
 scotland	スコットランド
 scott	スコット
 scout	スカウト
@@ -7159,6 +7238,7 @@ senior	シニア
 sens	センズ
 sensation	センセイション
 sense	センス
+sensevoice	センスボイス
 sensitive	センシティブ
 sensor	センサー
 sentencepiece	センテンスピース
@@ -7334,10 +7414,12 @@ signup	サインアップ
 sila	シラ
 silence	サイレンス
 silent	サイレント
+silero	シレロ
 silico	シリコ
 silk	シルク
 silky	シルキー
 silly	シリー
+silu	シルー
 silva	シルバ
 silver	シルバー
 sima	シマ
@@ -7701,6 +7783,7 @@ sting	スティング
 stitch	ステッチ
 stock	ストック
 stockfish	ストックフィッシュ
+stoi	エスティーオーアイ
 stone	ストーン
 stones	ストーンズ
 stop	ストップ
@@ -7731,6 +7814,7 @@ streamer	ストリーマー
 streaming	ストリーミング
 street	ストリート
 stretch	ストレッチ
+strided	ストライデッド
 strike	ストライク
 strikeforce	ストライクフォース
 strikers	ストライカーズ
@@ -7763,10 +7847,12 @@ stuk	スタック
 stupid	ストゥーピッド
 style	スタイル
 styles	スタイルズ
+styletts	スタイルティーティーエス
 stylips	スタイリップス
 stylish	スタイリッシュ
 styx	スティックス
 suara	スアラ
+subbuffer	サブバッファ
 subclass	サブクラス
 subject	サブジェクト
 submit	サブミット
@@ -7825,6 +7911,7 @@ supernova	スーパーノヴァ
 supers	スーパーズ
 superstar	スーパースター
 superstars	スーパースターズ
+supertonic	スーパートニック
 supervia	スーパービア
 support	サポート
 supported	サポーテッド
@@ -7861,6 +7948,7 @@ sweet	スウィート
 sweeties	スウィーティーズ
 sweets	スイーツ
 swift	スイフト
+swiglu	スウィグルー
 swim	スウィム
 swing	スイング
 swish	スウィッシュ
@@ -8035,6 +8123,7 @@ tetsu	テツ
 tetsuya	テツヤ
 texas	テキサス
 text	テキスト
+tflite	ティーエフライト
 tgsmart	ティージースマート
 tha blue herb	ザブルーハーブ
 thai	タイ
@@ -8113,6 +8202,7 @@ tigers	タイガース
 tight	タイト
 tiki	ティキ
 tiktok	ティックトック
+tiktoken	ティックトークン
 tiktoker	ティックトッカー
 tiling	タイリング
 till	ティル
@@ -8132,6 +8222,7 @@ timez	ティメズ
 timezone	タイムゾーン
 timi	ティミ
 timing	タイミング
+timings	タイミングス
 tina	ティナ
 tinder	ティンダー
 tinkerbell	ティンカーベル
@@ -8211,6 +8302,7 @@ topi	トピ
 topics	トピックス
 topii	トピー
 topo	トポ
+topologies	トポロジーズ
 topps	トップス
 tora	トラ
 torch	トーチ
@@ -8276,6 +8368,7 @@ transformers	トランスフォーマーズ
 transit	トランジット
 translate	トランスレート
 translation	トランスレーション
+transliteration	トランスリタレーション
 trap	トラップ
 trash	トラッシュ
 travel	トラベル
@@ -8337,6 +8430,7 @@ truecrypt	トゥルークリプト
 truehd	トゥルーエイチディー
 truetype	トゥルータイプ
 trump	トランプ
+truncation	トランケーション
 trunk	トランク
 trust	トラスト
 truststore	トラストストア
@@ -8405,6 +8499,7 @@ typhoon	タイフーン
 typing	タイピング
 tysm	ティーワイエスエム
 tyvm	ティーワイブイエム
+ubatch	ユーバッチ
 uber	ウーバー
 ubie	ユビー
 ubique	ユビーク
@@ -8441,6 +8536,7 @@ uncut	アンカット
 undefined	アンディファインド
 under	アンダー
 underground	アンダーグラウンド
+underrun	アンダーラン
 underscan	アンダースキャン
 understood	アンダーストゥッド
 undertale	アンダーテイル
@@ -8505,6 +8601,7 @@ upper	アッパー
 uppercase	アッパーケース
 upsample	アップサンプル
 upsampling	アップサンプリング
+upscaling	アップスケーリング
 upstream	アップストリーム
 uranus	ウラヌス
 urban	アーバン
@@ -8520,6 +8617,7 @@ utada	ウタダ
 utaten	ウタテン
 utility	ユーティリティ
 utopia	ユートピア
+utterance	アタランス
 uver	ウーバー
 uverworld	ウーバーワールド
 vacation	ヴァケイション
@@ -8571,10 +8669,12 @@ venus	ヴィーナス
 veoh	ヴィーオ
 vera	ベラ
 verb	ヴァーブ
+verbalis	ヴァーバリス
 verbatim	ヴァーバティム
 vercel	バーセル
 verde	ヴェルデ
 verge	ヴァージ
+verifier	ベリファイア
 verify	ベリファイ
 verilog	ベリログ
 veritas	ベリタス
@@ -8678,11 +8778,14 @@ vocal	ヴォーカル
 voce	ヴォーチェ
 vocoder	ボコーダー
 vocos	ボコス
+vocoslite	ボコスライト
 vodafone	ボーダフォン
 vogel	ヴォーゲル
 vogue	ヴォーグ
 voice	ヴォイス
+voicedesign	ボイスデザイン
 voiceover	ボイスオーバー
+voiceprint	ボイスプリント
 voices	ボイシズ
 voicy	ヴォイシー
 void	ボイド
@@ -8705,6 +8808,8 @@ vothm	ヴォスム
 voucher	バウチャー
 vous	ヴー
 voxcpm	ボックスシーピーエム
+voxlock	ヴォックスロック
+voxnexus	ボックスネクサス
 voxsherpa	ボックスシェルパ
 voyage	ボヤージュ
 voyager	ボイジャー
@@ -8731,6 +8836,7 @@ wait	ウェイト
 waiting	ウェイティング
 waiwai	ワイワイ
 wake	ウェイク
+wakelock	ウェイクロック
 waku	ワク
 wakuwaku	ワクワク
 walela	ワレラ
@@ -8970,6 +9076,7 @@ woody	ウッディ
 wooo	ウー
 word	ワード
 wordnet	ワードネット
+wordpiece	ワードピース
 wordpress	ワードプレス
 words	ワーズ
 wordstar	ワードスター
@@ -8977,6 +9084,7 @@ work	ワーク
 worker	ワーカー
 workers	ワーカーズ
 workgroup	ワークグループ
+workgroups	ワークグループス
 workin	ワーキン
 working	ワーキング
 worknc	ワークエヌシー
@@ -9160,6 +9268,7 @@ zilch	ジルチ
 zinc	ジンク
 zing	ジン
 zion	ジオン
+zipformer	ジップフォーマー
 zipper	ジッパー
 zippo	ジッポ
 zippy	ジッピー
